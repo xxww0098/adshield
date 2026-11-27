@@ -477,7 +477,7 @@ mod android {
 
     fn load_app_class<'local>(
         env: &mut JNIEnv<'local>,
-        context: &JObject<'local>,
+        context: &JObject<'_>,
         class_name: &str,
     ) -> jni::errors::Result<JClass<'local>> {
         let loader = env
@@ -495,9 +495,9 @@ mod android {
         Ok(JClass::from(cls_obj))
     }
 
-    fn ensure_vpn_natives_registered(
-        env: &mut JNIEnv<'_>,
-        context: &JObject<'_>,
+    fn ensure_vpn_natives_registered<'local>(
+        env: &mut JNIEnv<'local>,
+        context: &JObject<'local>,
     ) -> jni::errors::Result<()> {
         if NATIVES_REGISTERED.load(Ordering::Acquire) {
             return Ok(());
@@ -555,9 +555,9 @@ mod android {
         Ok(list)
     }
 
-    fn start_vpn_service_on_env(
-        env: &mut JNIEnv<'_>,
-        context: &JObject<'_>,
+    fn start_vpn_service_on_env<'local>(
+        env: &mut JNIEnv<'local>,
+        context: &JObject<'local>,
         bypass_packages: &[String],
         title: &str,
         body: &str,
