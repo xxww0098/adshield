@@ -236,15 +236,33 @@ jobs:
   package-android:
     needs: prepare
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            rust_target: aarch64-linux-android
+          - abi: armeabi-v7a
+            rust_target: armv7-linux-androideabi
     runs-on: ubuntu-24.04
+    env:
+      # Android stores `.so` uncompressed (`STORED`) inside the APK; optimize aggressively
+      # for binary size and cross-crate dead-code elimination without breaking `catch_unwind`.
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "z"
+      CARGO_PROFILE_RELEASE_LTO: "fat"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+      CARGO_PROFILE_RELEASE_STRIP: "symbols"
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+          targets: ${{ matrix.rust_target }}
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "android-${{ matrix.abi }}-lto"
+          cache-on-failure: true
 
       - name: Install NSH CLI & Android runtime
         run: |
@@ -253,7 +271,7 @@ jobs:
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
           "$HOME/.nsh/bin/nsh" component add android
 
-      - name: Package Android APK
+      - name: Package Android APK (${{ matrix.abi }})
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
           if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${ANDROID_HOME:-}" ]; then
@@ -262,16 +280,16 @@ jobs:
               export ANDROID_NDK_HOME="$NDK_DIR"
             fi
           fi
-          nsh package --target android --app-version "$VERSION" --out dist/android
-          ls -la dist/android
+          nsh package --target android --abi "${{ matrix.abi }}" --app-version "$VERSION" --out "dist/android-${{ matrix.abi }}"
+          ls -lh "dist/android-${{ matrix.abi }}"
           mkdir -p artifacts
-          APK_FILE="$(find dist/android -maxdepth 2 -name '*.apk' | head -n 1)"
-          cp "$APK_FILE" "artifacts/AdShield-${VERSION}-android.apk"
+          APK_FILE="$(find "dist/android-${{ matrix.abi }}" -maxdepth 2 -name '*.apk' | head -n 1)"
+          cp "$APK_FILE" "artifacts/AdShield-${VERSION}-android-${{ matrix.abi }}.apk"
           ls -lh artifacts/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: android-apk
+          name: android-${{ matrix.abi }}
           path: artifacts/*
 
   package-ios:
@@ -349,7 +367,9 @@ jobs:
             release-assets/AdShield-"${VERSION}"-linux-*.tar.gz
           )
           LINKS=(--link "ios=https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}")
-          if [ -f "release-assets/AdShield-${VERSION}-android.apk" ]; then
+          if [ -f "release-assets/AdShield-${VERSION}-android-arm64-v8a.apk" ]; then
+            LINKS+=(--link "android=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/AdShield-${VERSION}-android-arm64-v8a.apk")
+          elif [ -f "release-assets/AdShield-${VERSION}-android.apk" ]; then
             LINKS+=(--link "android=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/AdShield-${VERSION}-android.apk")
           else
             LINKS+=(--link "android=https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}")
