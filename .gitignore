@@ -1,0 +1,11 @@
+.nsh/
+target/
+dist/
+node_modules/
+.DS_Store
+*.log
+*.secret
+*.p12
+*.mobileprovision
+*.keystore
+platform/android/jniLibs/

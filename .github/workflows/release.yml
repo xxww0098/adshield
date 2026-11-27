@@ -1,0 +1,369 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.0.1)"
+        required: true
+        default: "v0.0.1"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+  package-macos:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            updater_arch: aarch64
+            rust_target: aarch64-apple-darwin
+          - arch: x86_64
+            updater_arch: x86_64
+            rust_target: x86_64-apple-darwin
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install NSH CLI
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Package macOS (${{ matrix.arch }})
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          nsh package --target macos --arch "${{ matrix.arch }}" --app-version "$VERSION" --out dist/macos
+          ls -la dist/macos
+          mkdir -p artifacts
+          TAR_FILE="$(find dist/macos -maxdepth 2 -name '*.tar.gz' | head -n 1 || true)"
+          if [ -n "$TAR_FILE" ]; then
+            cp "$TAR_FILE" "artifacts/AdShield-${VERSION}-macos-${{ matrix.updater_arch }}.tar.gz"
+          fi
+          if [ -d dist/macos/AdShield.app ]; then
+            ditto -c -k --sequesterRsrc --keepParent dist/macos/AdShield.app "artifacts/AdShield-${VERSION}-macos-${{ matrix.updater_arch }}.zip"
+          fi
+          ls -lh artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.updater_arch }}
+          path: artifacts/*
+
+  package-windows:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install NSH CLI
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$env:USERPROFILE\.nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Package Windows (x86_64)
+        shell: pwsh
+        run: |
+          $version = "${{ needs.prepare.outputs.version }}"
+          nsh package --target windows --app-version $version --out dist/windows
+          Get-ChildItem -Recurse dist/windows
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $outZip = "artifacts/AdShield-$version-windows-x86_64.zip"
+          $existing = Get-ChildItem -Path dist/windows -Filter "*.zip" | Select-Object -First 1
+          if ($existing) {
+            Copy-Item $existing.FullName $outZip
+          } else {
+            Compress-Archive -Path "dist/windows/*" -DestinationPath $outZip -Force
+          }
+          Get-Item $outZip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: artifacts/*
+
+  package-linux:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux GTK 4 & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libpango1.0-dev libcairo2-dev libgdk-pixbuf-2.0-dev libglib2.0-dev pkg-config fuse libfuse2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install NSH CLI
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Package Linux (tar.gz + AppImage)
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          nsh package --target linux --format appimage --app-version "$VERSION" --out dist/linux || nsh package --target linux --app-version "$VERSION" --out dist/linux
+          ls -la dist/linux
+          mkdir -p artifacts
+          TAR_FILE="$(find dist/linux -maxdepth 2 -name '*.tar.gz' | head -n 1 || true)"
+          if [ -n "$TAR_FILE" ]; then
+            cp "$TAR_FILE" "artifacts/AdShield-${VERSION}-linux-x86_64.tar.gz"
+          fi
+          APPIMAGE_FILE="$(find dist/linux -maxdepth 2 -name '*.AppImage' | head -n 1 || true)"
+          if [ -n "$APPIMAGE_FILE" ]; then
+            cp "$APPIMAGE_FILE" "artifacts/AdShield-${VERSION}-linux-x86_64.AppImage"
+          fi
+          ls -lh artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: artifacts/*
+
+  package-web:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM toolchain for WASM C-sys crates
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install NSH CLI & Web runtime
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          "$HOME/.nsh/bin/nsh" component add web
+
+      - name: Package Web (WASM)
+        env:
+          CC_wasm32_unknown_unknown: clang
+          AR_wasm32_unknown_unknown: llvm-ar
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          nsh package --target web --app-version "$VERSION" --out dist/web
+          ls -la dist/web
+          mkdir -p artifacts
+          if [ -d dist/web/AdShield ]; then
+            (cd dist/web/AdShield && zip -rq "../../../artifacts/AdShield-${VERSION}-web-wasm.zip" .)
+          else
+            (cd dist/web && zip -rq "../../artifacts/AdShield-${VERSION}-web-wasm.zip" .)
+          fi
+          ls -lh artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-wasm
+          path: artifacts/*
+
+  package-android:
+    needs: prepare
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install NSH CLI & Android runtime
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          "$HOME/.nsh/bin/nsh" component add android
+
+      - name: Package Android APK
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${ANDROID_HOME:-}" ]; then
+            NDK_DIR="$(ls -d "${ANDROID_HOME}"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [ -n "$NDK_DIR" ]; then
+              export ANDROID_NDK_HOME="$NDK_DIR"
+            fi
+          fi
+          nsh package --target android --app-version "$VERSION" --out dist/android
+          ls -la dist/android
+          mkdir -p artifacts
+          APK_FILE="$(find dist/android -maxdepth 2 -name '*.apk' | head -n 1)"
+          cp "$APK_FILE" "artifacts/AdShield-${VERSION}-android.apk"
+          ls -lh artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: artifacts/*
+
+  package-ios:
+    needs: prepare
+    continue-on-error: true
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install NSH CLI & iOS runtime
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          "$HOME/.nsh/bin/nsh" component add ios
+
+      - name: Package iOS (unsigned device .app + simulator .app)
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          mkdir -p artifacts
+          nsh package --target ios-simulator --app-version "$VERSION" --out dist/ios-sim
+          if [ -d dist/ios-sim/AdShield.app ]; then
+            ditto -c -k --sequesterRsrc --keepParent dist/ios-sim/AdShield.app "artifacts/AdShield-${VERSION}-ios-simulator.zip"
+          fi
+          nsh package --target ios --app-version "$VERSION" --out dist/ios
+          if [ -d dist/ios/AdShield.app ]; then
+            ditto -c -k --sequesterRsrc --keepParent dist/ios/AdShield.app "artifacts/AdShield-${VERSION}-ios-unsigned.zip"
+          fi
+          ls -lh artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-bundles
+          path: artifacts/*
+
+  publish:
+    needs:
+      - prepare
+      - package-macos
+      - package-windows
+      - package-linux
+      - package-web
+      - package-android
+      - package-ios
+    if: always() && needs.prepare.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Install NSH CLI
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Generate NSH GitHub auto-update manifest (latest.json) & SHA256SUMS
+        run: |
+          shopt -s nullglob
+          TAG="${{ needs.prepare.outputs.tag }}"
+          VERSION="${{ needs.prepare.outputs.version }}"
+          ARCHIVES=(
+            release-assets/AdShield-"${VERSION}"-macos-*.tar.gz
+            release-assets/AdShield-"${VERSION}"-windows-*.zip
+            release-assets/AdShield-"${VERSION}"-linux-*.tar.gz
+          )
+          LINKS=(--link "ios=https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}")
+          if [ -f "release-assets/AdShield-${VERSION}-android.apk" ]; then
+            LINKS+=(--link "android=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/AdShield-${VERSION}-android.apk")
+          else
+            LINKS+=(--link "android=https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}")
+          fi
+          if [ "${#ARCHIVES[@]}" -gt 0 ]; then
+            nsh update-manifest --entry . "${LINKS[@]}" --out release-assets "${ARCHIVES[@]}"
+          fi
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets/
+          if [ -f release-assets/latest.json ]; then
+            cat release-assets/latest.json
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          NOTES=$(cat <<EOF
+          ## AdShield ${TAG}
+
+          First open-source release of **AdShield** — native, on-device ad & tracker blocker built in pure Rust + [Native Shell (NSH)](https://nsh.dev).
+
+          ### Highlights
+          - **Zero-Certificate Desktop Protection**: Local HTTP / HTTPS \`CONNECT\` / SOCKS5 filtering proxy (\`:17890\`) with automatic Clash/FlClash/Surge upstream chaining + Local UDP DNS proxy (\`:5353\`).
+          - **Multi-Syntax Filter Engine & CNAME Uncloaking**: AdGuard DNS, uBlock Origin, Hosts, OISD, Regex & Shadowrocket syntax compiled into a compact reversed-label trie.
+          - **Video & Short-Drama Ad Shield**: Offline-ready starter rules audited across 11 video platforms (YouTube, TikTok, Twitch, Bilibili, Douyin, Hongguo, Kuaishou, Tencent Video, iQIYI, Youku, MangoTV).
+          - **Smart GitHub Subscription Acceleration**: Multi-CDN (\`jsDelivr\`) and reverse-proxy mirror failover with \`SmartChannelRanker\`.
+          - **Built-in GitHub Releases Auto-Update**: Packaged apps automatically check \`releases/latest/download/latest.json\` with SHA-256 verification and one-click Install & Relaunch on desktop.
+          - **5-Language Native UI**: English, 简体中文, 繁體中文, 日本語, 한국어.
+
+          ### Checksums
+          Verify downloaded artifacts against \`SHA256SUMS.txt\`.
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "AdShield ${TAG}" --notes "$NOTES"
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* --title "AdShield ${TAG}" --notes "$NOTES"
+          fi

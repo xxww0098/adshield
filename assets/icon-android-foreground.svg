@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    
+    <linearGradient id="afg-left" x1="255" y1="218" x2="512" y2="802" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="62%" stop-color="#F1F7FF"/>
+      <stop offset="100%" stop-color="#D7E9FF"/>
+    </linearGradient>
+    <linearGradient id="afg-right" x1="512" y1="218" x2="774" y2="802" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6F2FF"/>
+      <stop offset="52%" stop-color="#C0DCFF"/>
+      <stop offset="100%" stop-color="#8BC0FF"/>
+    </linearGradient>
+    <linearGradient id="afg-crown-spec" x1="278" y1="292" x2="746" y2="292" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="78%" stop-color="#FFFFFF" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="afg-em-l" x1="464" y1="560" x2="512" y2="670" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#86EFAC"/>
+      <stop offset="48%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="afg-em-r" x1="512" y1="560" x2="562" y2="670" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="55%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="afg-em-spec" x1="512" y1="564" x2="512" y2="626" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="afg-shield-sh" x="-18%" y="-12%" width="136%" height="142%">
+      <feDropShadow dx="0" dy="28" stdDeviation="24" flood-color="#02103A" flood-opacity="0.46"/>
+      <feDropShadow dx="0" dy="7" stdDeviation="7" flood-color="#02103A" flood-opacity="0.24"/>
+    </filter>
+    <filter id="afg-core-sh" x="-35%" y="-35%" width="170%" height="185%">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#022C22" flood-opacity="0.44"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#022C22" flood-opacity="0.22"/>
+    </filter>
+    <clipPath id="afg-lh"><rect x="0" y="0" width="512" height="1024"/></clipPath>
+    <clipPath id="afg-rh"><rect x="512" y="0" width="512" height="1024"/></clipPath>
+    <clipPath id="afg-cutout"><path d="M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/></clipPath>
+  </defs>
+  
+  <g transform="translate(512 512) scale(0.86) translate(-512 -512)">
+    <!-- Subtle inner cavity lip shadow visible inside the carved chevron-A -->
+    <g clip-path="url(#afg-cutout)" opacity="0.32">
+      <path d="M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z" fill="none" stroke="#01123B" stroke-width="26" transform="translate(0, 10)"/>
+    </g>
+
+    <!-- Sculpted Dual-Facet Ceramic Shield -->
+    <g filter="url(#afg-shield-sh)">
+      <path clip-path="url(#afg-lh)" fill="url(#afg-left)" fill-rule="evenodd" d="M 512 218 C 562 218, 658 247, 745 288 C 764 297, 774 316, 774 338 L 774 480 C 774 630, 662 742, 534 796 C 520 802, 504 802, 490 796 C 362 742, 250 630, 250 480 L 250 338 C 250 316, 260 297, 279 288 C 366 247, 462 218, 512 218 Z M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/>
+      <path clip-path="url(#afg-rh)" fill="url(#afg-right)" fill-rule="evenodd" d="M 512 218 C 562 218, 658 247, 745 288 C 764 297, 774 316, 774 338 L 774 480 C 774 630, 662 742, 534 796 C 520 802, 504 802, 490 796 C 362 742, 250 630, 250 480 L 250 338 C 250 316, 260 297, 279 288 C 366 247, 462 218, 512 218 Z M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/>
+      <!-- Seamlessly feathered top-crown specular catch-light -->
+      <path fill="none" stroke="url(#afg-crown-spec)" stroke-width="4" stroke-linecap="round"
+            d="M 278 292 C 366 250, 462 222, 512 222 C 562 222, 658 250, 746 292"/>
+      <!-- Precision central spine ridge highlight -->
+      <line x1="511" y1="223" x2="511" y2="332" stroke="#FFFFFF" stroke-opacity="0.50" stroke-width="2.5"/>
+      <line x1="511" y1="674" x2="511" y2="796" stroke="#FFFFFF" stroke-opacity="0.36" stroke-width="2.5"/>
+    </g>
+
+    <!-- Dual-Facet Sculpted Emerald Core Jewel (Active Protection Signal) -->
+    <g filter="url(#afg-core-sh)">
+      <path clip-path="url(#afg-lh)" fill="url(#afg-em-l)" d="M 505 566 C 508 560, 516 560, 519 566 L 559 637 C 564 646, 558 657, 548 659 C 536 661, 524 665, 512 671 C 500 665, 488 661, 476 659 C 466 657, 460 646, 465 637 Z"/>
+      <path clip-path="url(#afg-rh)" fill="url(#afg-em-r)" d="M 505 566 C 508 560, 516 560, 519 566 L 559 637 C 564 646, 558 657, 548 659 C 536 661, 524 665, 512 671 C 500 665, 488 661, 476 659 C 466 657, 460 646, 465 637 Z"/>
+      <path fill="url(#afg-em-spec)" d="M 512 565 L 548 627 C 530 635, 494 635, 476 627 Z"/>
+    </g>
+  </g>
+</svg>

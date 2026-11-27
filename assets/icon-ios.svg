@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    
+    <linearGradient id="ios-bg" x1="150" y1="70" x2="890" y2="954" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2CA4FF"/>
+      <stop offset="40%" stop-color="#0A7AFF"/>
+      <stop offset="76%" stop-color="#074FD1"/>
+      <stop offset="100%" stop-color="#052778"/>
+    </linearGradient>
+    <radialGradient id="ios-zenith" cx="512" cy="96" r="650" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9BE5FF" stop-opacity="0.54"/>
+      <stop offset="45%" stop-color="#1E96FF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#041E5E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ios-bounce" cx="512" cy="884" r="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#052778" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ios-scallop" x1="512" y1="150" x2="512" y2="874" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.17"/>
+      <stop offset="55%" stop-color="#E0F2FE" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="ios-rim" x1="512" y1="98" x2="512" y2="926" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.58"/>
+      <stop offset="20%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="78%" stop-color="#000B29" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#000B29" stop-opacity="0.42"/>
+    </linearGradient>
+    
+    <linearGradient id="ios-left" x1="255" y1="218" x2="512" y2="802" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="62%" stop-color="#F1F7FF"/>
+      <stop offset="100%" stop-color="#D7E9FF"/>
+    </linearGradient>
+    <linearGradient id="ios-right" x1="512" y1="218" x2="774" y2="802" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6F2FF"/>
+      <stop offset="52%" stop-color="#C0DCFF"/>
+      <stop offset="100%" stop-color="#8BC0FF"/>
+    </linearGradient>
+    <linearGradient id="ios-crown-spec" x1="278" y1="292" x2="746" y2="292" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="78%" stop-color="#FFFFFF" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ios-em-l" x1="464" y1="560" x2="512" y2="670" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#86EFAC"/>
+      <stop offset="48%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="ios-em-r" x1="512" y1="560" x2="562" y2="670" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="55%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="ios-em-spec" x1="512" y1="564" x2="512" y2="626" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="ios-shield-sh" x="-18%" y="-12%" width="136%" height="142%">
+      <feDropShadow dx="0" dy="28" stdDeviation="24" flood-color="#02103A" flood-opacity="0.46"/>
+      <feDropShadow dx="0" dy="7" stdDeviation="7" flood-color="#02103A" flood-opacity="0.24"/>
+    </filter>
+    <filter id="ios-core-sh" x="-35%" y="-35%" width="170%" height="185%">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#022C22" flood-opacity="0.44"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#022C22" flood-opacity="0.22"/>
+    </filter>
+    <clipPath id="ios-lh"><rect x="0" y="0" width="512" height="1024"/></clipPath>
+    <clipPath id="ios-rh"><rect x="512" y="0" width="512" height="1024"/></clipPath>
+    <clipPath id="ios-cutout"><path d="M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/></clipPath>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#ios-bg)"/>
+  <rect width="1024" height="1024" fill="url(#ios-zenith)"/>
+  <rect width="1024" height="1024" fill="url(#ios-bounce)"/>
+  <path d="M 878.00 512.00 L 879.29 523.54 L 883.00 535.34 L 888.69 547.61 L 895.68 560.47 L 903.12 573.95 L 910.09 587.94 L 915.67 602.23 L 919.07 616.52 L 919.68 630.44 L 917.15 643.64 L 911.43 655.80 L 902.76 666.71 L 891.61 676.27 L 878.70 684.56 L 864.84 691.78 L 850.89 698.31 L 837.68 704.60 L 825.86 711.18 L 815.93 718.55 L 808.10 727.13 L 802.36 737.22 L 798.42 748.95 L 795.82 762.22 L 793.91 776.73 L 792.01 792.01 L 789.43 807.43 L 785.54 822.27 L 779.89 835.82 L 772.20 847.45 L 762.40 856.64 L 750.62 863.12 L 737.19 866.85 L 722.56 868.03 L 707.24 867.14 L 691.78 864.84 L 676.66 861.92 L 662.27 859.25 L 648.84 857.63 L 636.48 857.74 L 625.10 860.09 L 614.52 864.88 L 604.45 872.05 L 594.54 881.25 L 584.47 891.88 L 573.95 903.12 L 562.79 914.07 L 550.93 923.80 L 538.39 931.44 L 525.33 936.32 L 512.00 938.00 L 498.67 936.32 L 485.61 931.44 L 473.07 923.80 L 461.21 914.07 L 450.05 903.12 L 439.53 891.88 L 429.46 881.25 L 419.55 872.05 L 409.48 864.88 L 398.90 860.09 L 387.52 857.74 L 375.16 857.63 L 361.73 859.25 L 347.34 861.92 L 332.22 864.84 L 316.76 867.14 L 301.44 868.03 L 286.81 866.85 L 273.38 863.12 L 261.60 856.64 L 251.80 847.45 L 244.11 835.82 L 238.46 822.27 L 234.57 807.43 L 231.99 792.01 L 230.09 776.73 L 228.18 762.22 L 225.58 748.95 L 221.64 737.22 L 215.90 727.13 L 208.07 718.55 L 198.14 711.18 L 186.32 704.60 L 173.11 698.31 L 159.16 691.78 L 145.30 684.56 L 132.39 676.27 L 121.24 666.71 L 112.57 655.80 L 106.85 643.64 L 104.32 630.44 L 104.93 616.52 L 108.33 602.23 L 113.91 587.94 L 120.88 573.95 L 128.32 560.47 L 135.31 547.61 L 141.00 535.34 L 144.71 523.54 L 146.00 512.00 L 144.71 500.46 L 141.00 488.66 L 135.31 476.39 L 128.32 463.53 L 120.88 450.05 L 113.91 436.06 L 108.33 421.77 L 104.93 407.48 L 104.32 393.56 L 106.85 380.36 L 112.57 368.20 L 121.24 357.29 L 132.39 347.73 L 145.30 339.44 L 159.16 332.22 L 173.11 325.69 L 186.32 319.40 L 198.14 312.82 L 208.07 305.45 L 215.90 296.87 L 221.64 286.78 L 225.58 275.05 L 228.18 261.78 L 230.09 247.27 L 231.99 231.99 L 234.57 216.57 L 238.46 201.73 L 244.11 188.18 L 251.80 176.55 L 261.60 167.36 L 273.38 160.88 L 286.81 157.15 L 301.44 155.97 L 316.76 156.86 L 332.22 159.16 L 347.34 162.08 L 361.73 164.75 L 375.16 166.37 L 387.52 166.26 L 398.90 163.91 L 409.48 159.12 L 419.55 151.95 L 429.46 142.75 L 439.53 132.12 L 450.05 120.88 L 461.21 109.93 L 473.07 100.20 L 485.61 92.56 L 498.67 87.68 L 512.00 86.00 L 525.33 87.68 L 538.39 92.56 L 550.93 100.20 L 562.79 109.93 L 573.95 120.88 L 584.47 132.12 L 594.54 142.75 L 604.45 151.95 L 614.52 159.12 L 625.10 163.91 L 636.48 166.26 L 648.84 166.37 L 662.27 164.75 L 676.66 162.08 L 691.78 159.16 L 707.24 156.86 L 722.56 155.97 L 737.19 157.15 L 750.62 160.88 L 762.40 167.36 L 772.20 176.55 L 779.89 188.18 L 785.54 201.73 L 789.43 216.57 L 792.01 231.99 L 793.91 247.27 L 795.82 261.78 L 798.42 275.05 L 802.36 286.78 L 808.10 296.87 L 815.93 305.45 L 825.86 312.82 L 837.68 319.40 L 850.89 325.69 L 864.84 332.22 L 878.70 339.44 L 891.61 347.73 L 902.76 357.29 L 911.43 368.20 L 917.15 380.36 L 919.68 393.56 L 919.07 407.48 L 915.67 421.77 L 910.09 436.06 L 903.12 450.05 L 895.68 463.53 L 888.69 476.39 L 883.00 488.66 L 879.29 500.46 Z" fill="url(#ios-scallop)"/>
+  
+  <g transform="translate(512 512) scale(1.16) translate(-512 -512)">
+    <!-- Subtle inner cavity lip shadow visible inside the carved chevron-A -->
+    <g clip-path="url(#ios-cutout)" opacity="0.32">
+      <path d="M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z" fill="none" stroke="#01123B" stroke-width="26" transform="translate(0, 10)"/>
+    </g>
+
+    <!-- Sculpted Dual-Facet Ceramic Shield -->
+    <g filter="url(#ios-shield-sh)">
+      <path clip-path="url(#ios-lh)" fill="url(#ios-left)" fill-rule="evenodd" d="M 512 218 C 562 218, 658 247, 745 288 C 764 297, 774 316, 774 338 L 774 480 C 774 630, 662 742, 534 796 C 520 802, 504 802, 490 796 C 362 742, 250 630, 250 480 L 250 338 C 250 316, 260 297, 279 288 C 366 247, 462 218, 512 218 Z M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/>
+      <path clip-path="url(#ios-rh)" fill="url(#ios-right)" fill-rule="evenodd" d="M 512 218 C 562 218, 658 247, 745 288 C 764 297, 774 316, 774 338 L 774 480 C 774 630, 662 742, 534 796 C 520 802, 504 802, 490 796 C 362 742, 250 630, 250 480 L 250 338 C 250 316, 260 297, 279 288 C 366 247, 462 218, 512 218 Z M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/>
+      <!-- Seamlessly feathered top-crown specular catch-light -->
+      <path fill="none" stroke="url(#ios-crown-spec)" stroke-width="4" stroke-linecap="round"
+            d="M 278 292 C 366 250, 462 222, 512 222 C 562 222, 658 250, 746 292"/>
+      <!-- Precision central spine ridge highlight -->
+      <line x1="511" y1="223" x2="511" y2="332" stroke="#FFFFFF" stroke-opacity="0.50" stroke-width="2.5"/>
+      <line x1="511" y1="674" x2="511" y2="796" stroke="#FFFFFF" stroke-opacity="0.36" stroke-width="2.5"/>
+    </g>
+
+    <!-- Dual-Facet Sculpted Emerald Core Jewel (Active Protection Signal) -->
+    <g filter="url(#ios-core-sh)">
+      <path clip-path="url(#ios-lh)" fill="url(#ios-em-l)" d="M 505 566 C 508 560, 516 560, 519 566 L 559 637 C 564 646, 558 657, 548 659 C 536 661, 524 665, 512 671 C 500 665, 488 661, 476 659 C 466 657, 460 646, 465 637 Z"/>
+      <path clip-path="url(#ios-rh)" fill="url(#ios-em-r)" d="M 505 566 C 508 560, 516 560, 519 566 L 559 637 C 564 646, 558 657, 548 659 C 536 661, 524 665, 512 671 C 500 665, 488 661, 476 659 C 466 657, 460 646, 465 637 Z"/>
+      <path fill="url(#ios-em-spec)" d="M 512 565 L 548 627 C 530 635, 494 635, 476 627 Z"/>
+    </g>
+  </g>
+</svg>

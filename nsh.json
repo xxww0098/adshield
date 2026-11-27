@@ -1,0 +1,62 @@
+{
+  "name": "AdShield",
+  "id": "com.adshield.app",
+  "version": "0.0.1",
+  "build": 1,
+  "updater": {
+    "github": "xxww0098/adshield"
+  },
+  "icon": {
+    "ios": "assets/icon-ios.png",
+    "macos": "assets/icon-macos.png",
+    "android": {
+      "foreground": "assets/icon-android-foreground.png",
+      "background": "assets/icon-android-background.png",
+      "monochrome": "assets/icon-android-monochrome.png"
+    },
+    "windows": "assets/icon.png",
+    "linux": "assets/icon.png",
+    "web": "assets/icon.png"
+  },
+  "rust": ".",
+  "root": "App",
+  "schemes": ["adshield"],
+  "capabilities": {
+    "windows": true,
+    "network": {
+      "hosts": ["*"]
+    },
+    "clipboard": true,
+    "application": true,
+    "share": true,
+    "picker": true,
+    "notifications": true,
+    "statusBar": true,
+    "openUrl": {
+      "schemes": ["https"]
+    },
+    "host": [
+      "vpn.*",
+      "safari.*"
+    ]
+  },
+  "ios": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "AdShield inspects local DNS queries on-device to block ads and trackers."
+    },
+    "entitlements": {
+      "com.apple.security.application-groups": [
+        "group.com.adshield.app"
+      ]
+    }
+  },
+  "android": {
+    "permissions": [
+      "INTERNET",
+      "ACCESS_NETWORK_STATE",
+      "FOREGROUND_SERVICE",
+      "FOREGROUND_SERVICE_SPECIAL_USE",
+      "RECEIVE_BOOT_COMPLETED"
+    ]
+  }
+}

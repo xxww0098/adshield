@@ -1,0 +1,23 @@
+[package]
+name = "adshield-dns"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "RFC 1035 DNS wire codec, IPv4/IPv6 TUN packet processor, DoH/DoT/UDP upstreams, cache, and local DNS proxy"
+
+[lints]
+workspace = true
+
+[dependencies]
+adshield-filter.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", default-features = false, features = ["sync"] }
+tracing.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rustls.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true

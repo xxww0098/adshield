@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    
+    <linearGradient id="uni-bg" x1="150" y1="70" x2="890" y2="954" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2CA4FF"/>
+      <stop offset="40%" stop-color="#0A7AFF"/>
+      <stop offset="76%" stop-color="#074FD1"/>
+      <stop offset="100%" stop-color="#052778"/>
+    </linearGradient>
+    <radialGradient id="uni-zenith" cx="512" cy="96" r="650" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9BE5FF" stop-opacity="0.54"/>
+      <stop offset="45%" stop-color="#1E96FF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#041E5E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="uni-bounce" cx="512" cy="884" r="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#052778" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="uni-scallop" x1="512" y1="150" x2="512" y2="874" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.17"/>
+      <stop offset="55%" stop-color="#E0F2FE" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="uni-rim" x1="512" y1="98" x2="512" y2="926" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.58"/>
+      <stop offset="20%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="78%" stop-color="#000B29" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#000B29" stop-opacity="0.42"/>
+    </linearGradient>
+    
+    <linearGradient id="uni-left" x1="255" y1="218" x2="512" y2="802" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="62%" stop-color="#F1F7FF"/>
+      <stop offset="100%" stop-color="#D7E9FF"/>
+    </linearGradient>
+    <linearGradient id="uni-right" x1="512" y1="218" x2="774" y2="802" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6F2FF"/>
+      <stop offset="52%" stop-color="#C0DCFF"/>
+      <stop offset="100%" stop-color="#8BC0FF"/>
+    </linearGradient>
+    <linearGradient id="uni-crown-spec" x1="278" y1="292" x2="746" y2="292" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="78%" stop-color="#FFFFFF" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="uni-em-l" x1="464" y1="560" x2="512" y2="670" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#86EFAC"/>
+      <stop offset="48%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="uni-em-r" x1="512" y1="560" x2="562" y2="670" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="55%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="uni-em-spec" x1="512" y1="564" x2="512" y2="626" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="uni-shield-sh" x="-18%" y="-12%" width="136%" height="142%">
+      <feDropShadow dx="0" dy="28" stdDeviation="24" flood-color="#02103A" flood-opacity="0.46"/>
+      <feDropShadow dx="0" dy="7" stdDeviation="7" flood-color="#02103A" flood-opacity="0.24"/>
+    </filter>
+    <filter id="uni-core-sh" x="-35%" y="-35%" width="170%" height="185%">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#022C22" flood-opacity="0.44"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#022C22" flood-opacity="0.22"/>
+    </filter>
+    <clipPath id="uni-lh"><rect x="0" y="0" width="512" height="1024"/></clipPath>
+    <clipPath id="uni-rh"><rect x="512" y="0" width="512" height="1024"/></clipPath>
+    <clipPath id="uni-cutout"><path d="M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/></clipPath>
+    <filter id="uni-tile-sh" x="-12%" y="-8%" width="124%" height="126%">
+      <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#020B24" flood-opacity="0.26"/>
+    </filter>
+    <clipPath id="uni-sq"><path d="M 367.96 50.00 L 656.04 50.00 C 747.59 50.00, 793.37 50.00, 842.65 65.58 C 896.45 85.16, 938.84 127.55, 958.42 181.35 C 974.00 230.63, 974.00 276.41, 974.00 367.96 L 974.00 656.04 C 974.00 747.59, 974.00 793.37, 958.42 842.65 C 938.84 896.45, 896.45 938.84, 842.65 958.42 C 793.37 974.00, 747.59 974.00, 656.04 974.00 L 367.96 974.00 C 276.41 974.00, 230.63 974.00, 181.35 958.42 C 127.55 938.84, 85.16 896.45, 65.58 842.65 C 50.00 793.37, 50.00 747.59, 50.00 656.04 L 50.00 367.96 C 50.00 276.41, 50.00 230.63, 65.58 181.35 C 85.16 127.55, 127.55 85.16, 181.35 65.58 C 230.63 50.00, 276.41 50.00, 367.96 50.00 Z"/></clipPath>
+  </defs>
+  <g filter="url(#uni-tile-sh)">
+    <path d="M 367.96 50.00 L 656.04 50.00 C 747.59 50.00, 793.37 50.00, 842.65 65.58 C 896.45 85.16, 938.84 127.55, 958.42 181.35 C 974.00 230.63, 974.00 276.41, 974.00 367.96 L 974.00 656.04 C 974.00 747.59, 974.00 793.37, 958.42 842.65 C 938.84 896.45, 896.45 938.84, 842.65 958.42 C 793.37 974.00, 747.59 974.00, 656.04 974.00 L 367.96 974.00 C 276.41 974.00, 230.63 974.00, 181.35 958.42 C 127.55 938.84, 85.16 896.45, 65.58 842.65 C 50.00 793.37, 50.00 747.59, 50.00 656.04 L 50.00 367.96 C 50.00 276.41, 50.00 230.63, 65.58 181.35 C 85.16 127.55, 127.55 85.16, 181.35 65.58 C 230.63 50.00, 276.41 50.00, 367.96 50.00 Z" fill="url(#uni-bg)"/>
+    <g clip-path="url(#uni-sq)">
+      <rect x="50" y="50" width="924" height="924" fill="url(#uni-zenith)"/>
+      <rect x="50" y="50" width="924" height="924" fill="url(#uni-bounce)"/>
+      <path d="M 860.00 512.00 L 861.20 522.97 L 864.65 534.19 L 869.95 545.84 L 876.45 558.04 L 883.37 570.82 L 889.84 584.08 L 895.01 597.61 L 898.13 611.14 L 898.64 624.33 L 896.23 636.84 L 890.83 648.39 L 882.66 658.75 L 872.18 667.86 L 860.04 675.78 L 847.02 682.70 L 833.91 688.97 L 821.47 695.02 L 810.34 701.33 L 800.96 708.38 L 793.54 716.55 L 788.06 726.13 L 784.26 737.23 L 781.70 749.77 L 779.78 763.47 L 777.87 777.87 L 775.31 792.40 L 771.54 806.39 L 766.11 819.17 L 758.77 830.14 L 749.47 838.84 L 738.31 845.01 L 725.61 848.59 L 711.78 849.81 L 697.31 849.07 L 682.70 847.02 L 668.41 844.39 L 654.79 841.97 L 642.08 840.53 L 630.35 840.72 L 619.54 842.97 L 609.47 847.50 L 599.87 854.25 L 590.43 862.88 L 580.83 872.84 L 570.82 883.37 L 560.21 893.62 L 548.93 902.72 L 537.03 909.87 L 524.65 914.43 L 512.00 916.00 L 499.35 914.43 L 486.97 909.87 L 475.07 902.72 L 463.79 893.62 L 453.18 883.37 L 443.17 872.84 L 433.57 862.88 L 424.13 854.25 L 414.53 847.50 L 404.46 842.97 L 393.65 840.72 L 381.92 840.53 L 369.21 841.97 L 355.59 844.39 L 341.30 847.02 L 326.69 849.07 L 312.22 849.81 L 298.39 848.59 L 285.69 845.01 L 274.53 838.84 L 265.23 830.14 L 257.89 819.17 L 252.46 806.39 L 248.69 792.40 L 246.13 777.87 L 244.22 763.47 L 242.30 749.77 L 239.74 737.23 L 235.94 726.13 L 230.46 716.55 L 223.04 708.38 L 213.66 701.33 L 202.53 695.02 L 190.09 688.97 L 176.98 682.70 L 163.96 675.78 L 151.82 667.86 L 141.34 658.75 L 133.17 648.39 L 127.77 636.84 L 125.36 624.33 L 125.87 611.14 L 128.99 597.61 L 134.16 584.08 L 140.63 570.82 L 147.55 558.04 L 154.05 545.84 L 159.35 534.19 L 162.80 522.97 L 164.00 512.00 L 162.80 501.03 L 159.35 489.81 L 154.05 478.16 L 147.55 465.96 L 140.63 453.18 L 134.16 439.92 L 128.99 426.39 L 125.87 412.86 L 125.36 399.67 L 127.77 387.16 L 133.17 375.61 L 141.34 365.25 L 151.82 356.14 L 163.96 348.22 L 176.98 341.30 L 190.09 335.03 L 202.53 328.98 L 213.66 322.67 L 223.04 315.62 L 230.46 307.45 L 235.94 297.87 L 239.74 286.77 L 242.30 274.23 L 244.22 260.53 L 246.13 246.13 L 248.69 231.60 L 252.46 217.61 L 257.89 204.83 L 265.23 193.86 L 274.53 185.16 L 285.69 178.99 L 298.39 175.41 L 312.22 174.19 L 326.69 174.93 L 341.30 176.98 L 355.59 179.61 L 369.21 182.03 L 381.92 183.47 L 393.65 183.28 L 404.46 181.03 L 414.53 176.50 L 424.13 169.75 L 433.57 161.12 L 443.17 151.16 L 453.18 140.63 L 463.79 130.38 L 475.07 121.28 L 486.97 114.13 L 499.35 109.57 L 512.00 108.00 L 524.65 109.57 L 537.03 114.13 L 548.93 121.28 L 560.21 130.38 L 570.82 140.63 L 580.83 151.16 L 590.43 161.12 L 599.87 169.75 L 609.47 176.50 L 619.54 181.03 L 630.35 183.28 L 642.08 183.47 L 654.79 182.03 L 668.41 179.61 L 682.70 176.98 L 697.31 174.93 L 711.78 174.19 L 725.61 175.41 L 738.31 178.99 L 749.47 185.16 L 758.77 193.86 L 766.11 204.83 L 771.54 217.61 L 775.31 231.60 L 777.87 246.13 L 779.78 260.53 L 781.70 274.23 L 784.26 286.77 L 788.06 297.87 L 793.54 307.45 L 800.96 315.62 L 810.34 322.67 L 821.47 328.98 L 833.91 335.03 L 847.02 341.30 L 860.04 348.22 L 872.18 356.14 L 882.66 365.25 L 890.83 375.61 L 896.23 387.16 L 898.64 399.67 L 898.13 412.86 L 895.01 426.39 L 889.84 439.92 L 883.37 453.18 L 876.45 465.96 L 869.95 478.16 L 864.65 489.81 L 861.20 501.03 Z" fill="url(#uni-scallop)"/>
+    </g>
+    <path d="M 366.85 52.25 L 657.15 52.25 C 747.74 52.25, 793.03 52.25, 841.79 67.67 C 895.02 87.04, 936.96 128.98, 956.33 182.21 C 971.75 230.97, 971.75 276.26, 971.75 366.85 L 971.75 657.15 C 971.75 747.74, 971.75 793.03, 956.33 841.79 C 936.96 895.02, 895.02 936.96, 841.79 956.33 C 793.03 971.75, 747.74 971.75, 657.15 971.75 L 366.85 971.75 C 276.26 971.75, 230.97 971.75, 182.21 956.33 C 128.98 936.96, 87.04 895.02, 67.67 841.79 C 52.25 793.03, 52.25 747.74, 52.25 657.15 L 52.25 366.85 C 52.25 276.26, 52.25 230.97, 67.67 182.21 C 87.04 128.98, 128.98 87.04, 182.21 67.67 C 230.97 52.25, 276.26 52.25, 366.85 52.25 Z" fill="none" stroke="url(#uni-rim)" stroke-width="4.5"/>
+  </g>
+  
+  <g transform="translate(512 512) scale(1.11) translate(-512 -512)">
+    <!-- Subtle inner cavity lip shadow visible inside the carved chevron-A -->
+    <g clip-path="url(#uni-cutout)" opacity="0.32">
+      <path d="M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z" fill="none" stroke="#01123B" stroke-width="26" transform="translate(0, 10)"/>
+    </g>
+
+    <!-- Sculpted Dual-Facet Ceramic Shield -->
+    <g filter="url(#uni-shield-sh)">
+      <path clip-path="url(#uni-lh)" fill="url(#uni-left)" fill-rule="evenodd" d="M 512 218 C 562 218, 658 247, 745 288 C 764 297, 774 316, 774 338 L 774 480 C 774 630, 662 742, 534 796 C 520 802, 504 802, 490 796 C 362 742, 250 630, 250 480 L 250 338 C 250 316, 260 297, 279 288 C 366 247, 462 218, 512 218 Z M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/>
+      <path clip-path="url(#uni-rh)" fill="url(#uni-right)" fill-rule="evenodd" d="M 512 218 C 562 218, 658 247, 745 288 C 764 297, 774 316, 774 338 L 774 480 C 774 630, 662 742, 534 796 C 520 802, 504 802, 490 796 C 362 742, 250 630, 250 480 L 250 338 C 250 316, 260 297, 279 288 C 366 247, 462 218, 512 218 Z M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/>
+      <!-- Seamlessly feathered top-crown specular catch-light -->
+      <path fill="none" stroke="url(#uni-crown-spec)" stroke-width="4" stroke-linecap="round"
+            d="M 278 292 C 366 250, 462 222, 512 222 C 562 222, 658 250, 746 292"/>
+      <!-- Precision central spine ridge highlight -->
+      <line x1="511" y1="223" x2="511" y2="332" stroke="#FFFFFF" stroke-opacity="0.50" stroke-width="2.5"/>
+      <line x1="511" y1="674" x2="511" y2="796" stroke="#FFFFFF" stroke-opacity="0.36" stroke-width="2.5"/>
+    </g>
+
+    <!-- Dual-Facet Sculpted Emerald Core Jewel (Active Protection Signal) -->
+    <g filter="url(#uni-core-sh)">
+      <path clip-path="url(#uni-lh)" fill="url(#uni-em-l)" d="M 505 566 C 508 560, 516 560, 519 566 L 559 637 C 564 646, 558 657, 548 659 C 536 661, 524 665, 512 671 C 500 665, 488 661, 476 659 C 466 657, 460 646, 465 637 Z"/>
+      <path clip-path="url(#uni-rh)" fill="url(#uni-em-r)" d="M 505 566 C 508 560, 516 560, 519 566 L 559 637 C 564 646, 558 657, 548 659 C 536 661, 524 665, 512 671 C 500 665, 488 661, 476 659 C 466 657, 460 646, 465 637 Z"/>
+      <path fill="url(#uni-em-spec)" d="M 512 565 L 548 627 C 530 635, 494 635, 476 627 Z"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    
+    <linearGradient id="mac-bg" x1="150" y1="70" x2="890" y2="954" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2CA4FF"/>
+      <stop offset="40%" stop-color="#0A7AFF"/>
+      <stop offset="76%" stop-color="#074FD1"/>
+      <stop offset="100%" stop-color="#052778"/>
+    </linearGradient>
+    <radialGradient id="mac-zenith" cx="512" cy="96" r="650" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9BE5FF" stop-opacity="0.54"/>
+      <stop offset="45%" stop-color="#1E96FF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#041E5E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mac-bounce" cx="512" cy="884" r="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#052778" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mac-scallop" x1="512" y1="150" x2="512" y2="874" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.17"/>
+      <stop offset="55%" stop-color="#E0F2FE" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="mac-rim" x1="512" y1="98" x2="512" y2="926" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.58"/>
+      <stop offset="20%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="78%" stop-color="#000B29" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#000B29" stop-opacity="0.42"/>
+    </linearGradient>
+    
+    <linearGradient id="mac-left" x1="255" y1="218" x2="512" y2="802" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="62%" stop-color="#F1F7FF"/>
+      <stop offset="100%" stop-color="#D7E9FF"/>
+    </linearGradient>
+    <linearGradient id="mac-right" x1="512" y1="218" x2="774" y2="802" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6F2FF"/>
+      <stop offset="52%" stop-color="#C0DCFF"/>
+      <stop offset="100%" stop-color="#8BC0FF"/>
+    </linearGradient>
+    <linearGradient id="mac-crown-spec" x1="278" y1="292" x2="746" y2="292" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="78%" stop-color="#FFFFFF" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="mac-em-l" x1="464" y1="560" x2="512" y2="670" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#86EFAC"/>
+      <stop offset="48%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="mac-em-r" x1="512" y1="560" x2="562" y2="670" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="55%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="mac-em-spec" x1="512" y1="564" x2="512" y2="626" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="mac-shield-sh" x="-18%" y="-12%" width="136%" height="142%">
+      <feDropShadow dx="0" dy="28" stdDeviation="24" flood-color="#02103A" flood-opacity="0.46"/>
+      <feDropShadow dx="0" dy="7" stdDeviation="7" flood-color="#02103A" flood-opacity="0.24"/>
+    </filter>
+    <filter id="mac-core-sh" x="-35%" y="-35%" width="170%" height="185%">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#022C22" flood-opacity="0.44"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#022C22" flood-opacity="0.22"/>
+    </filter>
+    <clipPath id="mac-lh"><rect x="0" y="0" width="512" height="1024"/></clipPath>
+    <clipPath id="mac-rh"><rect x="512" y="0" width="512" height="1024"/></clipPath>
+    <clipPath id="mac-cutout"><path d="M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/></clipPath>
+    <filter id="mac-tile-sh" x="-16%" y="-10%" width="132%" height="136%">
+      <feDropShadow dx="0" dy="24" stdDeviation="22" flood-color="#020B24" flood-opacity="0.34"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#020B24" flood-opacity="0.20"/>
+    </filter>
+    <clipPath id="mac-sq"><path d="M 383.41 100.00 L 640.59 100.00 C 722.19 100.00, 763.00 100.00, 806.92 113.89 C 854.88 131.34, 892.66 169.12, 910.11 217.08 C 924.00 261.00, 924.00 301.81, 924.00 383.41 L 924.00 640.59 C 924.00 722.19, 924.00 763.00, 910.11 806.92 C 892.66 854.88, 854.88 892.66, 806.92 910.11 C 763.00 924.00, 722.19 924.00, 640.59 924.00 L 383.41 924.00 C 301.81 924.00, 261.00 924.00, 217.08 910.11 C 169.12 892.66, 131.34 854.88, 113.89 806.92 C 100.00 763.00, 100.00 722.19, 100.00 640.59 L 100.00 383.41 C 100.00 301.81, 100.00 261.00, 113.89 217.08 C 131.34 169.12, 169.12 131.34, 217.08 113.89 C 261.00 100.00, 301.81 100.00, 383.41 100.00 Z"/></clipPath>
+  </defs>
+  <g filter="url(#mac-tile-sh)">
+    <path d="M 383.41 100.00 L 640.59 100.00 C 722.19 100.00, 763.00 100.00, 806.92 113.89 C 854.88 131.34, 892.66 169.12, 910.11 217.08 C 924.00 261.00, 924.00 301.81, 924.00 383.41 L 924.00 640.59 C 924.00 722.19, 924.00 763.00, 910.11 806.92 C 892.66 854.88, 854.88 892.66, 806.92 910.11 C 763.00 924.00, 722.19 924.00, 640.59 924.00 L 383.41 924.00 C 301.81 924.00, 261.00 924.00, 217.08 910.11 C 169.12 892.66, 131.34 854.88, 113.89 806.92 C 100.00 763.00, 100.00 722.19, 100.00 640.59 L 100.00 383.41 C 100.00 301.81, 100.00 261.00, 113.89 217.08 C 131.34 169.12, 169.12 131.34, 217.08 113.89 C 261.00 100.00, 301.81 100.00, 383.41 100.00 Z" fill="url(#mac-bg)"/>
+    <g clip-path="url(#mac-sq)">
+      <rect x="100" y="100" width="824" height="824" fill="url(#mac-zenith)"/>
+      <rect x="100" y="100" width="824" height="824" fill="url(#mac-bounce)"/>
+      <path d="M 823.00 512.00 L 824.07 521.81 L 827.15 531.83 L 831.88 542.24 L 837.69 553.14 L 843.86 564.56 L 849.64 576.41 L 854.25 588.50 L 857.03 600.59 L 857.49 612.37 L 855.33 623.56 L 850.51 633.87 L 843.21 643.14 L 833.85 651.28 L 823.01 658.35 L 811.38 664.54 L 799.67 670.15 L 788.56 675.56 L 778.62 681.20 L 770.23 687.50 L 763.60 694.80 L 758.71 703.36 L 755.31 713.28 L 753.01 724.48 L 751.30 736.72 L 749.59 749.59 L 747.30 762.57 L 743.92 775.06 L 739.07 786.48 L 732.51 796.28 L 724.19 804.06 L 714.22 809.56 L 702.88 812.77 L 690.52 813.86 L 677.59 813.21 L 664.54 811.38 L 651.77 809.03 L 639.61 806.88 L 628.24 805.60 L 617.76 805.77 L 608.10 807.78 L 599.11 811.83 L 590.53 817.85 L 582.09 825.57 L 573.51 834.46 L 564.56 843.86 L 555.08 853.02 L 545.00 861.14 L 534.37 867.52 L 523.30 871.60 L 512.00 873.00 L 500.70 871.60 L 489.63 867.52 L 479.00 861.14 L 468.92 853.02 L 459.44 843.86 L 450.49 834.46 L 441.91 825.57 L 433.47 817.85 L 424.89 811.83 L 415.90 807.78 L 406.24 805.77 L 395.76 805.60 L 384.39 806.88 L 372.23 809.03 L 359.46 811.38 L 346.41 813.21 L 333.48 813.86 L 321.12 812.77 L 309.78 809.56 L 299.81 804.06 L 291.49 796.28 L 284.93 786.48 L 280.08 775.06 L 276.70 762.57 L 274.41 749.59 L 272.70 736.72 L 270.99 724.48 L 268.69 713.28 L 265.29 703.36 L 260.40 694.80 L 253.77 687.50 L 245.38 681.20 L 235.44 675.56 L 224.33 670.15 L 212.62 664.54 L 200.99 658.35 L 190.15 651.28 L 180.79 643.14 L 173.49 633.87 L 168.67 623.56 L 166.51 612.37 L 166.97 600.59 L 169.75 588.50 L 174.36 576.41 L 180.14 564.56 L 186.31 553.14 L 192.12 542.24 L 196.85 531.83 L 199.93 521.81 L 201.00 512.00 L 199.93 502.19 L 196.85 492.17 L 192.12 481.76 L 186.31 470.86 L 180.14 459.44 L 174.36 447.59 L 169.75 435.50 L 166.97 423.41 L 166.51 411.63 L 168.67 400.44 L 173.49 390.13 L 180.79 380.86 L 190.15 372.72 L 200.99 365.65 L 212.62 359.46 L 224.33 353.85 L 235.44 348.44 L 245.38 342.80 L 253.77 336.50 L 260.40 329.20 L 265.29 320.64 L 268.69 310.72 L 270.99 299.52 L 272.70 287.28 L 274.41 274.41 L 276.70 261.43 L 280.08 248.94 L 284.93 237.52 L 291.49 227.72 L 299.81 219.94 L 309.78 214.44 L 321.12 211.23 L 333.48 210.14 L 346.41 210.79 L 359.46 212.62 L 372.23 214.97 L 384.39 217.12 L 395.76 218.40 L 406.24 218.23 L 415.90 216.22 L 424.89 212.17 L 433.47 206.15 L 441.91 198.43 L 450.49 189.54 L 459.44 180.14 L 468.92 170.98 L 479.00 162.86 L 489.63 156.48 L 500.70 152.40 L 512.00 151.00 L 523.30 152.40 L 534.37 156.48 L 545.00 162.86 L 555.08 170.98 L 564.56 180.14 L 573.51 189.54 L 582.09 198.43 L 590.53 206.15 L 599.11 212.17 L 608.10 216.22 L 617.76 218.23 L 628.24 218.40 L 639.61 217.12 L 651.77 214.97 L 664.54 212.62 L 677.59 210.79 L 690.52 210.14 L 702.88 211.23 L 714.22 214.44 L 724.19 219.94 L 732.51 227.72 L 739.07 237.52 L 743.92 248.94 L 747.30 261.43 L 749.59 274.41 L 751.30 287.28 L 753.01 299.52 L 755.31 310.72 L 758.71 320.64 L 763.60 329.20 L 770.23 336.50 L 778.62 342.80 L 788.56 348.44 L 799.67 353.85 L 811.38 359.46 L 823.01 365.65 L 833.85 372.72 L 843.21 380.86 L 850.51 390.13 L 855.33 400.44 L 857.49 411.63 L 857.03 423.41 L 854.25 435.50 L 849.64 447.59 L 843.86 459.44 L 837.69 470.86 L 831.88 481.76 L 827.15 492.17 L 824.07 502.19 Z" fill="url(#mac-scallop)"/>
+    </g>
+    <path d="M 382.36 102.00 L 641.64 102.00 C 722.37 102.00, 762.73 102.00, 806.18 115.74 C 853.62 133.01, 890.99 170.38, 908.26 217.82 C 922.00 261.27, 922.00 301.63, 922.00 382.36 L 922.00 641.64 C 922.00 722.37, 922.00 762.73, 908.26 806.18 C 890.99 853.62, 853.62 890.99, 806.18 908.26 C 762.73 922.00, 722.37 922.00, 641.64 922.00 L 382.36 922.00 C 301.63 922.00, 261.27 922.00, 217.82 908.26 C 170.38 890.99, 133.01 853.62, 115.74 806.18 C 102.00 762.73, 102.00 722.37, 102.00 641.64 L 102.00 382.36 C 102.00 301.63, 102.00 261.27, 115.74 217.82 C 133.01 170.38, 170.38 133.01, 217.82 115.74 C 261.27 102.00, 301.63 102.00, 382.36 102.00 Z" fill="none" stroke="url(#mac-rim)" stroke-width="4"/>
+  </g>
+  
+  <g>
+    <!-- Subtle inner cavity lip shadow visible inside the carved chevron-A -->
+    <g clip-path="url(#mac-cutout)" opacity="0.32">
+      <path d="M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z" fill="none" stroke="#01123B" stroke-width="26" transform="translate(0, 10)"/>
+    </g>
+
+    <!-- Sculpted Dual-Facet Ceramic Shield -->
+    <g filter="url(#mac-shield-sh)">
+      <path clip-path="url(#mac-lh)" fill="url(#mac-left)" fill-rule="evenodd" d="M 512 218 C 562 218, 658 247, 745 288 C 764 297, 774 316, 774 338 L 774 480 C 774 630, 662 742, 534 796 C 520 802, 504 802, 490 796 C 362 742, 250 630, 250 480 L 250 338 C 250 316, 260 297, 279 288 C 366 247, 462 218, 512 218 Z M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/>
+      <path clip-path="url(#mac-rh)" fill="url(#mac-right)" fill-rule="evenodd" d="M 512 218 C 562 218, 658 247, 745 288 C 764 297, 774 316, 774 338 L 774 480 C 774 630, 662 742, 534 796 C 520 802, 504 802, 490 796 C 362 742, 250 630, 250 480 L 250 338 C 250 316, 260 297, 279 288 C 366 247, 462 218, 512 218 Z M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/>
+      <!-- Seamlessly feathered top-crown specular catch-light -->
+      <path fill="none" stroke="url(#mac-crown-spec)" stroke-width="4" stroke-linecap="round"
+            d="M 278 292 C 366 250, 462 222, 512 222 C 562 222, 658 250, 746 292"/>
+      <!-- Precision central spine ridge highlight -->
+      <line x1="511" y1="223" x2="511" y2="332" stroke="#FFFFFF" stroke-opacity="0.50" stroke-width="2.5"/>
+      <line x1="511" y1="674" x2="511" y2="796" stroke="#FFFFFF" stroke-opacity="0.36" stroke-width="2.5"/>
+    </g>
+
+    <!-- Dual-Facet Sculpted Emerald Core Jewel (Active Protection Signal) -->
+    <g filter="url(#mac-core-sh)">
+      <path clip-path="url(#mac-lh)" fill="url(#mac-em-l)" d="M 505 566 C 508 560, 516 560, 519 566 L 559 637 C 564 646, 558 657, 548 659 C 536 661, 524 665, 512 671 C 500 665, 488 661, 476 659 C 466 657, 460 646, 465 637 Z"/>
+      <path clip-path="url(#mac-rh)" fill="url(#mac-em-r)" d="M 505 566 C 508 560, 516 560, 519 566 L 559 637 C 564 646, 558 657, 548 659 C 536 661, 524 665, 512 671 C 500 665, 488 661, 476 659 C 466 657, 460 646, 465 637 Z"/>
+      <path fill="url(#mac-em-spec)" d="M 512 565 L 548 627 C 530 635, 494 635, 476 627 Z"/>
+    </g>
+  </g>
+</svg>

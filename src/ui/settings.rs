@@ -1,0 +1,1305 @@
+//! FlClash-inspired Settings ("Tools") tab: Material You appearance & accent picker,
+//! multi-language selector, desktop integration, encrypted upstream DNS selector, block mode,
+//! FlClash `Memory info` bar + local DNS proxy, GitHub subscription acceleration, Android
+//! split-tunnel bypass, iOS extension shortcuts, and reset controls.
+
+use adshield_dns::{BlockMode, UPSTREAM_PRESETS, upstream_preset_by_id};
+use adshield_filter::GithubMirrorMode;
+use nsh_base::button;
+use nsh_core::{TransformKind, prelude::*};
+
+use crate::{
+    desktop_shell::GLOBAL_TOGGLE_SHORTCUT,
+    i18n::AppLanguage,
+    state::{
+        APP_VERSION, AppAppearance, AppController, AppTab, ExportFormat, FilterSubTab, GITHUB_REPO,
+        ThemeAccent,
+    },
+    ui::{
+        icons::{
+            ICON_APPS, ICON_BRANCH, ICON_CHECK, ICON_CHIP, ICON_COPY, ICON_DEVICE, ICON_GLOBE,
+            ICON_LOCK, ICON_MOON, ICON_PALETTE, ICON_RULE_LIST, ICON_SHIELD, ICON_SLIDERS,
+            ICON_SUN, ICON_TARGET, glyph,
+        },
+        motion::{DURATION_FEEDBACK_MS, DURATION_STATE_MS, animated_ratio, reveal_on_mount},
+        theme::{
+            PAGE_MAX_WIDTH, Palette, SegmentPos, Space, action_button, badge, card,
+            card_error_banner, card_header, connected_segment, danger_action_button,
+            disclosure_button, divider, icon_action_button, inline_field_error,
+            is_wide_layout, page_scroll_body, section_heading, text_input, toggle_switch,
+            tone_tile,
+        },
+    },
+};
+
+/// Renders the streamlined Settings screen: everyday appearance/language/device controls up front,
+/// with power-user DNS, engine, proxy, and GitHub mirror controls tucked inside Advanced Settings.
+pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
+    let language = ctrl.language;
+    let accent = ctrl.accent;
+    let upstream_id = ctrl.upstream_id;
+    let show_advanced = ctrl.show_advanced_settings;
+    let is_desktop = ctrl.platform.is_desktop;
+    let is_ios = ctrl.platform.os == nsh_core::platform::Os::Ios;
+    let is_android = ctrl.platform.os == nsh_core::platform::Os::Android;
+    let has_device_section = is_desktop || is_ios || is_android;
+    let appearance_ctrl = ctrl.clone();
+    let language_ctrl = ctrl.clone();
+    let dns_ctrl = ctrl.clone();
+    let mirror_ctrl = ctrl.clone();
+    let desktop_ctrl = ctrl.clone();
+    let ios_ctrl = ctrl.clone();
+    let android_ctrl = ctrl.clone();
+
+    scroll().flex_1().child(page_scroll_body(
+        PAGE_MAX_WIDTH,
+        view()
+            .gap(px(Space::SECTION))
+            // Section 1: Appearance & Language
+            .child(
+                view()
+                    .gap(px(Space::ITEM))
+                    .child(section_heading(move || {
+                        SharedString::from(language.get().resolve().settings_section_appearance())
+                    }))
+                    .child(
+                        view()
+                            .gap(px(Space::SECTION))
+                            .child(appearance_and_theme_card(appearance_ctrl))
+                            .child(language_card(language_ctrl)),
+                    ),
+            )
+            // Section 2: Current Device only (never clutters iOS/Desktop with Android controls or vice versa)
+            .child(when(
+                move || has_device_section,
+                move || {
+                    let desk = desktop_ctrl.clone();
+                    let ios = ios_ctrl.clone();
+                    let and = android_ctrl.clone();
+                    view()
+                        .gap(px(Space::ITEM))
+                        .child(section_heading(move || {
+                            SharedString::from(language.get().resolve().settings_section_platform())
+                        }))
+                        .child(
+                            view()
+                                .gap(px(Space::SECTION))
+                                .child(when(is_desktop, move || {
+                                    desktop_integration_card(desk.clone())
+                                }))
+                                .child(when(is_ios, move || ios_integration_card(ios.clone())))
+                                .child(when(is_android, move || {
+                                    android_bypass_card(and.clone())
+                                })),
+                        )
+                },
+            ))
+            // Section 3: Collapsible Advanced Settings (Upstream DNS, Engine Options, GitHub Mirror, Local Proxy)
+            .child(
+                view()
+                    .gap(px(Space::ITEM))
+                    .child(disclosure_button(
+                        ICON_SLIDERS,
+                        move || SharedString::from(language.get().resolve().advanced_settings_title()),
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().advanced_settings_subtitle(),
+                            )
+                        },
+                        move || {
+                            let id = upstream_id.get();
+                            let name = upstream_preset_by_id(&id).map(|p| p.name)?;
+                            Some(SharedString::from(name))
+                        },
+                        "Toggle Advanced Settings",
+                        show_advanced,
+                        accent,
+                    ))
+                    .child(when(
+                        move || show_advanced.get(),
+                        move || {
+                            let dns = dns_ctrl.clone();
+                            let mirror = mirror_ctrl.clone();
+                            view()
+                                .gap(px(Space::SECTION))
+                                .child(upstream_dns_card(dns.clone()))
+                                .child(engine_options_card(dns.clone()))
+                                .child(memory_proxy_and_cache_card(dns))
+                                .child(github_acceleration_card(mirror))
+                        },
+                    )),
+            )
+            .child(updates_card(ctrl.clone()))
+            .child(reset_card(ctrl)),
+    ))
+}
+
+/// FlClash-styled multi-language selector card with native-script pills & live OS locale auto-detect.
+fn language_card(ctrl: AppController) -> View {
+    let language = ctrl.language;
+    let accent = ctrl.accent;
+
+    card()
+        .gap_3()
+        .justify_between()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(card_header(ICON_GLOBE, move || {
+                    SharedString::from(language.get().resolve().language_card_title())
+                }))
+                .child(badge(
+                    move || SharedString::from(language.get().resolve().short_badge()),
+                    move || accent.get().tokens().primary,
+                    move || accent.get().tokens().soft,
+                )),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .children(AppLanguage::ALL.into_iter().map(move |choice| {
+                    let set_ctrl = ctrl.clone();
+                    button()
+                        .selected(move || language.get() == choice)
+                        .accessibility_label(Some(format!("Language {}", choice.a11y_key()).into()))
+                        .on_press(move || set_ctrl.select_language(choice))
+                        .cursor_pointer()
+                        .min_h(px(36.0))
+                        .hit_slop(EdgeInsets::all(px(4.0)))
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .px_3()
+                        .py_2()
+                        .rounded_full()
+                        .bg(move || {
+                            if language.get() == choice {
+                                accent.get().tokens().primary
+                            } else {
+                                Palette::TONE
+                            }
+                        })
+                        .transition()
+                        .duration(DURATION_FEEDBACK_MS)
+                        .ease_bezier(0.16, 1.0, 0.3, 1.0)
+                        .hover(move |s| {
+                            s.bg(move || {
+                                if language.get() == choice {
+                                    accent.get().tokens().primary
+                                } else {
+                                    Palette::TONE_HOVER
+                                }
+                            })
+                        })
+                        .active(|s| s.scale(0.96).opacity(0.82))
+                        .focus_visible(move |s| {
+                            s.ring(px(2.0))
+                                .ring_color(move || accent.get().tokens().primary)
+                                .ring_offset(px(1.5))
+                        })
+                        .child(
+                            text(move || {
+                                let resolved = language.get().resolve();
+                                choice.chip_label(resolved)
+                            })
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || {
+                                if language.get() == choice {
+                                    accent.get().tokens().on_primary
+                                } else {
+                                    Palette::TEXT_PRIMARY
+                                }
+                            })
+                            .transition_colors()
+                            .duration(DURATION_FEEDBACK_MS),
+                        )
+                })),
+        )
+        .child(
+            text(move || language.get().resolve().language_hint())
+                .text_size(px(11.0))
+                .text_color(Palette::TEXT_MUTED),
+        )
+}
+
+/// Clean Desktop integration card (macOS / Windows / Linux): Launch at Login & Global Hotkey.
+fn desktop_integration_card(ctrl: AppController) -> impl IntoElement {
+    let login_sig = ctrl.launch_at_login;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let login_ctrl = ctrl.clone();
+    let os_badge = ctrl.platform.os_badge;
+
+    card()
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(card_header(ICON_DEVICE, move || {
+                    SharedString::from(language.get().resolve().desktop_tray_title())
+                }))
+                .child(badge(
+                    os_badge,
+                    move || accent.get().tokens().primary,
+                    move || accent.get().tokens().soft,
+                )),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap_1()
+                        .child(
+                            text(move || language.get().resolve().launch_at_login_title())
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::TEXT_PRIMARY),
+                        )
+                        .child(
+                            text(move || language.get().resolve().launch_at_login_desc())
+                                .text_size(px(11.0))
+                                .text_color(Palette::TEXT_MUTED),
+                        ),
+                )
+                .child(toggle_switch(
+                    move || login_sig.get(),
+                    "Toggle Launch at Login",
+                    accent,
+                    move |_| login_ctrl.toggle_launch_at_login(),
+                )),
+        )
+        .child({
+            let retry_login = ctrl.clone();
+            let dis_login = ctrl.clone();
+            card_error_banner(
+                ctrl.launch_login_error,
+                move || SharedString::from(language.get().resolve().btn_retry()),
+                move || retry_login.toggle_launch_at_login(),
+                move || dis_login.launch_login_error.set(None),
+                accent,
+            )
+        })
+        .child(divider())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    view().flex_1().min_w(px(0.0)).child(
+                        text(move || language.get().resolve().desktop_hotkey_desc())
+                            .text_size(px(12.0))
+                            .text_color(Palette::TEXT_SECONDARY),
+                    ),
+                )
+                .child(badge(
+                    GLOBAL_TOGGLE_SHORTCUT,
+                    Palette::TEXT_PRIMARY,
+                    Palette::TONE,
+                )),
+        )
+}
+
+/// FlClash Material You Appearance + Dynamic Accent Color Seed Picker.
+fn appearance_and_theme_card(ctrl: AppController) -> View {
+    let appearance = ctrl.appearance;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let appearance_ctrl = ctrl.clone();
+    let choices = [
+        (
+            AppAppearance::System,
+            "System",
+            ICON_DEVICE,
+            SegmentPos::First,
+        ),
+        (AppAppearance::Light, "Light", ICON_SUN, SegmentPos::Middle),
+        (AppAppearance::Dark, "Dark", ICON_MOON, SegmentPos::Last),
+    ];
+
+    card()
+        .gap_3()
+        .justify_between()
+        .child(card_header(ICON_PALETTE, move || {
+            SharedString::from(language.get().resolve().appearance_theme_title())
+        }))
+        .child(
+            view().flex_row().gap_1().children(choices.into_iter().map(
+                move |(choice, a11y, icon_svg, pos)| {
+                    let set_ctrl = appearance_ctrl.clone();
+                    connected_segment(
+                        Some(icon_svg),
+                        move || {
+                            SharedString::from(language.get().resolve().appearance_choice(choice))
+                        },
+                        format!("Theme {a11y}"),
+                        pos,
+                        move || appearance.get() == choice,
+                        accent,
+                        move || set_ctrl.select_appearance(choice),
+                    )
+                },
+            )),
+        )
+        .child(
+            view()
+                .gap_2()
+                .child(
+                    text(move || language.get().resolve().accent_palette_label())
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(Palette::TEXT_MUTED),
+                )
+                .child(view().flex_row().flex_wrap().gap_2().children(
+                    ThemeAccent::ALL.into_iter().map(move |seed| {
+                        let set_ctrl = ctrl.clone();
+                        let tokens = seed.tokens();
+                        button()
+                            .selected(move || accent.get() == seed)
+                            .accessibility_label(Some(format!("Accent {}", seed.label()).into()))
+                            .on_press(move || set_ctrl.select_accent(seed))
+                            .cursor_pointer()
+                            .min_h(px(36.0))
+                            .hit_slop(EdgeInsets::all(px(4.0)))
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .px_3()
+                            .py_1()
+                            .rounded_full()
+                            .bg(move || {
+                                if accent.get() == seed {
+                                    tokens.soft
+                                } else {
+                                    Palette::TONE
+                                }
+                            })
+                            .border_1()
+                            .border_color(move || {
+                                if accent.get() == seed {
+                                    tokens.primary
+                                } else {
+                                    AdaptiveColor::TRANSPARENT
+                                }
+                            })
+                            .transition()
+                            .duration(DURATION_FEEDBACK_MS)
+                            .ease_bezier(0.16, 1.0, 0.3, 1.0)
+                            .hover(move |s| {
+                                s.bg(move || {
+                                    if accent.get() == seed {
+                                        tokens.soft
+                                    } else {
+                                        Palette::TONE_HOVER
+                                    }
+                                })
+                            })
+                            .active(|s| s.scale(0.96).opacity(0.82))
+                            .focus_visible(move |s| {
+                                s.ring(px(2.0))
+                                    .ring_color(tokens.primary)
+                                    .ring_offset(px(1.5))
+                            })
+                            .child(
+                                view()
+                                    .w(px(18.0))
+                                    .h(px(18.0))
+                                    .rounded_full()
+                                    .bg(tokens.swatch)
+                                    .items_center()
+                                    .justify_center()
+                                    .child(when(
+                                        move || accent.get() == seed,
+                                        move || {
+                                            let (op, _) = reveal_on_mount(0.0, 140.0);
+                                            view().bind_opacity(&op).child(glyph(
+                                                ICON_CHECK,
+                                                11.0,
+                                                tokens.on_primary,
+                                            ))
+                                        },
+                                    )),
+                            )
+                            .child(
+                                text(move || language.get().resolve().accent_label(seed))
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || {
+                                        if accent.get() == seed {
+                                            tokens.primary
+                                        } else {
+                                            Palette::TEXT_PRIMARY
+                                        }
+                                    })
+                                    .transition_colors()
+                                    .duration(DURATION_FEEDBACK_MS),
+                            )
+                    }),
+                )),
+        )
+}
+
+/// FlClash Proxy-Group-styled selectable encrypted upstream DNS list.
+fn upstream_dns_card(ctrl: AppController) -> impl IntoElement {
+    let selected_id = ctrl.upstream_id;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+
+    card()
+        .gap_2()
+        .child(card_header(ICON_LOCK, move || {
+            SharedString::from(language.get().resolve().upstream_dns_title())
+        }))
+        .children(UPSTREAM_PRESETS.iter().map(move |preset| {
+            let pick_ctrl = ctrl.clone();
+            let id = preset.id;
+            let fallback_sub = preset.subtitle;
+            let proto_badge = preset.to_protocol().badge();
+
+            button()
+                .selected(move || selected_id.get() == id)
+                .accessibility_label(Some(format!("Select upstream {}", preset.name).into()))
+                .on_press(move || pick_ctrl.select_upstream(id))
+                .cursor_pointer()
+                .p_3()
+                .rounded(px(16.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(move || {
+                    if selected_id.get() == id {
+                        accent.get().tokens().primary
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .bg(move || {
+                    if selected_id.get() == id {
+                        accent.get().tokens().soft
+                    } else {
+                        Palette::TONE
+                    }
+                })
+                .transition()
+                .duration(DURATION_STATE_MS)
+                .ease_bezier(0.16, 1.0, 0.3, 1.0)
+                .hover(move |s| {
+                    s.bg(move || {
+                        if selected_id.get() == id {
+                            accent.get().tokens().soft
+                        } else {
+                            Palette::TONE_HOVER
+                        }
+                    })
+                })
+                .active(|s| s.scale(0.985).opacity(0.86))
+                .focus_visible(move |s| {
+                    s.ring(px(2.0))
+                        .ring_color(move || accent.get().tokens().primary)
+                        .ring_offset(px(1.5))
+                })
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            // Leading protocol squircle matching FlClash's Proxy Group items.
+                            view()
+                                .w(px(34.0))
+                                .h(px(34.0))
+                                .rounded(px(11.0))
+                                .border_curve(BorderCurve::Continuous)
+                                .flex_shrink_0()
+                                .items_center()
+                                .justify_center()
+                                .bg(move || {
+                                    if selected_id.get() == id {
+                                        accent.get().tokens().primary
+                                    } else {
+                                        Palette::CARD
+                                    }
+                                })
+                                .transition_colors()
+                                .duration(DURATION_STATE_MS)
+                                .child(
+                                    text(proto_badge)
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(move || {
+                                            if selected_id.get() == id {
+                                                accent.get().tokens().on_primary
+                                            } else {
+                                                Palette::TEXT_SECONDARY
+                                            }
+                                        })
+                                        .transition_colors()
+                                        .duration(DURATION_STATE_MS),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .gap_1()
+                                .child(
+                                    text(preset.name)
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(Palette::TEXT_PRIMARY),
+                                )
+                                .child(
+                                    text(move || {
+                                        language.get().resolve().upstream_subtitle(id, fallback_sub)
+                                    })
+                                    .text_size(px(11.0))
+                                    .text_color(Palette::TEXT_MUTED),
+                                ),
+                        )
+                        .child(when(
+                            move || selected_id.get() == id,
+                            move || {
+                                let (op, _) = reveal_on_mount(0.0, 150.0);
+                                view()
+                                    .bind_opacity(&op)
+                                    .child(glyph(ICON_CHECK, 16.0, move || {
+                                        accent.get().tokens().primary
+                                    }))
+                            },
+                        )),
+                )
+        }))
+}
+
+/// Consolidated filtering engine options: CNAME uncloaking, DNS cache, and blocked DNS wire mode.
+fn engine_options_card(ctrl: AppController) -> impl IntoElement {
+    let current = ctrl.block_mode;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let cname_ctrl = ctrl.clone();
+    let cache_ctrl = ctrl.clone();
+    let modes = [
+        (BlockMode::NullIp, ICON_RULE_LIST, SegmentPos::First),
+        (BlockMode::NxDomain, ICON_GLOBE, SegmentPos::Middle),
+        (BlockMode::Refused, ICON_TARGET, SegmentPos::Last),
+    ];
+
+    card()
+        .gap_3()
+        .child(card_header(ICON_BRANCH, move || {
+            SharedString::from(language.get().resolve().engine_options_title())
+        }))
+        .child(engine_toggle_row(
+            move || SharedString::from(language.get().resolve().cname_title()),
+            move || SharedString::from(language.get().resolve().cname_desc()),
+            ctrl.cname_uncloaking,
+            "Toggle CNAME Uncloaking",
+            accent,
+            move |_| cname_ctrl.toggle_cname_uncloaking(),
+        ))
+        .child(divider())
+        .child(engine_toggle_row(
+            move || SharedString::from(language.get().resolve().dns_cache_title()),
+            move || SharedString::from(language.get().resolve().dns_cache_desc()),
+            ctrl.cache_enabled,
+            "Toggle DNS Cache",
+            accent,
+            move |_| cache_ctrl.toggle_cache_enabled(),
+        ))
+        .child(divider())
+        .child(
+            view()
+                .gap_2()
+                .child(
+                    text(move || language.get().resolve().blocked_dns_response_title())
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Palette::TEXT_SECONDARY),
+                )
+                .child(view().flex_row().gap_1().children(modes.into_iter().map(
+                    move |(mode, icon_svg, pos)| {
+                        let select_ctrl = ctrl.clone();
+                        connected_segment(
+                            Some(icon_svg),
+                            move || {
+                                let r = language.get().resolve();
+                                SharedString::from(if is_wide_layout() {
+                                    r.block_mode_full(mode)
+                                } else {
+                                    r.block_mode_short(mode)
+                                })
+                            },
+                            mode.label(),
+                            pos,
+                            move || current.get() == mode,
+                            accent,
+                            move || select_ctrl.select_block_mode(mode),
+                        )
+                    },
+                )))
+                .child(
+                    text(move || language.get().resolve().blocked_dns_response_hint())
+                        .text_size(px(11.0))
+                        .text_color(Palette::TEXT_MUTED),
+                ),
+        )
+}
+
+fn engine_toggle_row(
+    title: impl IntoReactive<SharedString>,
+    subtitle: impl IntoReactive<SharedString>,
+    checked: Signal<bool>,
+    accessibility_label: &'static str,
+    accent: Signal<ThemeAccent>,
+    on_change: impl Fn(bool) + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap_1()
+                .child(
+                    text(title)
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Palette::TEXT_PRIMARY),
+                )
+                .child(
+                    text(subtitle)
+                        .text_size(px(11.0))
+                        .text_color(Palette::TEXT_MUTED),
+                ),
+        )
+        .child(toggle_switch(
+            move || checked.get(),
+            accessibility_label,
+            accent,
+            on_change,
+        ))
+}
+
+/// FlClash `Memory info` proportional bar paired with live Local UDP DNS Proxy & Cache controls.
+fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoElement {
+    let proxy_ctrl = ctrl.clone();
+    let cache_ctrl = ctrl.clone();
+    let copy_ctrl = ctrl.clone();
+    let cmd_ctrl = ctrl.clone();
+    let is_desktop = ctrl.platform.is_desktop;
+    let proxy_addr = ctrl.local_proxy_addr;
+    let cache_stats = ctrl.cache_stats;
+    let engine_stats = ctrl.engine_stats;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let mem_ratio = animated_ratio(move || {
+        let kb = engine_stats.get().estimated_memory_bytes as f32 / 1024.0;
+        (kb / 15_360.0).clamp(0.06, 1.0)
+    });
+
+    card()
+        .gap_3()
+        .child(card_header(ICON_CHIP, move || {
+            SharedString::from(language.get().resolve().memory_proxy_cache_title())
+        }))
+        .child(
+            // FlClash-style Memory Info readout + proportional segmented usage bar.
+            view()
+                .gap_2()
+                .child(
+                    view()
+                        .flex_row()
+                        .items_baseline()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_baseline()
+                                .gap_1()
+                                .child(
+                                    text(move || {
+                                        let kb = engine_stats.get().estimated_memory_bytes / 1024;
+                                        format!("{kb}")
+                                    })
+                                    .text_size(px(22.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .tabular_nums()
+                                    .text_color(Palette::TEXT_PRIMARY),
+                                )
+                                .child(
+                                    text(move || {
+                                        language.get().resolve().ios_memory_ceiling_suffix()
+                                    })
+                                    .text_size(px(11.0))
+                                    .text_color(Palette::TEXT_MUTED),
+                                ),
+                        ),
+                )
+                .child(
+                    view()
+                        .h(px(6.0))
+                        .w_full()
+                        .rounded_full()
+                        .bg(Palette::TONE)
+                        .overflow_hidden()
+                        .flex_row()
+                        .child(
+                            view()
+                                .h_full()
+                                .w_full()
+                                .rounded_full()
+                                .origin_left()
+                                .bg(move || accent.get().tokens().primary)
+                                .transition_colors()
+                                .duration(DURATION_STATE_MS)
+                                .bind_transform(TransformKind::ScaleX, &mem_ratio),
+                        ),
+                ),
+        )
+        .child(divider())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap_1()
+                        .child(
+                            text(move || language.get().resolve().local_udp_proxy_title())
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::TEXT_PRIMARY),
+                        )
+                        .child(
+                            text(move || {
+                                let addr = proxy_addr.get();
+                                language.get().resolve().fmt_proxy_status(addr.as_deref())
+                            })
+                            .text_size(px(11.0))
+                            .tabular_nums()
+                            .text_color(Palette::TEXT_MUTED),
+                        ),
+                )
+                .child(action_button(
+                    move || {
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .btn_toggle_proxy(proxy_addr.get().is_some()),
+                        )
+                    },
+                    "Toggle Local DNS Proxy",
+                    true,
+                    accent,
+                    move || proxy_ctrl.toggle_local_dns_proxy(),
+                )),
+        )
+        .child({
+            let retry_proxy = ctrl.clone();
+            let dis_proxy = ctrl.clone();
+            card_error_banner(
+                ctrl.proxy_error,
+                move || SharedString::from(language.get().resolve().btn_retry()),
+                move || retry_proxy.toggle_local_dns_proxy(),
+                move || dis_proxy.proxy_error.set(None),
+                accent,
+            )
+        })
+        .child(divider())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    view().flex_1().min_w(px(0.0)).child(
+                        text(move || {
+                            let s = cache_stats.get();
+                            language
+                                .get()
+                                .resolve()
+                                .fmt_cache_stats(s.entries, s.hits, s.misses)
+                        })
+                        .text_size(px(12.0))
+                        .tabular_nums()
+                        .text_color(Palette::TEXT_MUTED),
+                    ),
+                )
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().btn_clear_cache()),
+                    "Clear DNS Cache",
+                    false,
+                    accent,
+                    move || cache_ctrl.clear_dns_cache(),
+                )),
+        )
+        .child(when(
+            move || is_desktop,
+            move || {
+                let copy = copy_ctrl.clone();
+                let cmd = cmd_ctrl.clone();
+                tone_tile()
+                    .gap_2()
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                text(move || language.get().resolve().system_dns_cmd_label())
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Palette::TEXT_SECONDARY),
+                            )
+                            .child(icon_action_button(
+                                ICON_COPY,
+                                move || SharedString::from(language.get().resolve().btn_copy()),
+                                "Copy System DNS Command",
+                                false,
+                                accent,
+                                move || copy.copy_system_dns_command(),
+                            )),
+                    )
+                    .child(
+                        text(move || {
+                            cmd.system_dns_command()
+                                .map_or_else(String::new, |(_, c)| c)
+                        })
+                        .text_size(px(11.0))
+                        .text_color(Palette::TEXT_PRIMARY),
+                    )
+            },
+        ))
+}
+
+/// GitHub subscription smart-acceleration selector & custom mirror configuration card.
+fn github_acceleration_card(ctrl: AppController) -> impl IntoElement {
+    let mode_sig = ctrl.github_mirror_mode;
+    let active_channel = ctrl.active_github_channel;
+    let custom_mirror_input = ctrl.custom_mirror_input;
+    let mirror_err = ctrl.mirror_input_error;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let apply_ctrl = ctrl.clone();
+    let submit_ctrl = ctrl.clone();
+
+    let modes = [
+        (GithubMirrorMode::Auto, SegmentPos::First),
+        (GithubMirrorMode::JsDelivr, SegmentPos::Middle),
+        (GithubMirrorMode::GhProxy, SegmentPos::Middle),
+        (GithubMirrorMode::Direct, SegmentPos::Last),
+    ];
+
+    card()
+        .gap_2()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(card_header(ICON_BRANCH, move || {
+                    SharedString::from(language.get().resolve().github_accel_title())
+                }))
+                .child(badge(
+                    move || {
+                        let ch = active_channel.get();
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .github_accel_badge(mode_sig.get(), ch.as_deref()),
+                        )
+                    },
+                    move || {
+                        if mode_sig.get() == GithubMirrorMode::Direct {
+                            Palette::TEXT_SECONDARY
+                        } else {
+                            accent.get().tokens().primary
+                        }
+                    },
+                    move || {
+                        if mode_sig.get() == GithubMirrorMode::Direct {
+                            Palette::TONE
+                        } else {
+                            accent.get().tokens().soft
+                        }
+                    },
+                )),
+        )
+        .child(
+            view()
+                .flex_row()
+                .gap_1()
+                .children(modes.into_iter().map(move |(choice, pos)| {
+                    let pick_ctrl = ctrl.clone();
+                    connected_segment(
+                        None,
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().github_mirror_mode_label(choice),
+                            )
+                        },
+                        format!("GitHub mirror {}", choice.a11y_key()),
+                        pos,
+                        move || mode_sig.get() == choice,
+                        accent,
+                        move || pick_ctrl.select_github_mirror_mode(choice),
+                    )
+                })),
+        )
+        .child(
+            view()
+                .gap_1()
+                .child(
+                    text(move || language.get().resolve().custom_mirror_label())
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(Palette::TEXT_SECONDARY),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .items_center()
+                        .child(text_input(
+                            custom_mirror_input,
+                            move || {
+                                language
+                                    .get()
+                                    .resolve()
+                                    .custom_mirror_placeholder()
+                                    .to_owned()
+                            },
+                            "Custom GitHub Mirror Input",
+                            move |_: &str| submit_ctrl.apply_custom_github_mirror(),
+                        ))
+                        .child(action_button(
+                            move || SharedString::from(language.get().resolve().btn_save()),
+                            "Save Custom GitHub Mirror",
+                            false,
+                            accent,
+                            move || apply_ctrl.apply_custom_github_mirror(),
+                        )),
+                )
+                .child(inline_field_error(mirror_err)),
+        )
+        .child(
+            text(move || language.get().resolve().github_accel_hint(mode_sig.get()))
+                .text_size(px(11.0))
+                .text_color(Palette::TEXT_MUTED),
+        )
+}
+
+fn android_bypass_card(ctrl: AppController) -> impl IntoElement {
+    let add_ctrl = ctrl.clone();
+    let submit_ctrl = ctrl.clone();
+    let apps = ctrl.bypassed_apps;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+
+    card()
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(card_header(ICON_APPS, move || {
+                    SharedString::from(language.get().resolve().android_bypass_title())
+                }))
+                .child(badge(
+                    "Android",
+                    move || accent.get().tokens().primary,
+                    move || accent.get().tokens().soft,
+                )),
+        )
+        .child(
+            text(move || language.get().resolve().android_bypass_desc())
+                .text_size(px(11.0))
+                .text_color(Palette::TEXT_MUTED),
+        )
+        .child(
+            view()
+                .gap_1()
+                .child(
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .items_center()
+                        .child(text_input(
+                            ctrl.new_bypass_app,
+                            move || language.get().resolve().bypass_pkg_placeholder().to_owned(),
+                            "Bypass App Package Input",
+                            move |_: &str| submit_ctrl.add_bypassed_app_from_input(),
+                        ))
+                        .child(action_button(
+                            move || SharedString::from(language.get().resolve().btn_add_app()),
+                            "Add Bypassed App",
+                            false,
+                            accent,
+                            move || add_ctrl.add_bypassed_app_from_input(),
+                        )),
+                )
+                .child(inline_field_error(ctrl.bypass_input_error)),
+        )
+        .child(when(
+            move || apps.get().is_empty(),
+            move || {
+                tone_tile().items_center().py_3().child(
+                    text(move || language.get().resolve().android_bypass_empty())
+                        .text_size(px(12.0))
+                        .text_color(Palette::TEXT_MUTED),
+                )
+            },
+        ))
+        .child(each(
+            apps,
+            |pkg: &String| pkg.clone(),
+            move |pkg_sig, _| {
+                let del_ctrl = ctrl.clone();
+                let pkg = pkg_sig.get_untracked();
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(14.0))
+                    .border_curve(BorderCurve::Continuous)
+                    .bg(Palette::TONE)
+                    .child(
+                        view().flex_1().min_w(px(0.0)).child(
+                            text(move || pkg_sig.get())
+                                .truncate()
+                                .text_size(px(13.0))
+                                .text_color(Palette::TEXT_PRIMARY),
+                        ),
+                    )
+                    .child(action_button(
+                        move || SharedString::from(language.get().resolve().btn_remove()),
+                        format!("Remove bypassed app {pkg}"),
+                        false,
+                        accent,
+                        move || del_ctrl.remove_bypassed_app(&pkg),
+                    ))
+            },
+        ))
+}
+
+fn ios_integration_card(ctrl: AppController) -> impl IntoElement {
+    let jump_safari = ctrl.clone();
+    let jump_profile = ctrl.clone();
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+
+    card()
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(card_header(ICON_SHIELD, move || {
+                    SharedString::from(language.get().resolve().ios_integration_title())
+                }))
+                .child(badge("iOS 15+", Palette::ALLOWED, Palette::ALLOWED_SOFT)),
+        )
+        .child(
+            text(move || language.get().resolve().ios_quick_setup_desc())
+                .text_size(px(12.0))
+                .text_color(Palette::TEXT_MUTED),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .child(action_button(
+                    "Safari JSON",
+                    "Open Safari JSON Export",
+                    false,
+                    accent,
+                    move || {
+                        jump_safari.select_export_format(ExportFormat::SafariJson);
+                        jump_safari.filter_subtab.set(FilterSubTab::Export);
+                        jump_safari.active_tab.set(AppTab::Filters);
+                    },
+                ))
+                .child(action_button(
+                    "iOS .mobileconfig",
+                    "Open iOS DNS Profile Export",
+                    false,
+                    accent,
+                    move || {
+                        jump_profile.select_export_format(ExportFormat::IosMobileConfig);
+                        jump_profile.filter_subtab.set(FilterSubTab::Export);
+                        jump_profile.active_tab.set(AppTab::Filters);
+                    },
+                )),
+        )
+}
+
+fn updates_card(ctrl: AppController) -> impl IntoElement {
+    let check_ctrl = ctrl.clone();
+    let open_ctrl = ctrl.clone();
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let checking = ctrl.checking_updates;
+    let available = ctrl.available_update_version;
+
+    card()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .gap_3()
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(200.0))
+                .gap_1()
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            text(move || language.get().resolve().updates_card_title())
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::TEXT_PRIMARY),
+                        )
+                        .child(badge(
+                            move || {
+                                if let Some(next) = available.get() {
+                                    SharedString::from(format!("v{APP_VERSION} → v{next}"))
+                                } else {
+                                    SharedString::from(format!("v{APP_VERSION}"))
+                                }
+                            },
+                            move || {
+                                if available.get().is_some() {
+                                    Palette::ALLOWED_SOFT
+                                } else {
+                                    Palette::SURFACE_ALT
+                                }
+                            },
+                            move || {
+                                if available.get().is_some() {
+                                    Palette::ALLOWED
+                                } else {
+                                    Palette::TEXT_SECONDARY
+                                }
+                            },
+                        )),
+                )
+                .child(
+                    text(move || {
+                        language
+                            .get()
+                            .resolve()
+                            .fmt_updates_card_desc(APP_VERSION, GITHUB_REPO)
+                    })
+                    .text_size(px(11.0))
+                    .text_color(Palette::TEXT_MUTED),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .child(action_button(
+                    move || {
+                        let lang = language.get().resolve();
+                        SharedString::from(if checking.get() {
+                            lang.btn_checking_updates()
+                        } else {
+                            lang.btn_check_updates()
+                        })
+                    },
+                    "Check for Updates",
+                    true,
+                    accent,
+                    move || check_ctrl.check_for_updates(false),
+                ))
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().btn_github_releases()),
+                    "Open GitHub Releases",
+                    false,
+                    accent,
+                    move || open_ctrl.open_github_releases(),
+                )),
+        )
+}
+
+fn reset_card(ctrl: AppController) -> impl IntoElement {
+    let reset_ctrl = ctrl.clone();
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+
+    card()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .gap_3()
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(180.0))
+                .gap_1()
+                .child(
+                    text(move || language.get().resolve().restore_defaults_title())
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Palette::TEXT_PRIMARY),
+                )
+                .child(
+                    text(move || language.get().resolve().restore_defaults_desc())
+                        .text_size(px(11.0))
+                        .text_color(Palette::TEXT_MUTED),
+                ),
+        )
+        .child(danger_action_button(
+            move || SharedString::from(language.get().resolve().btn_reset_defaults()),
+            "Reset All Settings",
+            accent,
+            move || reset_ctrl.request_reset_defaults(),
+        ))
+}

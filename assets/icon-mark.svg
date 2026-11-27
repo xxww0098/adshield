@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="160 150 704 724" width="704" height="724">
+  <defs>
+    <linearGradient id="bm-left" x1="255" y1="218" x2="512" y2="802" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2CA4FF"/>
+      <stop offset="55%" stop-color="#0A7AFF"/>
+      <stop offset="100%" stop-color="#0750D6"/>
+    </linearGradient>
+    <linearGradient id="bm-right" x1="512" y1="218" x2="774" y2="802" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0A6AF0"/>
+      <stop offset="55%" stop-color="#0744B5"/>
+      <stop offset="100%" stop-color="#052778"/>
+    </linearGradient>
+    <linearGradient id="bm-em-l" x1="464" y1="560" x2="512" y2="670" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6EE7B7"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="bm-em-r" x1="512" y1="560" x2="562" y2="670" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <filter id="bm-sh" x="-18%" y="-12%" width="136%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#062266" flood-opacity="0.28"/>
+    </filter>
+    <clipPath id="bm-lh"><rect x="0" y="0" width="512" height="1024"/></clipPath>
+    <clipPath id="bm-rh"><rect x="512" y="0" width="512" height="1024"/></clipPath>
+  </defs>
+  <g filter="url(#bm-sh)">
+    <path clip-path="url(#bm-lh)" fill="url(#bm-left)" fill-rule="evenodd" d="M 512 218 C 562 218, 658 247, 745 288 C 764 297, 774 316, 774 338 L 774 480 C 774 630, 662 742, 534 796 C 520 802, 504 802, 490 796 C 362 742, 250 630, 250 480 L 250 338 C 250 316, 260 297, 279 288 C 366 247, 462 218, 512 218 Z M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/>
+    <path clip-path="url(#bm-rh)" fill="url(#bm-right)" fill-rule="evenodd" d="M 512 218 C 562 218, 658 247, 745 288 C 764 297, 774 316, 774 338 L 774 480 C 774 630, 662 742, 534 796 C 520 802, 504 802, 490 796 C 362 742, 250 630, 250 480 L 250 338 C 250 316, 260 297, 279 288 C 366 247, 462 218, 512 218 Z M 492 346 C 500 329, 524 329, 532 346 L 670 631 C 677 645, 667 662, 651 662 L 600 662 C 588 662, 577 655, 572 644 L 519 526 C 516 519, 508 519, 505 526 L 452 644 C 447 655, 436 662, 424 662 L 373 662 C 357 662, 347 645, 354 631 Z"/>
+    <path clip-path="url(#bm-lh)" fill="url(#bm-em-l)" d="M 505 566 C 508 560, 516 560, 519 566 L 559 637 C 564 646, 558 657, 548 659 C 536 661, 524 665, 512 671 C 500 665, 488 661, 476 659 C 466 657, 460 646, 465 637 Z"/>
+    <path clip-path="url(#bm-rh)" fill="url(#bm-em-r)" d="M 505 566 C 508 560, 516 560, 519 566 L 559 637 C 564 646, 558 657, 548 659 C 536 661, 524 665, 512 671 C 500 665, 488 661, 476 659 C 466 657, 460 646, 465 637 Z"/>
+  </g>
+</svg>
