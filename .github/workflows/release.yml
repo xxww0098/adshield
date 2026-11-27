@@ -286,14 +286,31 @@ jobs:
           ls -lh "dist/android-${{ matrix.abi }}"
           mkdir -p artifacts
           APK_FILE="$(find "dist/android-${{ matrix.abi }}" -maxdepth 2 -name '*.apk' | head -n 1)"
-          # Verify AdShieldVpnService is present in both AndroidManifest.xml and classes.dex
+          # Verify AdShieldVpnService is present in both AndroidManifest.xml and classes*.dex
           if [ -n "${ANDROID_HOME:-}" ]; then
             AAPT2="$(ls "${ANDROID_HOME}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
             if [ -n "$AAPT2" ]; then
-              "$AAPT2" dump xmltree "$APK_FILE" --file AndroidManifest.xml | grep -q "com.adshield.app.vpn.AdShieldVpnService"
+              MANIFEST_TREE="$("$AAPT2" dump xmltree "$APK_FILE" --file AndroidManifest.xml)"
+              if ! printf '%s\n' "$MANIFEST_TREE" | grep -F "com.adshield.app.vpn.AdShieldVpnService" >/dev/null; then
+                echo "ERROR: AdShieldVpnService missing from AndroidManifest.xml" >&2
+                printf '%s\n' "$MANIFEST_TREE" | grep -E "service|AdShield" || true
+                exit 1
+              fi
+              echo "Verified com.adshield.app.vpn.AdShieldVpnService in AndroidManifest.xml"
             fi
           fi
-          unzip -p "$APK_FILE" classes.dex | strings | grep -q "AdShieldVpnService"
+          DEX_FOUND=0
+          for dex in $(unzip -Z1 "$APK_FILE" 'classes*.dex'); do
+            if unzip -p "$APK_FILE" "$dex" | strings | grep -F "AdShieldVpnService" >/dev/null; then
+              echo "Verified AdShieldVpnService in $dex"
+              DEX_FOUND=1
+              break
+            fi
+          done
+          if [ "$DEX_FOUND" -ne 1 ]; then
+            echo "ERROR: AdShieldVpnService missing from APK DEX files ($(unzip -Z1 "$APK_FILE" 'classes*.dex' | tr '\n' ' '))" >&2
+            exit 1
+          fi
           cp "$APK_FILE" "artifacts/AdShield-${VERSION}-android-${{ matrix.abi }}.apk"
           ls -lh artifacts/
 
@@ -350,7 +367,7 @@ jobs:
       - package-web
       - package-android
       - package-ios
-    if: always() && needs.prepare.result == 'success'
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
