@@ -92,6 +92,7 @@ struct FakeProxyState {
 
 static HEADLESS_FAKE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static FAKE_STATE: OnceLock<Mutex<FakeProxyState>> = OnceLock::new();
+#[cfg(target_os = "macos")]
 static ACTIVE_BACKUP: OnceLock<Mutex<Option<SystemProxyBackup>>> = OnceLock::new();
 static SIGNAL_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 
@@ -99,6 +100,7 @@ fn fake_state() -> &'static Mutex<FakeProxyState> {
     FAKE_STATE.get_or_init(|| Mutex::new(FakeProxyState::default()))
 }
 
+#[cfg(target_os = "macos")]
 fn active_backup() -> &'static Mutex<Option<SystemProxyBackup>> {
     ACTIVE_BACKUP.get_or_init(|| Mutex::new(None))
 }
@@ -250,11 +252,8 @@ pub fn restore_system_proxy() {
             guard.chained_upstream = None;
             guard.restore_count += 1;
         }
-        return;
-    }
-
-    #[cfg(target_os = "macos")]
-    {
+    } else {
+        #[cfg(target_os = "macos")]
         restore_macos_system_proxy();
     }
 }
