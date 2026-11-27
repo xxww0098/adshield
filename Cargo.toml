@@ -25,7 +25,7 @@ unimplemented = "warn"
 [workspace.dependencies]
 adshield-filter = { path = "crates/adshield-filter" }
 adshield-dns = { path = "crates/adshield-dns" }
-nsh-base = "0.7.0"
+nsh-base = { version = "0.7.0", default-features = false }
 nsh-core = { version = "0.7.0", features = ["svg", "updater"] }
 parking_lot = "0.12"
 regex = "1"
@@ -52,6 +52,22 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = []
+# Only needed for running `src/main.rs` directly via `cargo run --features desktop-bin`.
+# Kept out of default features so `nsh package` / `nsh dev` metadata probing (`describe`)
+# does not compile the full OS platform host (`windows` / `gtk4` / `AppKit`) twice.
+desktop-bin = [
+    "dep:nsh-platform-linux",
+    "dep:nsh-platform-macos",
+    "dep:nsh-platform-windows",
+]
+
+[[bin]]
+name = "adshield"
+path = "src/main.rs"
+required-features = ["desktop-bin"]
+
 [dependencies]
 adshield-dns.workspace = true
 adshield-filter.workspace = true
@@ -71,10 +87,10 @@ tracing-subscriber.workspace = true
 cc = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "0.7.0", default-features = false, features = ["svg", "net", "updater"] }
+nsh-platform-linux = { version = "0.7.0", default-features = false, features = ["svg", "net", "updater"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "0.7.0", default-features = false, features = ["svg", "updater"] }
+nsh-platform-macos = { version = "0.7.0", default-features = false, features = ["svg", "updater"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "0.7.0", default-features = false, features = ["svg", "net", "updater"] }
+nsh-platform-windows = { version = "0.7.0", default-features = false, features = ["svg", "net", "updater"], optional = true }

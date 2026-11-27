@@ -16,6 +16,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Route both root Cargo and NSH's `.nsh/rust` workspace into the same target dir
+  # so Swatinem/rust-cache preserves compiled NSH runner deps across releases.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
 jobs:
   prepare:
@@ -93,6 +96,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Exclude build paths from Windows Defender real-time scanning
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:CARGO_HOME, "$env:LOCALAPPDATA\nsh"
+          } catch {
+            Write-Host "Skipping Defender exclusion: $_"
+          }
 
       - name: Install NSH CLI
         shell: pwsh
@@ -102,7 +116,7 @@ jobs:
           "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "$env:USERPROFILE\.nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Package Windows (x86_64)
+      - name: Package Windows (x86_64 zip + setup.exe)
         shell: pwsh
         run: |
           $version = "${{ needs.prepare.outputs.version }}"
@@ -110,13 +124,20 @@ jobs:
           Get-ChildItem -Recurse dist/windows
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           $outZip = "artifacts/AdShield-$version-windows-x86_64.zip"
-          $existing = Get-ChildItem -Path dist/windows -Filter "*.zip" | Select-Object -First 1
+          $existing = Get-ChildItem -Path dist/windows -Filter "AdShield-$version-*.zip" | Select-Object -First 1
+          if (-not $existing) {
+            $existing = Get-ChildItem -Path dist/windows -Filter "*.zip" | Select-Object -First 1
+          }
           if ($existing) {
             Copy-Item $existing.FullName $outZip
           } else {
-            Compress-Archive -Path "dist/windows/*" -DestinationPath $outZip -Force
+            Compress-Archive -Path "dist/windows/AdShield/*" -DestinationPath $outZip -Force
           }
-          Get-Item $outZip
+          $setupExe = Get-ChildItem -Path dist/windows -Filter "*-setup.exe" | Select-Object -First 1
+          if ($setupExe) {
+            Copy-Item $setupExe.FullName "artifacts/AdShield-$version-windows-x86_64-setup.exe"
+          }
+          Get-ChildItem artifacts
 
       - uses: actions/upload-artifact@v4
         with:
@@ -131,6 +152,7 @@ jobs:
 
       - name: Install Linux GTK 4 & packaging dependencies
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list || true
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libpango1.0-dev libcairo2-dev libgdk-pixbuf-2.0-dev libglib2.0-dev pkg-config fuse libfuse2
 
@@ -171,10 +193,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install LLVM & Linux host build dependencies
+      - name: Install LLVM toolchain for WASM C-sys crates
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list || true
           sudo apt-get update
-          sudo apt-get install -y clang llvm libgtk-4-dev libpango1.0-dev libcairo2-dev libgdk-pixbuf-2.0-dev libglib2.0-dev pkg-config
+          sudo apt-get install -y clang llvm
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -216,11 +239,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Linux host build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libpango1.0-dev libcairo2-dev libgdk-pixbuf-2.0-dev libglib2.0-dev pkg-config
 
       - uses: dtolnay/rust-toolchain@stable
         with:

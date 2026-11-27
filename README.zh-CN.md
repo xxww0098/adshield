@@ -211,7 +211,7 @@ cd adshield
 # 方式二：直接通过 NSH CLI 或 Cargo 启动原生桌面窗口
 nsh run
 # 或
-cargo run
+cargo run --features desktop-bin
 ```
 
 ### 测试与代码质量验证

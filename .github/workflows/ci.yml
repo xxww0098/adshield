@@ -18,6 +18,7 @@ jobs:
 
       - name: Install Linux GTK 4 build dependencies
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list || true
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libpango1.0-dev libcairo2-dev libgdk-pixbuf-2.0-dev libglib2.0-dev pkg-config
 

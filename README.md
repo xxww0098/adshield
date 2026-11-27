@@ -211,7 +211,7 @@ cd adshield
 # Option B: Launch directly via NSH CLI or Cargo
 nsh run
 # or
-cargo run
+cargo run --features desktop-bin
 ```
 
 ### Run Verification & Test Suites
