@@ -88,12 +88,10 @@ case "$TARGET" in
     ;;
 
   android)
-    echo "==> Building adshield-ffi JNI libraries for Android (arm64-v8a, armeabi-v7a, x86_64)"
+    echo "==> Building Android VPN Service library (platform/android/libs/adshield-vpn.jar)"
+    ./scripts/build-android-vpn-jar.sh
+    echo "==> Packaging NSH app for Android APK (with embedded AdShieldVpnService + in-process Rust DNS shield)"
     rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-    cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
-      -o platform/android/jniLibs \
-      build -p adshield-ffi --release
-    echo "==> Packaging NSH app for Android APK"
     nsh component add android || true
     nsh package --target android
     ;;

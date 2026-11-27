@@ -10,17 +10,16 @@ use nsh_core::{geometry::Axis, prelude::*};
 use crate::{
     state::{AppAppearance, AppController, AppTab},
     ui::{
-        feedback::notification_inbox_popover,
         icons::{
-            BRAND_SHIELD, ICON_BELL, ICON_MOON, ICON_SUN, NAV_ACTIVITY,
-            NAV_ACTIVITY_FILLED, NAV_DASHBOARD, NAV_DASHBOARD_FILLED, NAV_FILTERS,
-            NAV_FILTERS_FILLED, NAV_SETTINGS, NAV_SETTINGS_FILLED, SCALLOP_8_BG, glyph,
-            glyph_reactive, svg_inline,
+            BRAND_SHIELD, ICON_MOON, ICON_SUN, NAV_ACTIVITY, NAV_ACTIVITY_FILLED, NAV_DASHBOARD,
+            NAV_DASHBOARD_FILLED, NAV_FILTERS, NAV_FILTERS_FILLED, NAV_SETTINGS,
+            NAV_SETTINGS_FILLED, SCALLOP_8_BG, glyph, glyph_reactive, svg_inline,
         },
         motion::{
-            DURATION_FEEDBACK_MS, DURATION_STATE_MS, icon_flip_on_change, live_dot_opacity,
+            DURATION_FEEDBACK_MS, DURATION_STATE_MS, active_icon_pop, directional_tab_motion,
+            icon_flip_on_change, live_dot_opacity,
         },
-        theme::{PAGE_MAX_WIDTH, Palette, badge, is_wide_layout},
+        theme::{PAGE_MAX_WIDTH, Palette, is_wide_layout},
     },
 };
 
@@ -53,7 +52,6 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
     let enabled = ctrl.protection_enabled;
     let accent = ctrl.accent;
     let language = ctrl.language;
-    let os_badge = ctrl.platform.os_badge;
     let is_macos = ctrl.platform.os == nsh_core::platform::Os::MacOs;
 
     let live_dot_op = live_dot_opacity(enabled);
@@ -75,51 +73,40 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                 view()
                     .gap_4()
                 .child(
-                    // Brand header with scalloped medallion and platform badge.
+                    // Brand header with scalloped medallion.
                     view()
                         .flex_row()
                         .items_center()
-                        .justify_between()
+                        .gap_2()
                         .px_2()
                         .py_1()
                         .child(
                             view()
-                                .flex_row()
+                                .relative()
+                                .w(px(30.0))
+                                .h(px(30.0))
+                                .flex_shrink_0()
                                 .items_center()
-                                .gap_2()
+                                .justify_center()
                                 .child(
-                                    view()
-                                        .relative()
+                                    svg_inline(SCALLOP_8_BG)
+                                        .absolute()
                                         .w(px(30.0))
                                         .h(px(30.0))
-                                        .flex_shrink_0()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            svg_inline(SCALLOP_8_BG)
-                                                .absolute()
-                                                .w(px(30.0))
-                                                .h(px(30.0))
-                                                .text_color(move || accent.get().tokens().primary)
-                                                .transition_colors()
-                                                .duration(DURATION_STATE_MS),
-                                        )
-                                        .child(glyph(BRAND_SHIELD, 17.0, move || {
-                                            accent.get().tokens().on_primary
-                                        })),
+                                        .text_color(move || accent.get().tokens().primary)
+                                        .transition_colors()
+                                        .duration(DURATION_STATE_MS),
                                 )
-                                .child(
-                                    text("AdShield")
-                                        .text_size(px(17.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(Palette::TEXT_PRIMARY),
-                                ),
+                                .child(glyph(BRAND_SHIELD, 17.0, move || {
+                                    accent.get().tokens().on_primary
+                                })),
                         )
-                        .child(badge(
-                            os_badge,
-                            move || accent.get().tokens().primary,
-                            move || accent.get().tokens().soft,
-                        )),
+                        .child(
+                            text("AdShield")
+                                .text_size(px(17.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(Palette::TEXT_PRIMARY),
+                        ),
                 )
                 .child(
                     tabs()
@@ -286,15 +273,11 @@ pub fn top_header(ctrl: AppController) -> impl IntoElement {
     let active_tab = ctrl.active_tab;
     let accent = ctrl.accent;
     let language = ctrl.language;
-    let os_badge = ctrl.platform.os_badge;
-    let unread = ctrl.unread_notifications;
     let theme_ctrl = ctrl.clone();
-    let bell_ctrl = ctrl.clone();
-    let inbox_ctrl = ctrl.clone();
     let layout_ctrl = ctrl.clone();
-    let bell_ref = element_ref();
 
     let (theme_rot, theme_scale, theme_op) = icon_flip_on_change(dark);
+    let (title_op, title_tx) = directional_tab_motion(active_tab, AppTab::index, 8.0);
 
     view()
         .w_full()
@@ -314,18 +297,24 @@ pub fn top_header(ctrl: AppController) -> impl IntoElement {
             .justify_between()
             .gap_2()
             .child(
-                view().flex_1().min_w(px(0.0)).child(
-                    text(move || {
-                        language
-                            .get()
-                            .resolve()
-                            .page_title(active_tab.get(), is_wide_layout())
-                    })
-                    .truncate()
-                    .text_size(px(26.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(Palette::TEXT_PRIMARY),
-                ),
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .bind_opacity(&title_op)
+                    .bind_translate_x(&title_tx)
+                    .child(
+                        text(move || {
+                            language
+                                .get()
+                                .resolve()
+                                .page_title(active_tab.get(), is_wide_layout())
+                        })
+                        .truncate()
+                        .text_size(px(26.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(Palette::TEXT_PRIMARY),
+                    ),
             )
             .child(
                 view()
@@ -333,73 +322,6 @@ pub fn top_header(ctrl: AppController) -> impl IntoElement {
                     .items_center()
                     .gap_2()
                     .flex_shrink_0()
-                    .child(when(
-                        move || !is_wide_layout(),
-                        move || {
-                            badge(
-                                os_badge,
-                                move || accent.get().tokens().primary,
-                                move || accent.get().tokens().soft,
-                            )
-                        },
-                    ))
-                    // Notification inbox bell button + unread badge count
-                    .child(
-                        button()
-                            .element_ref(&bell_ref)
-                            .accessibility_label(Some("Notifications".into()))
-                            .on_press(move || bell_ctrl.toggle_notif_inbox())
-                            .cursor_pointer()
-                            .relative()
-                            .w(px(40.0))
-                            .h(px(40.0))
-                            .hit_slop(EdgeInsets::all(px(4.0)))
-                            .rounded_full()
-                            .bg(Palette::CARD)
-                            .border_1()
-                            .border_color(Palette::CARD_RING)
-                            .shadow_xs()
-                            .items_center()
-                            .justify_center()
-                            .transition()
-                            .duration(DURATION_FEEDBACK_MS)
-                            .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                            .hover(|s| s.bg(Palette::CARD_HOVER))
-                            .active(|s| s.scale(0.92).opacity(0.8))
-                            .focus_visible(move |s| {
-                                s.ring(px(2.0))
-                                    .ring_color(move || accent.get().tokens().primary)
-                                    .ring_offset(px(2.0))
-                            })
-                            .child(glyph(ICON_BELL, 16.0, Palette::TEXT_PRIMARY))
-                            .child(when(
-                                move || unread.get() > 0,
-                                move || {
-                                    view()
-                                        .absolute()
-                                        .top(px(-2.0))
-                                        .right(px(-2.0))
-                                        .min_w(px(16.0))
-                                        .h(px(16.0))
-                                        .px_1()
-                                        .rounded_full()
-                                        .bg(Palette::BLOCKED)
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            text(move || {
-                                                let n = unread.get();
-                                                if n > 99 { "99+".to_owned() } else { n.to_string() }
-                                            })
-                                            .text_size(px(9.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .tabular_nums()
-                                            .text_color(AdaptiveColor::rgb(0xFFFFFF, 0xFFFFFF)),
-                                        )
-                                },
-                            )),
-                    )
-                    .child(notification_inbox_popover(inbox_ctrl, bell_ref))
                     // FlClash-style circular quick appearance toggle button (48pt hit area).
                     .child(
                         button()
@@ -487,6 +409,7 @@ pub fn bottom_nav(ctrl: AppController) -> impl IntoElement {
                     .children(NAV_ITEMS.into_iter().map(
                         move |(kind, label, outline_svg, filled_svg)| {
                             let select_ctrl = ctrl.clone();
+                            let icon_pop = active_icon_pop(move || active.get() == kind);
 
                             tab()
                                 .selected(move || active.get() == kind)
@@ -513,31 +436,37 @@ pub fn bottom_nav(ctrl: AppController) -> impl IntoElement {
                                 .transition()
                                 .duration(DURATION_FEEDBACK_MS)
                                 .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                                .active(|s| s.scale(0.95).opacity(0.84))
+                                .active(|s| s.scale(0.93).opacity(0.84))
                                 .focus_visible(move |s| {
                                     s.ring(px(2.0))
                                         .ring_color(move || accent.get().tokens().primary)
                                 })
                                 .child(
-                                    glyph_reactive(
-                                        move || {
-                                            if active.get() == kind {
-                                                filled_svg
-                                            } else {
-                                                outline_svg
-                                            }
-                                        },
-                                        20.0,
-                                        move || {
-                                            if active.get() == kind {
-                                                accent.get().tokens().primary
-                                            } else {
-                                                Palette::TEXT_MUTED
-                                            }
-                                        },
-                                    )
-                                    .transition_colors()
-                                    .duration(DURATION_FEEDBACK_MS),
+                                    view()
+                                        .items_center()
+                                        .justify_center()
+                                        .bind_scale(&icon_pop)
+                                        .child(
+                                            glyph_reactive(
+                                                move || {
+                                                    if active.get() == kind {
+                                                        filled_svg
+                                                    } else {
+                                                        outline_svg
+                                                    }
+                                                },
+                                                20.0,
+                                                move || {
+                                                    if active.get() == kind {
+                                                        accent.get().tokens().primary
+                                                    } else {
+                                                        Palette::TEXT_MUTED
+                                                    }
+                                                },
+                                            )
+                                            .transition_colors()
+                                            .duration(DURATION_FEEDBACK_MS),
+                                        ),
                                 )
                                 .child(
                                     text(move || language.get().resolve().tab_label(kind))

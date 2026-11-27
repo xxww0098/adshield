@@ -2362,28 +2362,32 @@ impl Lang {
             (Self::En, _) => fallback,
             (Self::ZhHans, "cloudflare-doh") => "全球低延迟任播 · DNS-over-HTTPS (1.1.1.1)",
             (Self::ZhHans, "adguard-doh") => "上游自带广告与追踪过滤 · DNS-over-HTTPS",
-            (Self::ZhHans, "alidns-doh") => "中国大陆低延迟加密 DNS-over-HTTPS 解析",
+            (Self::ZhHans, "alidns-doh") => "中国大陆低延迟加密 DNS-over-HTTPS (223.5.5.5 · 推荐)",
+            (Self::ZhHans, "dnspod-doh") => "腾讯 DNSPod 中国大陆低延迟 DoH (1.12.12.12)",
             (Self::ZhHans, "quad9-doh") => "瑞士隐私保护与恶意威胁拦截 · DNS-over-HTTPS",
             (Self::ZhHans, "cloudflare-dot") => "TLS 853 加密端口直连 (RFC 7858)",
             (Self::ZhHans, "cloudflare-udp") => "未加密标准 UDP/53 回退解析 (1.1.1.1)",
 
             (Self::ZhHant, "cloudflare-doh") => "全球低延遲任播 · DNS-over-HTTPS (1.1.1.1)",
             (Self::ZhHant, "adguard-doh") => "上游內建廣告與追蹤過濾 · DNS-over-HTTPS",
-            (Self::ZhHant, "alidns-doh") => "低延遲加密 DNS-over-HTTPS 解析",
+            (Self::ZhHant, "alidns-doh") => "低延遲加密 DNS-over-HTTPS 解析 (223.5.5.5)",
+            (Self::ZhHant, "dnspod-doh") => "騰訊 DNSPod 低延遲加密 DoH 解析 (1.12.12.12)",
             (Self::ZhHant, "quad9-doh") => "瑞士隱私保護與惡意威脅封鎖 · DNS-over-HTTPS",
             (Self::ZhHant, "cloudflare-dot") => "TLS 853 加密連接埠直連 (RFC 7858)",
             (Self::ZhHant, "cloudflare-udp") => "未加密標準 UDP/53 備援解析 (1.1.1.1)",
 
             (Self::Ja, "cloudflare-doh") => "高速グローバル Anycast · DNS-over-HTTPS (1.1.1.1)",
             (Self::Ja, "adguard-doh") => "アップストリーム広告・トラッカー遮断 · DoH",
-            (Self::Ja, "alidns-doh") => "中国本土向け低遅延暗号化 DoH リゾルバ",
+            (Self::Ja, "alidns-doh") => "中国本土向け低遅延暗号化 DoH リゾルバ (223.5.5.5)",
+            (Self::Ja, "dnspod-doh") => "Tencent DNSPod 低遅延暗号化 DoH (1.12.12.12)",
             (Self::Ja, "quad9-doh") => "スイスのプライバシー保護＆脅威遮断 DoH",
             (Self::Ja, "cloudflare-dot") => "TLS ポート 853 暗号化通信 (RFC 7858)",
             (Self::Ja, "cloudflare-udp") => "非暗号化 UDP/53 フォールバック (1.1.1.1)",
 
             (Self::Ko, "cloudflare-doh") => "빠른 글로벌 Anycast · DNS-over-HTTPS (1.1.1.1)",
             (Self::Ko, "adguard-doh") => "업스트림 광고 및 추적 차단 · DNS-over-HTTPS",
-            (Self::Ko, "alidns-doh") => "중국 본토 저지연 암호화 DoH 리졸버",
+            (Self::Ko, "alidns-doh") => "중국 본토 저지연 암호화 DoH 리졸버 (223.5.5.5)",
+            (Self::Ko, "dnspod-doh") => "Tencent DNSPod 저지연 암호화 DoH (1.12.12.12)",
             (Self::Ko, "quad9-doh") => "스위스 프라이버시 및 위협 차단 DoH",
             (Self::Ko, "cloudflare-dot") => "암호화 TLS 포트 853 (RFC 7858)",
             (Self::Ko, "cloudflare-udp") => "비암호화 UDP/53 폴백 (1.1.1.1)",
@@ -3649,7 +3653,7 @@ impl Lang {
     }
 
     // -------------------------------------------------------------------------
-    // Toast Actions, Notifications & Confirmation Dialogs
+    // Toast Actions, Background Alerts & Confirmation Dialogs
     // -------------------------------------------------------------------------
 
     #[must_use]
@@ -3708,17 +3712,6 @@ impl Lang {
     }
 
     #[must_use]
-    pub const fn btn_clear_all(self) -> &'static str {
-        match self {
-            Self::En => "Clear all",
-            Self::ZhHans => "全部清除",
-            Self::ZhHant => "全部清除",
-            Self::Ja => "すべて消去",
-            Self::Ko => "모두 지우기",
-        }
-    }
-
-    #[must_use]
     pub const fn btn_dismiss(self) -> &'static str {
         match self {
             Self::En => "Dismiss",
@@ -3730,24 +3723,13 @@ impl Lang {
     }
 
     #[must_use]
-    pub const fn btn_open_filters(self) -> &'static str {
+    pub const fn btn_dismiss_toast(self) -> &'static str {
         match self {
-            Self::En => "Open Filters",
-            Self::ZhHans => "打开过滤规则",
-            Self::ZhHant => "開啟過濾規則",
-            Self::Ja => "フィルタを開く",
-            Self::Ko => "필터 열기",
-        }
-    }
-
-    #[must_use]
-    pub const fn btn_open_settings(self) -> &'static str {
-        match self {
-            Self::En => "Open Settings",
-            Self::ZhHans => "打开设置",
-            Self::ZhHant => "開啟設定",
-            Self::Ja => "設定を開く",
-            Self::Ko => "설정 열기",
+            Self::En => "Dismiss notice",
+            Self::ZhHans => "关闭提示",
+            Self::ZhHant => "關閉提示",
+            Self::Ja => "メッセージを閉じる",
+            Self::Ko => "안내 닫기",
         }
     }
 
@@ -3902,39 +3884,6 @@ impl Lang {
             Self::ZhHant => "已復原規則變更",
             Self::Ja => "変更を取り消しました",
             Self::Ko => "규칙 변경을 취소했습니다",
-        }
-    }
-
-    #[must_use]
-    pub const fn notif_center_title(self) -> &'static str {
-        match self {
-            Self::En => "Notifications",
-            Self::ZhHans => "通知",
-            Self::ZhHant => "通知",
-            Self::Ja => "通知",
-            Self::Ko => "알림",
-        }
-    }
-
-    #[must_use]
-    pub const fn notif_center_empty(self) -> &'static str {
-        match self {
-            Self::En => "You're all caught up",
-            Self::ZhHans => "暂无待处理通知",
-            Self::ZhHant => "目前沒有待處理通知",
-            Self::Ja => "未処理の通知はありません",
-            Self::Ko => "새로운 알림이 없습니다",
-        }
-    }
-
-    #[must_use]
-    pub const fn notif_time_now(self) -> &'static str {
-        match self {
-            Self::En => "Now",
-            Self::ZhHans => "刚刚",
-            Self::ZhHant => "剛剛",
-            Self::Ja => "たった今",
-            Self::Ko => "방금",
         }
     }
 
@@ -4181,6 +4130,683 @@ impl Lang {
             Self::ZhHant => "檢查 GitHub 更新失敗，請稍後再試",
             Self::Ja => "GitHub Releases に接続できませんでした",
             Self::Ko => "GitHub Releases에 연결할 수 없습니다",
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Mobile Lock-Screen / Notification-Shade Status ("负屏显示") & Silent Background Guide
+    // -------------------------------------------------------------------------
+
+    #[must_use]
+    pub fn mobile_status_notif_title(self, active: bool, upstream_name: &str) -> String {
+        match (self, active) {
+            (Self::En, true) => format!("AdShield · Active ({upstream_name})"),
+            (Self::En, false) => "AdShield · Paused".to_owned(),
+            (Self::ZhHans, true) => format!("AdShield · 防护运行中 ({upstream_name})"),
+            (Self::ZhHans, false) => "AdShield · 防护已暂停".to_owned(),
+            (Self::ZhHant, true) => format!("AdShield · 防護執行中 ({upstream_name})"),
+            (Self::ZhHant, false) => "AdShield · 防護已暫停".to_owned(),
+            (Self::Ja, true) => format!("AdShield · 保護中 ({upstream_name})"),
+            (Self::Ja, false) => "AdShield · 一時停止中".to_owned(),
+            (Self::Ko, true) => format!("AdShield · 보호 실행 중 ({upstream_name})"),
+            (Self::Ko, false) => "AdShield · 보호 일시정지".to_owned(),
+        }
+    }
+
+    #[must_use]
+    pub fn fmt_mobile_status_notif_body(
+        self,
+        blocked: u64,
+        saved_bytes: &str,
+        rules_count: &str,
+    ) -> String {
+        match self {
+            Self::En => format!("{blocked} blocked · {saved_bytes} saved · {rules_count} rules"),
+            Self::ZhHans => {
+                format!("已拦截 {blocked} 次 · 节省 {saved_bytes} · {rules_count} 条规则生效")
+            }
+            Self::ZhHant => {
+                format!("已封鎖 {blocked} 次 · 節省 {saved_bytes} · {rules_count} 條規則生效")
+            }
+            Self::Ja => format!("{blocked} 件ブロック · {saved_bytes} 節約 · {rules_count} ルール"),
+            Self::Ko => format!("{blocked}건 차단 · {saved_bytes} 절약 · 규칙 {rules_count}개"),
+        }
+    }
+
+    #[must_use]
+    pub const fn android_status_channel_name(self) -> &'static str {
+        match self {
+            Self::En => "Live Protection Status",
+            Self::ZhHans => "常驻防护状态显示",
+            Self::ZhHant => "常駐防護狀態顯示",
+            Self::Ja => "保護ステータス常駐表示",
+            Self::Ko => "실시간 보호 상태 표시",
+        }
+    }
+
+    #[must_use]
+    pub const fn android_status_channel_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Silent ongoing notification showing blocked ads and saved data on the lock screen."
+            }
+            Self::ZhHans => "在通知栏与锁屏负屏静默展示拦截状态与省流统计，降低系统清理后台风险。",
+            Self::ZhHant => "在通知列與鎖定畫面靜默顯示封鎖狀態與省流統計，降低系統清理背景風險。",
+            Self::Ja => "ロック画面と通知シェードにブロック統計をサイレント表示します。",
+            Self::Ko => "잠금 화면 및 알림창에 차단 통계를 무음으로 상시 표시합니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_bg_guide_title(self) -> &'static str {
+        match self {
+            Self::En => "Background & lock-screen setup",
+            Self::ZhHans => "后台静默运行与负屏显示引导",
+            Self::ZhHant => "背景靜默執行與鎖屏顯示引導",
+            Self::Ja => "バックグラウンド保護とロック画面表示",
+            Self::Ko => "백그라운드 실행 및 잠금 화면 표시 안내",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_bg_guide_intro(self, is_ios: bool) -> &'static str {
+        match (self, is_ios) {
+            (Self::En, false) => {
+                "Keep AdShield running silently in the background with a live lock-screen status card and unrestricted battery policy."
+            }
+            (Self::En, true) => {
+                "Keep AdShield protecting silently when locked or switched away using Lock-Screen status, On-Demand DNS, and Background Refresh."
+            }
+            (Self::ZhHans, false) => {
+                "开启常驻状态栏与电池无限制策略，切后台或锁屏后持续静默拦截广告，防止系统误杀。"
+            }
+            (Self::ZhHans, true) => {
+                "开启锁屏状态通知并搭配系统级加密 DNS / Safari 拦截，锁屏或切换应用后持续静默防护。"
+            }
+            (Self::ZhHant, false) => {
+                "開啟常駐狀態列與電池無限制策略，切至背景或鎖屏後持續靜默封鎖廣告，避免系統清理。"
+            }
+            (Self::ZhHant, true) => {
+                "開啟鎖屏狀態通知並搭配系統級加密 DNS / Safari 封鎖，鎖屏或切換應用後持續靜默防護。"
+            }
+            (Self::Ja, false) => {
+                "常駐ステータス通知とバッテリー制限解除を設定すると、バックグラウンドやロック中も静かに広告をブロックし続けます。"
+            }
+            (Self::Ja, true) => {
+                "ロック画面ステータス通知と暗号化 DNS プロファイル・Safari 拡張で、バックグラウンドでも静かに保護を維持します。"
+            }
+            (Self::Ko, false) => {
+                "상시 상태 표시 알림과 배터리 제한 해제를 설정하면 백그라운드와 잠금 상태에서도 조용히 광고를 차단합니다."
+            }
+            (Self::Ko, true) => {
+                "잠금 화면 상태 표시와 암호화 DNS 프로필·Safari 확장을 함께 사용하면 백그라운드에서도 조용히 보호가 유지됩니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_bg_badge_ready(self) -> &'static str {
+        match self {
+            Self::En => "Ready",
+            Self::ZhHans => "已就绪",
+            Self::ZhHant => "已就緒",
+            Self::Ja => "準備完了",
+            Self::Ko => "준비 완료",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_bg_badge_setup(self) -> &'static str {
+        match self {
+            Self::En => "Recommended",
+            Self::ZhHans => "建议配置",
+            Self::ZhHant => "建議設定",
+            Self::Ja => "設定推奨",
+            Self::Ko => "설정 권장",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_bg_badge_granted(self) -> &'static str {
+        match self {
+            Self::En => "Enabled",
+            Self::ZhHans => "已开启",
+            Self::ZhHant => "已開啟",
+            Self::Ja => "有効",
+            Self::Ko => "활성",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_bg_badge_denied(self) -> &'static str {
+        match self {
+            Self::En => "Blocked",
+            Self::ZhHans => "未授权",
+            Self::ZhHant => "未授權",
+            Self::Ja => "未許可",
+            Self::Ko => "거부됨",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_bg_badge_pending(self) -> &'static str {
+        match self {
+            Self::En => "Action needed",
+            Self::ZhHans => "待授权",
+            Self::ZhHant => "待授權",
+            Self::Ja => "要設定",
+            Self::Ko => "설정 필요",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_step_notif_title(self, is_ios: bool) -> &'static str {
+        match (self, is_ios) {
+            (Self::En, false) => "Lock-screen & shade status",
+            (Self::En, true) => "Lock-screen & Notification Center status",
+            (Self::ZhHans, false) => "通知栏与锁屏负屏显示",
+            (Self::ZhHans, true) => "锁屏与通知中心负屏显示",
+            (Self::ZhHant, false) => "通知列與鎖屏顯示",
+            (Self::ZhHant, true) => "鎖定畫面與通知中心顯示",
+            (Self::Ja, false) => "通知バー・ロック画面の常駐表示",
+            (Self::Ja, true) => "ロック画面・通知センター表示",
+            (Self::Ko, false) => "알림창·잠금 화면 상시 표시",
+            (Self::Ko, true) => "잠금 화면·알림 센터 상태 표시",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_step_notif_desc(self, is_ios: bool) -> &'static str {
+        match (self, is_ios) {
+            (Self::En, false) => {
+                "Shows silent live blocked counts & saved traffic in the shade and keeps Android from killing the background shield."
+            }
+            (Self::En, true) => {
+                "Silently displays live shield status & blocked stats on the Lock Screen and Notification Center with zero sound."
+            }
+            (Self::ZhHans, false) => {
+                "在下拉通知栏与锁屏静默显示拦截统计与省流数据，同时显著降低后台被清理概率。"
+            }
+            (Self::ZhHans, true) => {
+                "在锁屏与通知中心静默展示防护状态与拦截统计，不发声、不弹窗打扰。"
+            }
+            (Self::ZhHant, false) => {
+                "在下拉通知列與鎖屏靜默顯示封鎖統計與省流數據，同時顯著降低背景被清理機率。"
+            }
+            (Self::ZhHant, true) => {
+                "在鎖定畫面與通知中心靜默顯示防護狀態與封鎖統計，不發聲、不彈窗打擾。"
+            }
+            (Self::Ja, false) => {
+                "通知シェードとロック画面にブロック件数を静かに常駐表示し、バックグラウンド終了を防ぎます。"
+            }
+            (Self::Ja, true) => {
+                "ロック画面と通知センターに保護状態とブロック統計を無音で表示します。"
+            }
+            (Self::Ko, false) => {
+                "알림창과 잠금 화면에 차단 통계를 무음 상시 표시하여 백그라운드 종료를 방지합니다."
+            }
+            (Self::Ko, true) => {
+                "잠금 화면과 알림 센터에 보호 상태와 차단 통계를 소리 없이 표시합니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_step_battery_title(self) -> &'static str {
+        match self {
+            Self::En => "Unrestricted battery (silent keep-alive)",
+            Self::ZhHans => "忽略电池优化（后台静默保活）",
+            Self::ZhHant => "忽略電池最佳化（背景靜默保活）",
+            Self::Ja => "バッテリー最適化を除外（常駐保護）",
+            Self::Ko => "배터리 최적화 제외 (백그라운드 유지)",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_step_battery_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Set battery usage to Unrestricted and lock AdShield in Recents (Xiaomi, Huawei, OPPO, vivo) so filtering never drops."
+            }
+            Self::ZhHans => {
+                "允许后台无限制运行；小米/华为/OPPO/vivo 建议同时开启自启动并在多任务卡片下拉加锁。"
+            }
+            Self::ZhHant => {
+                "允許背景無限制執行；小米/華為/OPPO/vivo 建議同時開啟自啟動並在多工卡片下拉鎖定。"
+            }
+            Self::Ja => {
+                "バッテリー設定を「制限なし」にし、最近使ったアプリ画面で AdShield をロックしてください。"
+            }
+            Self::Ko => {
+                "배터리 사용을 '제한 없음'으로 설정하고 최근 앱 화면에서 AdShield를 잠금 고정하세요."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_step_ios_silent_title(self) -> &'static str {
+        match self {
+            Self::En => "System-level silent DNS & Safari shield",
+            Self::ZhHans => "系统级静默防护（加密 DNS + Safari）",
+            Self::ZhHant => "系統級靜默防護（加密 DNS + Safari）",
+            Self::Ja => "システムレベルのサイレント保護（暗号化 DNS + Safari）",
+            Self::Ko => "시스템 수준 무음 보호 (암호화 DNS + Safari)",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_step_ios_silent_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "iOS suspends normal background apps. Install AdShield's .mobileconfig DNS profile or enable Safari blocker for 24/7 zero-battery silent filtering."
+            }
+            Self::ZhHans => {
+                "iOS 会自动挂起普通后台应用。安装 .mobileconfig 加密 DNS 描述文件并启用 Safari 拦截器，锁屏后也能 24 小时零耗电静默去广告。"
+            }
+            Self::ZhHant => {
+                "iOS 會自動暫停一般背景應用。安裝 .mobileconfig 加密 DNS 描述檔並啟用 Safari 封鎖器，鎖屏後也能 24 小時零耗電靜默去廣告。"
+            }
+            Self::Ja => {
+                "iOS は通常のバックグラウンドアプリを一時停止します。.mobileconfig 暗号化 DNS や Safari 拡張で常時サイレント保護できます。"
+            }
+            Self::Ko => {
+                "iOS는 일반 백그라운드 앱을 일시 중지합니다. .mobileconfig 암호화 DNS와 Safari 확장을 설정하면 24시간 무음 차단이 유지됩니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_step_settings_title(self, is_ios: bool) -> &'static str {
+        match (self, is_ios) {
+            (Self::En, false) => "App info & auto-start check",
+            (Self::En, true) => "Background App Refresh & notifications",
+            (Self::ZhHans, false) => "应用信息与自启动权限",
+            (Self::ZhHans, true) => "后台 App 刷新与系统通知",
+            (Self::ZhHant, false) => "應用程式資訊與自啟動權限",
+            (Self::ZhHant, true) => "背景 App 重新整理與系統通知",
+            (Self::Ja, false) => "アプリ情報・自動起動の確認",
+            (Self::Ja, true) => "App のバックグラウンド更新と通知",
+            (Self::Ko, false) => "앱 정보 및 자동 실행 확인",
+            (Self::Ko, true) => "백그라운드 앱 새로 고침 및 알림",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_step_settings_desc(self, is_ios: bool) -> &'static str {
+        match (self, is_ios) {
+            (Self::En, false) => {
+                "Jump directly to Android App Info to verify notification channels, auto-start, and background activity."
+            }
+            (Self::En, true) => {
+                "Open iOS Settings → AdShield and ensure Notifications and Background App Refresh stay enabled."
+            }
+            (Self::ZhHans, false) => {
+                "直达系统「应用信息」，快速确认通知权限、后台高耗电与开机自启动均已放行。"
+            }
+            (Self::ZhHans, true) => {
+                "直达「系统设置 → AdShield」，确认开启「通知（含锁屏）」与「后台 App 刷新」。"
+            }
+            (Self::ZhHant, false) => {
+                "直達系統「應用程式資訊」，快速確認通知權限、背景高耗電與開機自啟動均已放行。"
+            }
+            (Self::ZhHant, true) => {
+                "直達「系統設定 → AdShield」，確認開啟「通知（含鎖屏）」與「背景 App 重新整理」。"
+            }
+            (Self::Ja, false) => {
+                "Android のアプリ情報画面を開き、通知・自動起動・バックグラウンド許可を確認します。"
+            }
+            (Self::Ja, true) => {
+                "iOS の「設定 → AdShield」を開き、通知とバックグラウンド更新がオンか確認します。"
+            }
+            (Self::Ko, false) => {
+                "Android 앱 정보 화면으로 이동해 알림, 자동 실행 및 백그라운드 권한을 확인합니다."
+            }
+            (Self::Ko, true) => {
+                "iOS 설정 → AdShield에서 알림(잠금 화면 포함)과 백그라운드 앱 새로 고침을 켜세요."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_bg_card_title(self) -> &'static str {
+        match self {
+            Self::En => "Background & lock-screen status",
+            Self::ZhHans => "后台静默运行与负屏显示",
+            Self::ZhHant => "背景靜默執行與鎖屏顯示",
+            Self::Ja => "バックグラウンド保護と常駐表示",
+            Self::Ko => "백그라운드 실행 및 상태 표시",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_toggle_status_notif_title(self) -> &'static str {
+        match self {
+            Self::En => "Persistent lock-screen & shade status",
+            Self::ZhHans => "通知栏与锁屏（负屏）常驻显示",
+            Self::ZhHant => "通知列與鎖定畫面常駐顯示",
+            Self::Ja => "通知バー・ロック画面のステータス表示",
+            Self::Ko => "알림창·잠금 화면 상태 상시 표시",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_toggle_status_notif_desc(self, is_ios: bool) -> &'static str {
+        match (self, is_ios) {
+            (Self::En, false) => {
+                "Pin a silent low-priority status card in the notification shade & lock screen showing live blocks."
+            }
+            (Self::En, true) => {
+                "Display a silent shield summary in Notification Center & Lock Screen when AdShield runs in the background."
+            }
+            (Self::ZhHans, false) => {
+                "在通知栏与锁屏静默常驻显示实时拦截次数与省流数据，不响铃、不震动。"
+            }
+            (Self::ZhHans, true) => {
+                "退到后台或锁屏时在通知中心与锁屏静默展示实时拦截状态，不打扰使用。"
+            }
+            (Self::ZhHant, false) => {
+                "在通知列與鎖屏靜默常駐顯示即時封鎖次數與省流數據，不響鈴、不震動。"
+            }
+            (Self::ZhHant, true) => {
+                "退至背景或鎖屏時在通知中心與鎖定畫面靜默顯示即時封鎖狀態，不打擾使用。"
+            }
+            (Self::Ja, false) => {
+                "通知シェードとロック画面にリアルタイム統計をサイレント常駐表示します。"
+            }
+            (Self::Ja, true) => {
+                "バックグラウンド移行時にロック画面・通知センターへ保護状態を無音表示します。"
+            }
+            (Self::Ko, false) => {
+                "알림창과 잠금 화면에 실시간 차단 통계를 소리·진동 없이 상시 고정합니다."
+            }
+            (Self::Ko, true) => {
+                "백그라운드 전환 시 잠금 화면과 알림 센터에 보호 상태를 무음 표시합니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_toggle_silent_bg_title(self) -> &'static str {
+        match self {
+            Self::En => "Silent background protection",
+            Self::ZhHans => "后台静默运行保活",
+            Self::ZhHant => "背景靜默執行保活",
+            Self::Ja => "サイレントバックグラウンド保護",
+            Self::Ko => "백그라운드 무음 실행 유지",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_toggle_silent_bg_desc(self, is_ios: bool) -> &'static str {
+        match (self, is_ios) {
+            (Self::En, false) => {
+                "Pause UI animations when backgrounded while keeping local DNS filtering and ongoing service alive."
+            }
+            (Self::En, true) => {
+                "Enable VPN On-Demand auto-reconnect and zero-polling background mode so protection survives screen lock."
+            }
+            (Self::ZhHans, false) => {
+                "退回后台后自动暂停界面渲染以省电，同时保持本地过滤通道与常驻状态稳定运行。"
+            }
+            (Self::ZhHans, true) => {
+                "开启按需重连与低功耗后台静默模式，锁屏与切网时自动维持广告拦截不断线。"
+            }
+            (Self::ZhHant, false) => {
+                "退回背景後自動暫停介面渲染以省電，同時維持本機過濾通道與常駐狀態穩定執行。"
+            }
+            (Self::ZhHant, true) => {
+                "開啟按需重連與低功耗背景靜默模式，鎖屏與切網時自動維持廣告封鎖不斷線。"
+            }
+            (Self::Ja, false) => {
+                "バックグラウンド時は UI 描画を停止して省電力化し、フィルタと常駐サービスを維持します。"
+            }
+            (Self::Ja, true) => {
+                "オンデマンド自動再接続と省電力バックグラウンド動作を有効にし、ロック中も保護を維持します。"
+            }
+            (Self::Ko, false) => {
+                "백그라운드 전환 시 UI 렌더링을 멈춰 배터리를 절약하면서 필터링과 상시 서비스를 유지합니다."
+            }
+            (Self::Ko, true) => {
+                "온디맨드 자동 재연결 및 저전력 백그라운드 모드로 화면 잠금 중에도 차단을 유지합니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_oem_keepalive_tip(self, is_ios: bool) -> &'static str {
+        match (self, is_ios) {
+            (Self::En, false) => {
+                "Keep-alive & VPN tip: On Xiaomi/HyperOS, Huawei/HarmonyOS, OPPO/ColorOS, or vivo/OriginOS, set Battery to Unrestricted, allow Auto-start, lock AdShield in Recents, and turn off Android Private DNS if set to a custom provider."
+            }
+            (Self::En, true) => {
+                "Background tip: For rock-solid 24/7 silent filtering on iPhone/iPad even if iOS suspends apps, install the .mobileconfig encrypted DNS profile in Filters → Export and enable Safari Content Blocker."
+            }
+            (Self::ZhHans, false) => {
+                "保活与拦截提示：小米/HyperOS、华为/HarmonyOS、OPPO/ColorOS、vivo/OriginOS 请将「省电策略」设为「无限制」、开启「自启动」并在多任务下拉锁定卡片；如开启了自定义「私人 DNS」，请设为「关闭」以免绕过本机 VPN 广告拦截。"
+            }
+            (Self::ZhHans, true) => {
+                "静默提示：iPhone/iPad 建议前往「规则 → 导出」安装 .mobileconfig 加密 DNS 描述文件并在系统设置启用 Safari 拦截器，即使划掉后台也能持续静默拦截。"
+            }
+            (Self::ZhHant, false) => {
+                "保活與封鎖提示：小米/HyperOS、華為/HarmonyOS、OPPO/ColorOS、vivo/OriginOS 請將「省電策略」設為「無限制」、開啟「自啟動」並在多工介面鎖定卡片；若啟用了自訂「私人 DNS」，請設為「關閉」以免繞過本機 VPN 封鎖。"
+            }
+            (Self::ZhHant, true) => {
+                "靜默提示：iPhone/iPad 建議前往「規則 → 匯出」安裝 .mobileconfig 加密 DNS 描述檔並在系統設定啟用 Safari 封鎖器，即使滑掉背景也能持續靜默封鎖。"
+            }
+            (Self::Ja, false) => {
+                "ヒント：Xiaomi・Huawei・OPPO・vivo 端末ではバッテリーを「制限なし」、自動起動を許可し、タスク一覧でロックしてください。カスタム「プライベート DNS」が有効な場合はオフにすると確実に広告を遮断できます。"
+            }
+            (Self::Ja, true) => {
+                "ヒント：iPhone/iPad では「フィルタ → エクスポート」から .mobileconfig 暗号化 DNS を導入し Safari 拡張を有効にすると、常時サイレント保護が安定します。"
+            }
+            (Self::Ko, false) => {
+                "유지 및 차단 팁: 샤오미·화웨이·OPPO·vivo 기기에서는 배터리를 '제한 없음'으로 설정하고 자동 실행 허용 및 최근 앱 잠금을 켜세요. 사용자 지정 '프라이빗 DNS'가 켜져 있다면 꺼야 로컬 VPN 광고 차단이 우회되지 않습니다."
+            }
+            (Self::Ko, true) => {
+                "팁: iPhone/iPad에서는 '필터 → 내보내기'에서 .mobileconfig 암호화 DNS 프로필을 설치하고 Safari 차단기를 켜면 백그라운드에서도 안정적으로 차단됩니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_authorize_now(self) -> &'static str {
+        match self {
+            Self::En => "Enable",
+            Self::ZhHans => "一键授权",
+            Self::ZhHant => "一鍵授權",
+            Self::Ja => "許可する",
+            Self::Ko => "권한 허용",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_go_configure(self) -> &'static str {
+        match self {
+            Self::En => "Configure",
+            Self::ZhHans => "去设置",
+            Self::ZhHant => "去設定",
+            Self::Ja => "設定へ",
+            Self::Ko => "설정하기",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_app_settings(self) -> &'static str {
+        match self {
+            Self::En => "App Settings",
+            Self::ZhHans => "系统设置",
+            Self::ZhHant => "系統設定",
+            Self::Ja => "システム設定",
+            Self::Ko => "시스템 설정",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_battery_whitelist(self) -> &'static str {
+        match self {
+            Self::En => "Battery Whitelist",
+            Self::ZhHans => "忽略电池优化",
+            Self::ZhHant => "忽略電池最佳化",
+            Self::Ja => "バッテリー除外",
+            Self::Ko => "배터리 최적화 제외",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_hide_guide(self) -> &'static str {
+        match self {
+            Self::En => "Hide",
+            Self::ZhHans => "收起",
+            Self::ZhHant => "收起",
+            Self::Ja => "閉じる",
+            Self::Ko => "접기",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_reopen_guide(self) -> &'static str {
+        match self {
+            Self::En => "Show Setup Guide",
+            Self::ZhHans => "查看后台引导",
+            Self::ZhHant => "檢視背景引導",
+            Self::Ja => "設定ガイドを表示",
+            Self::Ko => "백그라운드 안내 보기",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_sync_status_now(self) -> &'static str {
+        match self {
+            Self::En => "Refresh",
+            Self::ZhHans => "刷新显示",
+            Self::ZhHant => "重新整理",
+            Self::Ja => "表示更新",
+            Self::Ko => "상태 갱신",
+        }
+    }
+
+    #[must_use]
+    pub const fn toast_status_notif_enabled(self) -> &'static str {
+        match self {
+            Self::En => "Lock-screen & notification-shade status enabled",
+            Self::ZhHans => "已开启通知栏与锁屏（负屏）常驻状态显示",
+            Self::ZhHant => "已開啟通知列與鎖定畫面常駐狀態顯示",
+            Self::Ja => "通知バー・ロック画面の常駐ステータスを有効にしました",
+            Self::Ko => "알림창·잠금 화면 상시 상태 표시가 활성화되었습니다",
+        }
+    }
+
+    #[must_use]
+    pub const fn toast_notif_permission_denied(self) -> &'static str {
+        match self {
+            Self::En => "Please allow Notifications in System Settings to show lock-screen status",
+            Self::ZhHans => "请在系统设置中允许通知权限，以开启锁屏与通知栏显示",
+            Self::ZhHant => "請在系統設定中允許通知權限，以開啟鎖屏與通知列顯示",
+            Self::Ja => "システム設定で通知を許可するとロック画面に表示されます",
+            Self::Ko => "잠금 화면 상태 표시를 위해 시스템 설정에서 알림을 허용해 주세요",
+        }
+    }
+
+    #[must_use]
+    pub const fn toast_notif_open_settings_hint(self) -> &'static str {
+        match self {
+            Self::En => "Open System Settings → Notifications to allow AdShield status cards",
+            Self::ZhHans => "请前往系统设置 → 通知，允许 AdShield 显示常驻状态",
+            Self::ZhHant => "請前往系統設定 → 通知，允許 AdShield 顯示常駐狀態",
+            Self::Ja => "システム設定 → 通知から AdShield のステータス通知を許可してください",
+            Self::Ko => "시스템 설정 → 알림에서 AdShield 상태 표시를 허용해 주세요",
+        }
+    }
+
+    #[must_use]
+    pub const fn toast_android_battery_guide(self) -> &'static str {
+        match self {
+            Self::En => "Set Battery to Unrestricted and lock AdShield in Recents",
+            Self::ZhHans => "请在电池策略中选择「无限制」，并在多任务界面锁定 AdShield",
+            Self::ZhHant => "請在電池策略中選擇「無限制」，並在多工介面鎖定 AdShield",
+            Self::Ja => "バッテリー設定を「制限なし」にし、タスク一覧でロックしてください",
+            Self::Ko => "배터리 설정을 '제한 없음'으로 바꾸고 최근 앱에서 잠금 고정하세요",
+        }
+    }
+
+    #[must_use]
+    pub const fn toast_mobile_settings_hint(self, is_ios: bool) -> &'static str {
+        match (self, is_ios) {
+            (Self::En, false) => "Open Android Settings → Apps → AdShield to adjust permissions",
+            (Self::En, true) => "Open iOS Settings → AdShield to enable Notifications & Background Refresh",
+            (Self::ZhHans, false) => "请前往手机「设置 → 应用 → AdShield」调整通知与电池策略",
+            (Self::ZhHans, true) => "请前往 iPhone「设置 → AdShield」开启通知与后台 App 刷新",
+            (Self::ZhHant, false) => "請前往手機「設定 → 應用程式 → AdShield」調整通知與電池策略",
+            (Self::ZhHant, true) => "請前往 iPhone「設定 → AdShield」開啟通知與背景 App 重新整理",
+            (Self::Ja, false) => "端末の「設定 → アプリ → AdShield」から権限を調整してください",
+            (Self::Ja, true) => "iPhone の「設定 → AdShield」で通知とバックグラウンド更新を有効にしてください",
+            (Self::Ko, false) => "휴대폰 설정 → 앱 → AdShield에서 알림 및 배터리 권한을 조정하세요",
+            (Self::Ko, true) => "iPhone 설정 → AdShield에서 알림 및 백그라운드 앱 새로 고침을 켜세요",
+        }
+    }
+
+    #[must_use]
+    pub const fn android_private_dns_title(self) -> &'static str {
+        match self {
+            Self::En => "Android Private DNS detected",
+            Self::ZhHans => "检测到系统「私人 DNS」",
+            Self::ZhHant => "偵測到系統「私人 DNS」",
+            Self::Ja => "Android プライベート DNS を検出",
+            Self::Ko => "Android 프라이빗 DNS 감지됨",
+        }
+    }
+
+    #[must_use]
+    pub fn fmt_android_private_dns_desc(self, host: &str) -> String {
+        match self {
+            Self::En => format!(
+                "System Private DNS ({host}) bypasses AdShield's local VPN filter. Set Private DNS to Off in Network settings so apps like Hongguo route through AdShield."
+            ),
+            Self::ZhHans => format!(
+                "当前系统启用了自定义私人 DNS（{host}），会绕过本机 VPN 广告过滤导致红果等应用广告无法拦截。请前往网络设置将「私人 DNS」设为「关闭」。"
+            ),
+            Self::ZhHant => format!(
+                "目前系統啟用了自訂私人 DNS（{host}），會繞過本機 VPN 廣告過濾導致應用內廣告無法封鎖。請前往網路設定將「私人 DNS」設為「關閉」。"
+            ),
+            Self::Ja => format!(
+                "システムのプライベート DNS（{host}）が AdShield のローカル VPN フィルタを迂回します。ネットワーク設定でプライベート DNS を「オフ」にしてください。"
+            ),
+            Self::Ko => format!(
+                "시스템 프라이빗 DNS({host})가 AdShield 로컬 VPN 필터를 우회합니다. 네트워크 설정에서 프라이빗 DNS를 '사용 안 함'으로 변경해 주세요."
+            ),
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_open_network_settings(self) -> &'static str {
+        match self {
+            Self::En => "Network Settings",
+            Self::ZhHans => "网络设置",
+            Self::ZhHant => "網路設定",
+            Self::Ja => "ネットワーク設定",
+            Self::Ko => "네트워크 설정",
+        }
+    }
+
+    #[must_use]
+    pub const fn android_vpn_permission_denied_reason(self) -> &'static str {
+        match self {
+            Self::En => "Android local VPN permission was not granted. Tap Start and choose OK in the system prompt.",
+            Self::ZhHans => "未授予系统本地 VPN 连接权限，请点击开启并在系统弹窗中选择「确定」",
+            Self::ZhHant => "未授予系統本機 VPN 連線權限，請點擊開啟並在系統視窗中選擇「確定」",
+            Self::Ja => "Android のローカル VPN 接続許可がありません。開始を押してシステムダイアログで許可してください",
+            Self::Ko => "Android 로컬 VPN 연결 권한이 허용되지 않았습니다. 시작을 누르고 시스템 대화상자에서 확인을 선택하세요",
+        }
+    }
+
+    #[must_use]
+    pub const fn toast_android_private_dns_hint(self) -> &'static str {
+        match self {
+            Self::En => "Open Settings → Network & internet → Private DNS and select Off",
+            Self::ZhHans => "请在手机「设置 → 网络和互联网 / 更多连接 → 私人 DNS」选择「关闭」",
+            Self::ZhHant => "請在手機「設定 → 網路與網際網路 → 私人 DNS」選擇「關閉」",
+            Self::Ja => "端末の「設定 → ネットワークとインターネット → プライベート DNS」をオフにしてください",
+            Self::Ko => "휴대폰 설정 → 네트워크 및 인터넷 → 프라이빗 DNS를 '사용 안 함'으로 설정하세요",
         }
     }
 }

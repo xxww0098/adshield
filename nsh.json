@@ -1,8 +1,8 @@
 {
   "name": "AdShield",
   "id": "com.adshield.app",
-  "version": "0.0.1",
-  "build": 1,
+  "version": "0.0.2",
+  "build": 2,
   "updater": {
     "github": "xxww0098/adshield"
   },
@@ -42,7 +42,12 @@
   },
   "ios": {
     "infoPlist": {
-      "NSLocalNetworkUsageDescription": "AdShield inspects local DNS queries on-device to block ads and trackers."
+      "NSLocalNetworkUsageDescription": "AdShield inspects local DNS queries on-device to block ads and trackers.",
+      "NSUserNotificationsUsageDescription": "AdShield displays a silent live protection summary on the Lock Screen and Notification Center.",
+      "NSSupportsLiveActivities": true,
+      "UIBackgroundModes": [
+        "fetch"
+      ]
     },
     "entitlements": {
       "com.apple.security.application-groups": [
@@ -56,7 +61,15 @@
       "ACCESS_NETWORK_STATE",
       "FOREGROUND_SERVICE",
       "FOREGROUND_SERVICE_SPECIAL_USE",
-      "RECEIVE_BOOT_COMPLETED"
+      "RECEIVE_BOOT_COMPLETED",
+      "POST_NOTIFICATIONS",
+      "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+    ],
+    "libraries": [
+      "platform/android/libs/adshield-vpn.jar"
+    ],
+    "application": [
+      "<service android:name=\"com.adshield.app.vpn.AdShieldVpnService\" android:exported=\"false\" android:foregroundServiceType=\"specialUse\" android:permission=\"android.permission.BIND_VPN_SERVICE\"><intent-filter><action android:name=\"android.net.VpnService\" /></intent-filter><property android:name=\"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE\" android:value=\"Local on-device DNS ad-blocking VPN tunnel\" /></service>"
     ]
   }
 }

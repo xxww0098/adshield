@@ -30,7 +30,6 @@ use std::time::Duration;
 
 use nsh_base::{
     AlertDialog, AlertDialogAction, AlertDialogOptions, AlertDialogPresentation, AlertDialogRole,
-    ToastManager, ToastMotion, ToastOptions, ToastTransitionStatus,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
@@ -45,11 +44,14 @@ use nsh_core::{
     prelude::*,
     share::ShareRequest,
     storage::Storage,
-    time::now,
+    time::{Instant, now},
 };
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::{AppLanguage, Lang};
+use crate::{
+    i18n::{AppLanguage, Lang},
+    ui::theme::{format_bytes, format_count},
+};
 
 /// Semantic version compiled into this build (`Cargo.toml`).
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -78,6 +80,19 @@ pub enum AppTab {
     Settings,
 }
 
+impl AppTab {
+    /// Visual ordinal index used for directional Shared-Axis navigation transitions.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Protection => 0,
+            Self::Filters => 1,
+            Self::Activity => 2,
+            Self::Settings => 3,
+        }
+    }
+}
+
 /// Sub-tabs inside the Filters screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FilterSubTab {
@@ -87,6 +102,18 @@ pub enum FilterSubTab {
     CustomRules,
     /// Exporters for Safari Content Blocker JSON, iOS `.mobileconfig`, and Shadowrocket.
     Export,
+}
+
+impl FilterSubTab {
+    /// Visual ordinal index used for directional Shared-Axis sub-tab transitions.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Subscriptions => 0,
+            Self::CustomRules => 1,
+            Self::Export => 2,
+        }
+    }
 }
 
 /// Activity log filter pill.
@@ -238,6 +265,7 @@ pub enum ToastActionKind {
         removed_rules: Vec<(usize, String)>,
     },
     RefreshSubscriptions,
+    RetryVpnEnable,
     OpenFilters,
     OpenActivity,
     OpenUrl(String),
@@ -271,47 +299,6 @@ pub struct ToastItem {
     pub remaining_ms: u64,
     pub exiting: bool,
     pub play_sheen: bool,
-}
-
-/// Severity of a stacked top-right / inbox notification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotificationSeverity {
-    Info,
-    Success,
-    Warning,
-    Error,
-}
-
-/// Action attached to a notification card (up to 2 per card).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotificationActionKind {
-    RetryVpnEnable,
-    RetrySyncLists,
-    OpenFilters,
-    OpenSettings,
-    OpenActivity,
-}
-
-/// Action button metadata on a notification card.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotificationAction {
-    pub label: String,
-    pub kind: NotificationActionKind,
-    pub primary: bool,
-}
-
-/// Notification shown in the top-right stack and kept in the header bell inbox.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotificationItem {
-    pub id: u64,
-    pub key: Option<String>,
-    pub title: String,
-    pub body: String,
-    pub time_label: String,
-    pub severity: NotificationSeverity,
-    pub needs_decision: bool,
-    pub handled: bool,
-    pub actions: Vec<NotificationAction>,
 }
 
 /// User-added remote filter list subscription.
@@ -390,6 +377,19 @@ pub struct PersistedState {
     pub user_rules: Vec<String>,
     /// Android package names bypassed from the local VPN tunnel.
     pub bypassed_apps: Vec<String>,
+    /// Show persistent silent protection status on mobile notification shade & lock screen ("负屏显示").
+    #[serde(default = "default_true")]
+    pub show_status_notification: bool,
+    /// Keep mobile ad-blocking running silently in the background (Android ongoing status / iOS VPN On-Demand).
+    #[serde(default = "default_true")]
+    pub background_silent_mode: bool,
+    /// Whether the user has completed or folded the Home mobile background guidance card.
+    #[serde(default)]
+    pub mobile_guide_dismissed: bool,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 impl Default for PersistedState {
@@ -414,6 +414,9 @@ impl Default for PersistedState {
             custom_subscriptions: Vec::new(),
             user_rules: Vec::new(),
             bypassed_apps: vec!["com.android.vending".to_owned()],
+            show_status_notification: true,
+            background_silent_mode: true,
+            mobile_guide_dismissed: false,
         }
     }
 }
@@ -437,6 +440,15 @@ pub struct PlatformSummary {
     pub is_desktop: bool,
     /// True when running inside a WebAssembly browser host.
     pub is_web: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MobileStatusNotifSignature {
+    should_show: bool,
+    silent_bg: bool,
+    will_post_os_notif: bool,
+    title: String,
+    body: String,
 }
 
 /// Shared reactive controller holding UI signals, the live Rust [`DnsResolver`],
@@ -469,15 +481,10 @@ pub struct AppController {
     pub show_export_preview: Signal<bool>,
     pub show_advanced_settings: Signal<bool>,
 
-    // Toast & Notification Center state
+    // Toast state
     pub active_toast: Signal<Option<ToastItem>>,
     pub toast_hovered: Signal<bool>,
     pub toast_focused: Signal<bool>,
-    pub visible_notifications: Signal<Vec<(u64, NotificationItem, ToastTransitionStatus)>>,
-    pub inbox_notifications: Signal<Vec<NotificationItem>>,
-    pub unread_notifications: Signal<usize>,
-    pub notif_expanded: Signal<bool>,
-    pub notif_inbox_open: Signal<bool>,
     pub header_bottom_y: Signal<f32>,
 
     // Inline field errors & card-level persistent failure states
@@ -508,6 +515,12 @@ pub struct AppController {
     pub subscriptions: Signal<Vec<SubscriptionRow>>,
     pub user_rules: Signal<Vec<String>>,
     pub bypassed_apps: Signal<Vec<String>>,
+    pub show_status_notification: Signal<bool>,
+    pub background_silent_mode: Signal<bool>,
+    pub mobile_guide_dismissed: Signal<bool>,
+    pub notif_permission: Signal<NotificationPermission>,
+    pub battery_unrestricted: Signal<Option<bool>>,
+    pub private_dns_host: Signal<Option<String>>,
 
     // Live telemetry & engine snapshots
     pub engine_stats: Signal<EngineStats>,
@@ -526,14 +539,16 @@ pub struct AppController {
     pub platform: PlatformSummary,
 
     // Internal handles
+    root_owner: Owner,
     resolver: Arc<DnsResolver>,
     fetched_rules: Rc<RefCell<BTreeMap<String, String>>>,
     synced_channels: Rc<RefCell<BTreeMap<String, String>>>,
     github_channel_ranker: Rc<RefCell<SmartChannelRanker>>,
-    notif_manager: Rc<RefCell<ToastManager<u64, NotificationItem>>>,
     main_window_ref: Rc<RefCell<Option<WindowRef>>>,
     toast_timer: Rc<RefCell<Option<Spawned<()>>>>,
-    notif_timer: Rc<RefCell<Option<Spawned<()>>>>,
+    toast_exit_timer: Rc<RefCell<Option<Spawned<()>>>>,
+    last_toast_tick: Rc<Cell<Option<Instant>>>,
+    last_status_notif_sig: Rc<RefCell<Option<MobileStatusNotifSignature>>>,
     #[cfg(not(target_arch = "wasm32"))]
     local_server: Rc<RefCell<Option<LocalDnsServer>>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -546,7 +561,6 @@ pub struct AppController {
     proxy_watcher_stop: Rc<RefCell<Option<tokio::sync::watch::Sender<bool>>>>,
     toggle_seq: Rc<Cell<u64>>,
     toast_seq: Rc<Cell<u64>>,
-    notif_seq: Rc<Cell<u64>>,
     last_dns_error_notified: Rc<Cell<u64>>,
     export_dirty: Rc<Cell<bool>>,
 }
@@ -638,11 +652,6 @@ impl AppController {
             active_toast: signal(None),
             toast_hovered: signal(false),
             toast_focused: signal(false),
-            visible_notifications: signal(Vec::new()),
-            inbox_notifications: signal(Vec::new()),
-            unread_notifications: signal(0),
-            notif_expanded: signal(false),
-            notif_inbox_open: signal(false),
             header_bottom_y: signal(56.0),
 
             domain_input_error: signal(None),
@@ -671,6 +680,14 @@ impl AppController {
             subscriptions: signal(initial_subs),
             user_rules: signal(persisted.user_rules),
             bypassed_apps: signal(persisted.bypassed_apps),
+            show_status_notification: signal(persisted.show_status_notification),
+            background_silent_mode: signal(persisted.background_silent_mode),
+            mobile_guide_dismissed: signal(persisted.mobile_guide_dismissed),
+            notif_permission: signal(NotificationPermission::Default),
+            battery_unrestricted: signal(
+                crate::mobile_platform::android_is_ignoring_battery_optimizations(),
+            ),
+            private_dns_host: signal(crate::mobile_platform::android_is_private_dns_active()),
 
             engine_stats: signal(engine_stats_val),
             traffic_stats: signal(resolver.traffic_stats()),
@@ -687,14 +704,16 @@ impl AppController {
             launch_at_login: signal(false),
             platform,
 
+            root_owner: Owner::current(),
             resolver,
             fetched_rules,
             synced_channels,
             github_channel_ranker,
-            notif_manager: Rc::new(RefCell::new(ToastManager::new(notification_stack_motion()))),
             main_window_ref: Rc::new(RefCell::new(None)),
             toast_timer: Rc::new(RefCell::new(None)),
-            notif_timer: Rc::new(RefCell::new(None)),
+            toast_exit_timer: Rc::new(RefCell::new(None)),
+            last_toast_tick: Rc::new(Cell::new(None)),
+            last_status_notif_sig: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
             local_server: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -707,7 +726,6 @@ impl AppController {
             proxy_watcher_stop: Rc::new(RefCell::new(None)),
             toggle_seq: Rc::new(Cell::new(0)),
             toast_seq: Rc::new(Cell::new(0)),
-            notif_seq: Rc::new(Cell::new(0)),
             last_dns_error_notified: Rc::new(Cell::new(0)),
             export_dirty: Rc::new(Cell::new(true)),
         };
@@ -736,12 +754,14 @@ impl AppController {
             });
         }
 
-        // Stream live resolver events (system proxy + local UDP proxy) with foreground burst
-        // coalescing (leading-edge immediate, max ~8 Hz under flood) and quiet background mode
-        // (zero UI log cloning; lightweight 2s coalesced tray + error-burst check only).
+        // Stream live resolver events (system proxy + local UDP proxy + Android VpnService) with
+        // foreground burst coalescing (leading-edge immediate, max ~8 Hz under flood) and quiet
+        // background mode (zero UI log cloning; lightweight 2s coalesced tray + error-burst check).
         #[cfg(not(target_arch = "wasm32"))]
         {
+            crate::mobile_platform::register_live_vpn_engine(Arc::clone(&controller.resolver));
             let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+            let mut vpn_stop_rx = stop_tx.subscribe();
             *controller.proxy_watcher_stop.borrow_mut() = Some(stop_tx);
             let mut events_rx = controller.resolver.subscribe_query_events();
             let watch_ctrl = controller.clone();
@@ -839,12 +859,12 @@ impl AppController {
             let http_cleanup = controller.http_proxy_server.clone();
             let watcher_cleanup = controller.proxy_watcher_stop.clone();
             let toast_timer_cleanup = controller.toast_timer.clone();
-            let notif_timer_cleanup = controller.notif_timer.clone();
+            let toast_exit_cleanup = controller.toast_exit_timer.clone();
             cleanup(move || {
                 if let Some(t) = toast_timer_cleanup.borrow_mut().take() {
                     t.cancel();
                 }
-                if let Some(t) = notif_timer_cleanup.borrow_mut().take() {
+                if let Some(t) = toast_exit_cleanup.borrow_mut().take() {
                     t.cancel();
                 }
                 if let Some(stop_tx) = watcher_cleanup.borrow_mut().take() {
@@ -857,8 +877,66 @@ impl AppController {
                 }
             });
 
+            if let Some(mut vpn_rx) = crate::mobile_platform::subscribe_android_vpn_state() {
+                let vpn_ctrl = controller.clone();
+                drop(spawn(async move {
+                    loop {
+                        tokio::select! {
+                            _ = vpn_stop_rx.changed() => {
+                                if *vpn_stop_rx.borrow() {
+                                    break;
+                                }
+                            }
+                            changed = vpn_rx.changed() => {
+                                if changed.is_err() {
+                                    break;
+                                }
+                                let Some(active) = *vpn_rx.borrow_and_update() else {
+                                    continue;
+                                };
+                                let was_enabled = vpn_ctrl.protection_enabled.get_untracked();
+                                vpn_ctrl
+                                    .toggle_seq
+                                    .set(vpn_ctrl.toggle_seq.get().wrapping_add(1));
+                                vpn_ctrl.protection_enabled.set(active);
+                                vpn_ctrl.resolver.update_config(|cfg| {
+                                    cfg.protection_enabled = active;
+                                });
+                                vpn_ctrl.persist();
+
+                                if active {
+                                    vpn_ctrl.vpn_error.set(None);
+                                } else if was_enabled {
+                                    let lang = vpn_ctrl.lang_untracked();
+                                    vpn_ctrl
+                                        .vpn_error
+                                        .set(Some(lang.notif_vpn_disconnected_body().to_owned()));
+                                    vpn_ctrl.show_action_toast(
+                                        lang.notif_vpn_disconnected_title(),
+                                        lang.btn_reconnect(),
+                                        ToastActionKind::RetryVpnEnable,
+                                    );
+                                    vpn_ctrl.send_os_notification_if_backgrounded(
+                                        "vpn.error",
+                                        lang.notif_vpn_disconnected_title(),
+                                        lang.notif_vpn_disconnected_body(),
+                                    );
+                                }
+                                vpn_ctrl.sync_mobile_status_notification(false);
+                            }
+                        }
+                    }
+                }));
+            }
+
             if controller.platform.is_desktop && persisted.protection_enabled {
                 controller.sync_desktop_system_proxy(true);
+            }
+            if crate::mobile_platform::is_embedded_android_vpn_supported()
+                && persisted.protection_enabled
+                && !crate::mobile_platform::android_is_vpn_running()
+            {
+                controller.start_embedded_android_vpn(0, false, true);
             }
         }
 
@@ -878,25 +956,23 @@ impl AppController {
 
                 if active {
                     telemetry_ctrl.vpn_error.set(None);
-                    telemetry_ctrl.resolve_notification_by_key("vpn.error");
                 } else if was_enabled {
                     let lang = telemetry_ctrl.lang_untracked();
                     telemetry_ctrl
                         .vpn_error
                         .set(Some(lang.notif_vpn_disconnected_body().to_owned()));
-                    telemetry_ctrl.push_notification(
-                        Some("vpn.error"),
+                    telemetry_ctrl.show_action_toast(
+                        lang.notif_vpn_disconnected_title(),
+                        lang.btn_reconnect(),
+                        ToastActionKind::RetryVpnEnable,
+                    );
+                    telemetry_ctrl.send_os_notification_if_backgrounded(
+                        "vpn.error",
                         lang.notif_vpn_disconnected_title(),
                         lang.notif_vpn_disconnected_body(),
-                        NotificationSeverity::Warning,
-                        true,
-                        vec![NotificationAction {
-                            label: lang.btn_reconnect().to_owned(),
-                            kind: NotificationActionKind::RetryVpnEnable,
-                            primary: true,
-                        }],
                     );
                 }
+                telemetry_ctrl.sync_mobile_status_notification(false);
             }
         });
 
@@ -905,8 +981,31 @@ impl AppController {
         controller.push_safari_rules_sync(&controller.resolver.engine());
         controller.push_vpn_config_sync();
         controller.push_bypass_apps_sync();
+        controller.refresh_mobile_runtime_status();
 
         controller
+    }
+
+    /// Returns true on iOS and Android phone/tablet targets.
+    #[must_use]
+    pub const fn is_mobile(&self) -> bool {
+        self.platform.is_ios || self.platform.is_android
+    }
+
+    /// Spawns an async task attached to the root `App` reactive owner so switching tabs or
+    /// deleting list rows never accidentally cancels controller-owned work.
+    fn spawn_root<T: 'static>(&self, future: impl Future<Output = T> + 'static) -> Spawned<T> {
+        self.root_owner.run(|| spawn(future))
+    }
+
+    /// Schedules a one-shot timer attached to the root `App` reactive owner.
+    fn set_root_timeout(&self, delay: Duration, f: impl FnOnce() + 'static) -> Spawned<()> {
+        self.root_owner.run(|| set_timeout(delay, f))
+    }
+
+    /// Schedules a repeating interval timer attached to the root `App` reactive owner.
+    fn set_root_interval(&self, period: Duration, f: impl Fn() + 'static) -> Spawned<()> {
+        self.root_owner.run(|| set_interval(period, f))
     }
 
     /// Returns the active resolved UI [`Lang`] reactively (tracks both user override
@@ -927,6 +1026,7 @@ impl AppController {
     pub fn select_language(&self, next: AppLanguage) {
         self.language.set(next);
         self.persist();
+        self.sync_mobile_status_notification(false);
         haptic(Haptic::Selection);
     }
 
@@ -950,13 +1050,14 @@ impl AppController {
 
         self.protection_enabled.set(next);
         self.vpn_error.set(None);
-        if next {
-            self.resolve_notification_by_key("vpn.error");
-        }
         self.resolver.update_config(|cfg| {
             cfg.protection_enabled = next;
         });
-        haptic(Haptic::Impact(HapticImpact::Medium));
+        haptic(Haptic::Impact(if next {
+            HapticImpact::Medium
+        } else {
+            HapticImpact::Light
+        }));
         self.persist();
 
         // Always sync latest config & active rules BEFORE requesting the native tunnel start/stop.
@@ -964,15 +1065,27 @@ impl AppController {
         if self.platform.is_desktop {
             self.sync_desktop_system_proxy(next);
         }
+        self.sync_mobile_status_notification(false);
 
         if show_toast {
             let lang = self.lang_untracked();
             self.show_status_toast(lang.notice_shield_toggled(next));
         }
 
+        // On real Android APKs with the embedded in-process `AdShieldVpnService`, drive the
+        // system VPN consent dialog and TUN lifecycle directly via JNI instead of `host_call`.
+        if crate::mobile_platform::is_embedded_android_vpn_supported() {
+            if next {
+                self.start_embedded_android_vpn(seq, prev, false);
+            } else {
+                let _ = crate::mobile_platform::android_stop_vpn();
+            }
+            return;
+        }
+
         // Notify native iOS/Android embedding shell if present (standalone returns `Unavailable`).
         let ctrl = self.clone();
-        drop(spawn(async move {
+        drop(self.spawn_root(async move {
             let call_res =
                 host_call("vpn.setEnabled", serde_json::json!({ "enabled": next })).await;
             let rejection_reason: Option<String> = match call_res {
@@ -1015,22 +1128,75 @@ impl AppController {
                 });
                 ctrl.persist();
                 ctrl.push_vpn_config_sync();
+                ctrl.sync_mobile_status_notification(false);
                 haptic(Haptic::Notification(HapticNotification::Error));
                 let lang = ctrl.lang_untracked();
                 let msg = lang.notice_vpn_rejected(&reason);
                 ctrl.vpn_error.set(Some(msg.clone()));
-                ctrl.push_notification(
-                    Some("vpn.error"),
+                ctrl.send_os_notification_if_backgrounded(
+                    "vpn.error",
                     lang.notif_vpn_rejected_title(),
-                    msg,
-                    NotificationSeverity::Error,
-                    true,
-                    vec![NotificationAction {
-                        label: lang.btn_retry().to_owned(),
-                        kind: NotificationActionKind::RetryVpnEnable,
-                        primary: true,
-                    }],
+                    &msg,
                 );
+            }
+        }));
+    }
+
+    /// Requests Android VPN consent (if not already granted) and launches the embedded in-process
+    /// `AdShieldVpnService`. If consent is denied or startup fails, truthfully reverts the shield
+    /// state and surfaces an actionable error banner instead of falsely reporting "Running".
+    fn start_embedded_android_vpn(&self, seq: u64, revert_to: bool, delay_consent: bool) {
+        let bypass = self.bypassed_apps.get_untracked();
+        let (title, body) = self.build_mobile_status_notif_copy();
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            #[cfg(not(target_arch = "wasm32"))]
+            if delay_consent && !crate::mobile_platform::android_is_vpn_prepared() {
+                // Give Android's `AppActivity` a brief moment to finish resuming before
+                // presenting the OS "Connection request" VPN consent dialog on cold launch.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = delay_consent;
+
+            let rejection_reason: Option<String> = match crate::mobile_platform::android_prepare_and_start_vpn(
+                bypass, title, body,
+            )
+            .await
+            {
+                Ok(true) => None,
+                Ok(false) => Some(
+                    ctrl.lang_untracked()
+                        .android_vpn_permission_denied_reason()
+                        .to_owned(),
+                ),
+                Err(err) => Some(err),
+            };
+
+            if ctrl.toggle_seq.get() != seq {
+                return;
+            }
+
+            if let Some(reason) = rejection_reason {
+                tracing::warn!(reason = %reason, "Android embedded VpnService start rejected");
+                ctrl.protection_enabled.set(revert_to);
+                ctrl.resolver.update_config(|cfg| {
+                    cfg.protection_enabled = revert_to;
+                });
+                ctrl.persist();
+                ctrl.sync_mobile_status_notification(false);
+                haptic(Haptic::Notification(HapticNotification::Error));
+                let lang = ctrl.lang_untracked();
+                let msg = lang.notice_vpn_rejected(&reason);
+                ctrl.vpn_error.set(Some(msg.clone()));
+                ctrl.send_os_notification_if_backgrounded(
+                    "vpn.error",
+                    lang.notif_vpn_rejected_title(),
+                    &msg,
+                );
+            } else {
+                ctrl.vpn_error.set(None);
+                ctrl.sync_mobile_status_notification(false);
             }
         }));
     }
@@ -1327,7 +1493,7 @@ impl AppController {
             "Starting filter subscription refresh"
         );
 
-        drop(spawn(async move {
+        drop(self.spawn_root(async move {
             let mut updated_count = 0usize;
             let mut fallback_count = 0usize;
             let mut accelerated_count = 0usize;
@@ -1399,7 +1565,6 @@ impl AppController {
 
             if fallback_count == 0 && updated_count > 0 {
                 ctrl.subscriptions_error.set(None);
-                ctrl.resolve_notification_by_key("sync.failed");
                 ctrl.morph_toast(
                     progress_toast_id,
                     summary.clone(),
@@ -1414,38 +1579,28 @@ impl AppController {
                 );
             } else {
                 ctrl.subscriptions_error.set(Some(summary.clone()));
-                if updated_count > 0 {
-                    ctrl.morph_toast(
-                        progress_toast_id,
-                        summary.clone(),
-                        ToastKind::Action {
-                            action_label: lang.btn_view().to_owned(),
-                            action: ToastActionKind::OpenFilters,
-                        },
-                        5500,
-                        true,
-                    );
+                let (action_label, action) = if updated_count > 0 {
+                    (lang.btn_view().to_owned(), ToastActionKind::OpenFilters)
                 } else {
-                    ctrl.dismiss_toast_by_id(progress_toast_id);
-                }
-                ctrl.push_notification(
-                    Some("sync.failed"),
+                    (
+                        lang.btn_retry().to_owned(),
+                        ToastActionKind::RefreshSubscriptions,
+                    )
+                };
+                ctrl.morph_toast(
+                    progress_toast_id,
+                    summary.clone(),
+                    ToastKind::Action {
+                        action_label,
+                        action,
+                    },
+                    5500,
+                    updated_count > 0,
+                );
+                ctrl.send_os_notification_if_backgrounded(
+                    "sync.failed",
                     lang.notif_sync_issue_title(),
-                    summary,
-                    NotificationSeverity::Warning,
-                    true,
-                    vec![
-                        NotificationAction {
-                            label: lang.btn_open_filters().to_owned(),
-                            kind: NotificationActionKind::OpenFilters,
-                            primary: false,
-                        },
-                        NotificationAction {
-                            label: lang.btn_retry().to_owned(),
-                            kind: NotificationActionKind::RetrySyncLists,
-                            primary: true,
-                        },
-                    ],
+                    &summary,
                 );
             }
         }));
@@ -1635,7 +1790,7 @@ impl AppController {
     pub fn request_clear_query_log(&self) {
         let lang = self.lang_untracked();
         let ctrl = self.clone();
-        drop(spawn(async move {
+        drop(self.spawn_root(async move {
             let options = AlertDialogOptions {
                 title: Some(SharedString::from(lang.dialog_clear_log_title())),
                 description: Some(SharedString::from(lang.dialog_clear_log_desc())),
@@ -1669,7 +1824,6 @@ impl AppController {
         self.resolver.clear_logs();
         self.last_inspection.set(None);
         self.last_dns_error_notified.set(0);
-        self.resolve_notification_by_key("upstream.error");
         self.refresh_telemetry();
         self.show_status_toast(self.lang_untracked().notice_log_cleared());
     }
@@ -1706,7 +1860,7 @@ impl AppController {
         let content = self.export_content.get_untracked();
         let fmt = self.export_format.get_untracked();
         let ctrl = self.clone();
-        drop(spawn(async move {
+        drop(self.spawn_root(async move {
             let req = ShareRequest::new()
                 .title(format!("AdShield {}", fmt.label()))
                 .text(content);
@@ -1737,7 +1891,7 @@ impl AppController {
             let fmt = self.export_format.get_untracked();
             let dialog_title = self.lang_untracked().dialog_save_title(fmt.label());
             let ctrl = self.clone();
-            drop(spawn(async move {
+            drop(self.spawn_root(async move {
                 let dialog = SaveDialog::new()
                     .title(dialog_title)
                     .file_name(fmt.filename())
@@ -1783,7 +1937,7 @@ impl AppController {
         {
             let dialog_title = self.lang_untracked().dialog_import_title();
             let ctrl = self.clone();
-            drop(spawn(async move {
+            drop(self.spawn_root(async move {
                 let dialog = OpenDialog::files()
                     .title(dialog_title)
                     .filter(FileFilter::new(
@@ -1878,7 +2032,7 @@ impl AppController {
         self.launch_at_login.set(next);
         self.launch_login_error.set(None);
         let ctrl = self.clone();
-        drop(spawn(async move {
+        drop(self.spawn_root(async move {
             match set_launch_at_login(next).await {
                 Ok(()) => {}
                 Err(err) => {
@@ -2023,7 +2177,7 @@ impl AppController {
                 self.local_proxy_addr.set(None);
                 self.proxy_error.set(None);
                 if let Some(srv) = server {
-                    drop(spawn(async move {
+                    drop(self.spawn_root(async move {
                         srv.stop().await;
                     }));
                 }
@@ -2043,7 +2197,7 @@ impl AppController {
 
             let ctrl = self.clone();
             let resolver = Arc::clone(&self.resolver);
-            drop(spawn(async move {
+            drop(self.spawn_root(async move {
                 let result = LocalDnsServer::start(
                     SocketAddr::from(([127, 0, 0, 1], 0)),
                     Arc::clone(&resolver),
@@ -2103,14 +2257,14 @@ impl AppController {
                 self.chained_upstream_proxy.set(None);
                 self.system_proxy_error.set(None);
                 if let Some(srv) = server {
-                    drop(spawn(async move {
+                    drop(self.spawn_root(async move {
                         srv.stop().await;
                     }));
                 }
                 if crate::system_proxy::is_headless_fake() {
                     crate::system_proxy::restore_system_proxy();
                 } else {
-                    drop(spawn(async move {
+                    drop(self.spawn_root(async move {
                         let _ = tokio::task::spawn_blocking(
                             crate::system_proxy::restore_system_proxy,
                         )
@@ -2122,7 +2276,7 @@ impl AppController {
 
             let ctrl = self.clone();
             let resolver = Arc::clone(&self.resolver);
-            drop(spawn(async move {
+            drop(self.spawn_root(async move {
                 let (port, addr_str, newly_started) =
                     if let Some(existing) = ctrl.http_proxy_server.borrow().as_ref() {
                         let a = existing.local_addr();
@@ -2326,7 +2480,7 @@ impl AppController {
     pub fn request_reset_defaults(&self) {
         let lang = self.lang_untracked();
         let ctrl = self.clone();
-        drop(spawn(async move {
+        drop(self.spawn_root(async move {
             let options = AlertDialogOptions {
                 title: Some(SharedString::from(lang.dialog_reset_title())),
                 description: Some(SharedString::from(lang.dialog_reset_desc())),
@@ -2357,8 +2511,14 @@ impl AppController {
 
     /// Resets settings, custom rules, and subscriptions back to clean defaults.
     pub fn reset_defaults(&self) {
-        let defaults = PersistedState::default();
-        self.toggle_seq.set(self.toggle_seq.get().wrapping_add(1));
+        let defaults = PersistedState {
+            upstream_id: default_upstream_id_for_locale().to_owned(),
+            ..PersistedState::default()
+        };
+        let default_upstream =
+            upstream_preset_by_id(&defaults.upstream_id).unwrap_or(&UPSTREAM_PRESETS[0]);
+        let seq = self.toggle_seq.get().wrapping_add(1);
+        self.toggle_seq.set(seq);
         self.fetched_rules.borrow_mut().clear();
         self.synced_channels.borrow_mut().clear();
         self.github_channel_ranker.borrow_mut().reset();
@@ -2390,6 +2550,12 @@ impl AppController {
         set_color_scheme(defaults.appearance.to_nsh());
         self.user_rules.set(defaults.user_rules);
         self.bypassed_apps.set(defaults.bypassed_apps);
+        self.show_status_notification
+            .set(defaults.show_status_notification);
+        self.background_silent_mode
+            .set(defaults.background_silent_mode);
+        self.mobile_guide_dismissed
+            .set(defaults.mobile_guide_dismissed);
 
         let enabled_set: HashSet<String> = defaults.enabled_presets.into_iter().collect();
         let rows = build_subscription_rows(
@@ -2407,13 +2573,19 @@ impl AppController {
             cfg.cache_enabled = defaults.cache_enabled;
         });
         self.resolver.replace_upstream(
-            UPSTREAM_PRESETS[0].name.to_owned(),
-            Arc::new(NetworkUpstream::new(UPSTREAM_PRESETS[0].to_protocol())),
+            default_upstream.name.to_owned(),
+            Arc::new(NetworkUpstream::new(default_upstream.to_protocol())),
         );
         self.recompile_and_persist();
         self.push_bypass_apps_sync();
         if self.platform.is_desktop {
             self.sync_desktop_system_proxy(defaults.protection_enabled);
+        }
+        if crate::mobile_platform::is_embedded_android_vpn_supported()
+            && defaults.protection_enabled
+            && !crate::mobile_platform::android_is_vpn_running()
+        {
+            self.start_embedded_android_vpn(seq, false, false);
         }
         self.show_status_toast(self.lang_untracked().notice_defaults_restored());
     }
@@ -2451,7 +2623,7 @@ impl AppController {
     /// Transitions between foreground UI mode and quiet background core mode.
     ///
     /// When backgrounded (window closed, minimized, hidden, or mobile `Lifecycle::Background`):
-    /// - Cancels UI toast/notification timers (0 Hz idle wakeups)
+    /// - Cancels UI toast timers (0 Hz idle wakeups)
     /// - Drops UI-cloned query logs, top-blocked lists, and export text caches
     /// - Prunes expired DNS cache entries while keeping the blocking proxy/resolver at full speed
     pub fn set_ui_visible(&self, visible: bool) {
@@ -2462,7 +2634,16 @@ impl AppController {
 
         if !visible {
             self.stop_toast_timer();
-            self.stop_notif_timer();
+            if self
+                .active_toast
+                .get_untracked()
+                .is_some_and(|t| t.exiting)
+            {
+                self.stop_toast_exit_timer();
+                self.active_toast.set(None);
+                self.toast_hovered.set(false);
+                self.toast_focused.set(false);
+            }
             if !self.logs.get_untracked().is_empty() {
                 self.logs.set(Vec::new());
             }
@@ -2485,9 +2666,18 @@ impl AppController {
             );
         } else {
             tracing::info!("Returned to foreground mode; synchronizing UI telemetry");
+            if self
+                .active_toast
+                .get_untracked()
+                .is_some_and(|t| t.exiting)
+            {
+                self.stop_toast_exit_timer();
+                self.active_toast.set(None);
+                self.toast_hovered.set(false);
+                self.toast_focused.set(false);
+            }
             self.refresh_telemetry();
             self.ensure_toast_timer();
-            self.ensure_notif_timer();
         }
     }
 
@@ -2499,6 +2689,7 @@ impl AppController {
             self.tray_blocked_queries.set(blocked);
         }
         self.check_upstream_error_burst();
+        self.sync_mobile_status_notification(false);
     }
 
     /// Pulls fresh query logs and stats from [`DnsResolver`] into UI signals, tailored to the
@@ -2509,6 +2700,7 @@ impl AppController {
             self.tray_blocked_queries.set(traffic.blocked_queries);
         }
         self.check_upstream_error_burst();
+        self.sync_mobile_status_notification(false);
 
         if !self.ui_visible.get_untracked() {
             return;
@@ -2541,24 +2733,11 @@ impl AppController {
             self.last_dns_error_notified.set(err_id);
             tracing::warn!(error_id = err_id, domain = %domain, "Upstream DNS error burst detected");
             let lang = self.lang_untracked();
-            self.push_notification(
-                Some("upstream.error"),
+            let body = lang.notif_upstream_error_body(&domain);
+            self.send_os_notification_if_backgrounded(
+                "upstream.error",
                 lang.notif_upstream_error_title(),
-                lang.notif_upstream_error_body(&domain),
-                NotificationSeverity::Error,
-                true,
-                vec![
-                    NotificationAction {
-                        label: lang.btn_view().to_owned(),
-                        kind: NotificationActionKind::OpenActivity,
-                        primary: false,
-                    },
-                    NotificationAction {
-                        label: lang.btn_open_settings().to_owned(),
-                        kind: NotificationActionKind::OpenSettings,
-                        primary: true,
-                    },
-                ],
+                &body,
             );
         }
     }
@@ -2628,10 +2807,13 @@ impl AppController {
         duration_ms: u64,
         play_sheen: bool,
     ) -> u64 {
+        self.stop_toast_timer();
+        self.stop_toast_exit_timer();
         let id = self.toast_seq.get().wrapping_add(1);
         self.toast_seq.set(id);
         self.toast_hovered.set(false);
         self.toast_focused.set(false);
+        self.last_toast_tick.set(Some(now()));
         self.active_toast.set(Some(ToastItem {
             id,
             content_rev: 0,
@@ -2663,12 +2845,15 @@ impl AppController {
             self.set_toast(message, kind, duration_ms, play_sheen);
             return;
         }
+        self.stop_toast_timer();
+        self.stop_toast_exit_timer();
         current.content_rev = current.content_rev.wrapping_add(1);
         current.message = message;
         current.kind = kind;
         current.duration_ms = duration_ms;
         current.remaining_ms = duration_ms;
         current.play_sheen = play_sheen;
+        self.last_toast_tick.set(Some(now()));
         self.active_toast.set(Some(current));
         self.ensure_toast_timer();
     }
@@ -2772,6 +2957,14 @@ impl AppController {
                 self.dismiss_toast_by_id(id);
                 self.refresh_subscriptions();
             }
+            ToastActionKind::RetryVpnEnable => {
+                self.dismiss_toast_by_id(id);
+                if !self.protection_enabled.get_untracked() {
+                    self.toggle_protection();
+                } else {
+                    self.push_vpn_config_sync();
+                }
+            }
             ToastActionKind::OpenFilters => {
                 self.dismiss_toast_by_id(id);
                 self.active_tab.set(AppTab::Filters);
@@ -2784,7 +2977,7 @@ impl AppController {
             }
             ToastActionKind::OpenUrl(url) => {
                 self.dismiss_toast_by_id(id);
-                drop(spawn(async move {
+                drop(self.spawn_root(async move {
                     let _ = open_url(url).await;
                 }));
             }
@@ -2793,7 +2986,7 @@ impl AppController {
 
     /// Opens AdShield's latest GitHub Releases page in the system browser.
     pub fn open_github_releases(&self) {
-        drop(spawn(async {
+        drop(self.spawn_root(async {
             let _ = open_url(GITHUB_RELEASES_URL).await;
         }));
     }
@@ -2814,7 +3007,7 @@ impl AppController {
             let options = nsh_core::runtime::UpdatePromptOptions::default()
                 .locale(lang.bcp47_tag())
                 .quiet(quiet);
-            drop(spawn(nsh_core::runtime::prompt_for_update(options)));
+            drop(self.spawn_root(nsh_core::runtime::prompt_for_update(options)));
             return;
         }
 
@@ -2828,7 +3021,7 @@ impl AppController {
         let custom_mirror = self.custom_github_mirror.get_untracked();
         let ctrl = self.clone();
 
-        drop(spawn(async move {
+        drop(self.spawn_root(async move {
             let result = fetch_latest_github_release(mirror_mode, &custom_mirror).await;
             ctrl.checking_updates.set(false);
             let active_lang = ctrl.lang_untracked();
@@ -2880,56 +3073,124 @@ impl AppController {
         }
     }
 
-    /// Updates pointer-hover pause state on the active toast.
+    /// Updates pointer-hover pause state on the active toast (desktop/web pointer devices only;
+    /// mobile touchscreens never freeze toast auto-dismiss).
     pub fn set_toast_hovered(&self, hovered: bool) {
+        if !self.platform.is_desktop && !self.platform.is_web {
+            return;
+        }
+        let was_paused =
+            self.toast_hovered.get_untracked() || self.toast_focused.get_untracked();
         self.toast_hovered.set(hovered);
+        self.handle_toast_pause_change(was_paused);
     }
 
     /// Updates keyboard-focus pause state inside the active toast.
     pub fn set_toast_focused(&self, focused: bool) {
+        let was_paused =
+            self.toast_hovered.get_untracked() || self.toast_focused.get_untracked();
         self.toast_focused.set(focused);
+        self.handle_toast_pause_change(was_paused);
+    }
+
+    fn handle_toast_pause_change(&self, was_paused: bool) {
+        let now_paused =
+            self.toast_hovered.get_untracked() || self.toast_focused.get_untracked();
+        if now_paused == was_paused {
+            return;
+        }
+        if now_paused {
+            // Snapshot remaining time and pause any one-shot Status/Restored timeout while hovered/focused.
+            let t_now = now();
+            if let Some(prev) = self.last_toast_tick.replace(Some(t_now))
+                && let Some(mut current) = self.active_toast.get_untracked()
+                && !current.exiting
+                && !matches!(current.kind, ToastKind::Action { .. })
+                && current.duration_ms > 0
+            {
+                let elapsed = u64::try_from(t_now.saturating_duration_since(prev).as_millis())
+                    .unwrap_or(0);
+                current.remaining_ms = current.remaining_ms.saturating_sub(elapsed).max(400);
+                self.active_toast.set(Some(current));
+                self.stop_toast_timer();
+            }
+        } else {
+            self.last_toast_tick.set(Some(now()));
+            self.ensure_toast_timer();
+        }
     }
 
     fn stop_toast_timer(&self) {
         if let Some(timer) = self.toast_timer.borrow_mut().take() {
             timer.cancel();
         }
+        self.last_toast_tick.set(None);
+    }
+
+    fn stop_toast_exit_timer(&self) {
+        if let Some(timer) = self.toast_exit_timer.borrow_mut().take() {
+            timer.cancel();
+        }
     }
 
     fn ensure_toast_timer(&self) {
-        let needs_tick = self.ui_visible.get_untracked()
-            && self
-                .active_toast
-                .get_untracked()
-                .is_some_and(|t| !t.exiting && t.duration_ms > 0);
-        if !needs_tick {
+        let Some(current) = self.active_toast.get_untracked() else {
+            self.stop_toast_timer();
+            return;
+        };
+        let needs_timer =
+            self.ui_visible.get_untracked() && !current.exiting && current.duration_ms > 0;
+        if !needs_timer {
             self.stop_toast_timer();
             return;
         }
         if self.toast_timer.borrow().is_some() {
             return;
         }
+        let is_action = matches!(current.kind, ToastKind::Action { .. });
+        let paused = self.toast_hovered.get_untracked() || self.toast_focused.get_untracked();
+        if !is_action && paused {
+            return;
+        }
+        self.last_toast_tick.set(Some(now()));
         let ctrl = self.clone();
-        let timer = set_interval(Duration::from_millis(100), move || {
-            ctrl.tick_toast(100);
-        });
+        // Attach timer to the root `App` owner so switching tabs or deleting list rows
+        // never cancels the global toast auto-dismiss timer.
+        let timer = if is_action {
+            // Action toasts animate the circular countdown ring at 10 Hz.
+            self.set_root_interval(Duration::from_millis(100), move || {
+                ctrl.tick_toast();
+            })
+        } else {
+            // Status / Restored toasts have no countdown ring: use a single low-power one-shot
+            // timeout instead of waking the reactive graph at 10 Hz.
+            let target_id = current.id;
+            let delay_ms = current.remaining_ms.max(1);
+            self.set_root_timeout(Duration::from_millis(delay_ms), move || {
+                let _ = ctrl.toast_timer.borrow_mut().take();
+                ctrl.dismiss_toast_by_id(target_id);
+            })
+        };
         *self.toast_timer.borrow_mut() = Some(timer);
     }
 
     fn dismiss_toast_by_id(&self, id: u64) {
         let Some(mut current) = self.active_toast.get_untracked() else {
             self.stop_toast_timer();
+            self.stop_toast_exit_timer();
             return;
         };
         if current.id != id || current.exiting {
             return;
         }
         self.stop_toast_timer();
+        self.stop_toast_exit_timer();
         current.exiting = true;
         self.active_toast.set(Some(current));
         let ctrl = self.clone();
         let exit_ms = if reduce_motion() { 150 } else { 220 };
-        drop(set_timeout(Duration::from_millis(exit_ms), move || {
+        let exit_timer = self.set_root_timeout(Duration::from_millis(exit_ms), move || {
+            let _ = ctrl.toast_exit_timer.borrow_mut().take();
             if ctrl
                 .active_toast
                 .get_untracked()
@@ -2939,17 +3200,28 @@ impl AppController {
                 ctrl.toast_hovered.set(false);
                 ctrl.toast_focused.set(false);
             }
-        }));
+        });
+        *self.toast_exit_timer.borrow_mut() = Some(exit_timer);
     }
 
-    fn tick_toast(&self, dt_ms: u64) {
+    fn tick_toast(&self) {
         if !self.ui_visible.get_untracked() {
             self.stop_toast_timer();
             return;
         }
+        let t_now = now();
         if self.toast_hovered.get_untracked() || self.toast_focused.get_untracked() {
+            self.last_toast_tick.set(Some(t_now));
             return;
         }
+        let dt_ms = self
+            .last_toast_tick
+            .replace(Some(t_now))
+            .map_or(100, |prev| {
+                let elapsed = u64::try_from(t_now.saturating_duration_since(prev).as_millis())
+                    .unwrap_or(u64::MAX);
+                elapsed.max(1)
+            });
         let Some(mut current) = self.active_toast.get_untracked() else {
             self.stop_toast_timer();
             return;
@@ -2967,293 +3239,8 @@ impl AppController {
     }
 
     // -------------------------------------------------------------------------
-    // Notification Center & Stack
+    // Background OS Notifications
     // -------------------------------------------------------------------------
-
-    /// Pushes a persistent notification onto the top-right stack and bell inbox.
-    pub fn push_notification(
-        &self,
-        dedupe_key: Option<&str>,
-        title: impl Into<String>,
-        body: impl Into<String>,
-        severity: NotificationSeverity,
-        needs_decision: bool,
-        actions: Vec<NotificationAction>,
-    ) {
-        let id = self.notif_seq.get().wrapping_add(1);
-        self.notif_seq.set(id);
-        let lang = self.lang_untracked();
-        let title = title.into();
-        let body = body.into();
-        let key_owned = dedupe_key.map(str::to_owned);
-        let item = NotificationItem {
-            id,
-            key: key_owned.clone(),
-            title: title.clone(),
-            body: body.clone(),
-            time_label: lang.notif_time_now().to_owned(),
-            severity,
-            needs_decision,
-            handled: false,
-            actions: actions.into_iter().take(2).collect(),
-        };
-
-        let mut inbox = self.inbox_notifications.get_untracked();
-        let mut replaced_id = None;
-        if let Some(ref k) = key_owned
-            && let Some(pos) = inbox.iter().position(|n| n.key.as_deref() == Some(k.as_str()))
-        {
-            replaced_id = Some(inbox.remove(pos).id);
-        }
-        inbox.insert(0, item.clone());
-        inbox.truncate(40);
-        self.inbox_notifications.set(inbox);
-
-        {
-            let mut mgr = self.notif_manager.borrow_mut();
-            let t_now = now();
-            if let Some(old_id) = replaced_id {
-                mgr.dismiss(&old_id, t_now);
-            }
-            mgr.push(id, item, ToastOptions::timeout(None), t_now);
-        }
-        self.sync_visible_notifications();
-        self.sync_unread_badge();
-
-        if let Some(k) = dedupe_key {
-            self.send_os_notification_if_backgrounded(k, &title, &body);
-        }
-    }
-
-    /// Dismisses a single floating notification card from the top-right stack.
-    pub fn dismiss_floating_notification(&self, id: u64) {
-        let changed = self.notif_manager.borrow_mut().dismiss(&id, now());
-        if changed {
-            self.sync_visible_notifications();
-        }
-        // Non-decision notifications are marked handled when cleared from screen;
-        // decision-requiring notifications stay waiting in the bell inbox until handled.
-        let mut inbox = self.inbox_notifications.get_untracked();
-        let mut updated = false;
-        for item in &mut inbox {
-            if item.id == id && !item.needs_decision && !item.handled {
-                item.handled = true;
-                updated = true;
-            }
-        }
-        if updated {
-            self.inbox_notifications.set(inbox);
-            self.sync_unread_badge();
-        }
-    }
-
-    /// Dismisses all floating notification cards from the top-right stack.
-    pub fn clear_floating_notifications(&self) {
-        let dismissed_ids = self.notif_manager.borrow_mut().dismiss_all(now());
-        if !dismissed_ids.is_empty() {
-            self.notif_expanded.set(false);
-            self.sync_visible_notifications();
-        }
-        let mut inbox = self.inbox_notifications.get_untracked();
-        let mut updated = false;
-        for item in &mut inbox {
-            if dismissed_ids.contains(&item.id) && !item.needs_decision && !item.handled {
-                item.handled = true;
-                updated = true;
-            }
-        }
-        if updated {
-            self.inbox_notifications.set(inbox);
-            self.sync_unread_badge();
-        }
-    }
-
-    /// Clears a single notification explicitly from the bell inbox.
-    pub fn dismiss_inbox_notification(&self, id: u64) {
-        let mut inbox = self.inbox_notifications.get_untracked();
-        let before = inbox.len();
-        inbox.retain(|n| n.id != id);
-        if inbox.len() != before {
-            self.inbox_notifications.set(inbox);
-            self.sync_unread_badge();
-        }
-        if self.notif_manager.borrow_mut().dismiss(&id, now()) {
-            self.sync_visible_notifications();
-        }
-    }
-
-    /// Clears all notifications from the bell inbox and floating stack.
-    pub fn clear_inbox_notifications(&self) {
-        self.inbox_notifications.set(Vec::new());
-        self.notif_manager.borrow_mut().dismiss_all(now());
-        self.notif_expanded.set(false);
-        self.sync_visible_notifications();
-        self.sync_unread_badge();
-    }
-
-    /// Marks matching notifications resolved/handled when the underlying issue clears.
-    pub fn resolve_notification_by_key(&self, key: &str) {
-        let mut inbox = self.inbox_notifications.get_untracked();
-        let mut resolved_ids = Vec::new();
-        let mut updated = false;
-        for item in &mut inbox {
-            if item.key.as_deref() == Some(key) && !item.handled {
-                item.handled = true;
-                resolved_ids.push(item.id);
-                updated = true;
-            }
-        }
-        if updated {
-            self.inbox_notifications.set(inbox);
-            self.sync_unread_badge();
-            let mut mgr = self.notif_manager.borrow_mut();
-            let t_now = now();
-            for id in resolved_ids {
-                mgr.dismiss(&id, t_now);
-            }
-            drop(mgr);
-            self.sync_visible_notifications();
-        }
-    }
-
-    /// Executes a notification action button and removes/resolves that notification.
-    pub fn trigger_notification_action(&self, id: u64, kind: NotificationActionKind) {
-        let mut inbox = self.inbox_notifications.get_untracked();
-        for item in &mut inbox {
-            if item.id == id {
-                item.handled = true;
-            }
-        }
-        self.inbox_notifications.set(inbox);
-        self.sync_unread_badge();
-        if self.notif_manager.borrow_mut().dismiss(&id, now()) {
-            self.sync_visible_notifications();
-        }
-        self.notif_inbox_open.set(false);
-
-        match kind {
-            NotificationActionKind::RetryVpnEnable => {
-                if !self.protection_enabled.get_untracked() {
-                    self.toggle_protection();
-                } else {
-                    self.push_vpn_config_sync();
-                }
-            }
-            NotificationActionKind::RetrySyncLists => {
-                self.active_tab.set(AppTab::Filters);
-                self.filter_subtab.set(FilterSubTab::Subscriptions);
-                self.refresh_subscriptions();
-            }
-            NotificationActionKind::OpenFilters => {
-                self.active_tab.set(AppTab::Filters);
-                self.filter_subtab.set(FilterSubTab::Subscriptions);
-            }
-            NotificationActionKind::OpenSettings => {
-                self.active_tab.set(AppTab::Settings);
-            }
-            NotificationActionKind::OpenActivity => {
-                self.active_tab.set(AppTab::Activity);
-                self.refresh_telemetry();
-            }
-        }
-    }
-
-    /// Dismisses whichever overlay currently has focus or is topmost on Escape.
-    pub fn dismiss_newest_overlay(&self) {
-        if self.notif_inbox_open.get_untracked() {
-            self.notif_inbox_open.set(false);
-            return;
-        }
-        if self.toast_focused.get_untracked() {
-            self.dismiss_toast();
-            return;
-        }
-        let newest_id = self
-            .visible_notifications
-            .get_untracked()
-            .into_iter()
-            .rfind(|(_, _, status)| *status != ToastTransitionStatus::Ending)
-            .map(|(id, _, _)| id);
-        if let Some(id) = newest_id {
-            self.dismiss_floating_notification(id);
-            return;
-        }
-        self.dismiss_toast();
-    }
-
-    pub fn toggle_notif_inbox(&self) {
-        let next = !self.notif_inbox_open.get_untracked();
-        self.notif_inbox_open.set(next);
-    }
-
-    pub fn close_notif_inbox(&self) {
-        self.notif_inbox_open.set(false);
-    }
-
-    fn stop_notif_timer(&self) {
-        if let Some(timer) = self.notif_timer.borrow_mut().take() {
-            timer.cancel();
-        }
-    }
-
-    fn notif_manager_needs_tick(&self) -> bool {
-        self.notif_manager
-            .borrow()
-            .iter()
-            .any(|(_, _, status)| status != ToastTransitionStatus::Present)
-    }
-
-    fn ensure_notif_timer(&self) {
-        if !self.ui_visible.get_untracked() || !self.notif_manager_needs_tick() {
-            self.stop_notif_timer();
-            return;
-        }
-        if self.notif_timer.borrow().is_some() {
-            return;
-        }
-        let ctrl = self.clone();
-        let timer = set_interval(Duration::from_millis(50), move || {
-            ctrl.tick_notifications();
-        });
-        *self.notif_timer.borrow_mut() = Some(timer);
-    }
-
-    fn tick_notifications(&self) {
-        if !self.ui_visible.get_untracked() || self.notif_manager.borrow().is_empty() {
-            self.stop_notif_timer();
-            return;
-        }
-        let paused = self.notif_expanded.get_untracked();
-        let adv = self.notif_manager.borrow_mut().advance(now(), paused);
-        if adv.changed {
-            self.sync_visible_notifications();
-        }
-        if !self.notif_manager_needs_tick() {
-            self.stop_notif_timer();
-        }
-    }
-
-    fn sync_visible_notifications(&self) {
-        let list: Vec<(u64, NotificationItem, ToastTransitionStatus)> = self
-            .notif_manager
-            .borrow()
-            .visible(3)
-            .map(|(id, item, status)| (*id, item.clone(), status))
-            .collect();
-        self.visible_notifications.set(list);
-        self.ensure_notif_timer();
-    }
-
-    fn sync_unread_badge(&self) {
-        let count = self
-            .inbox_notifications
-            .get_untracked()
-            .iter()
-            .filter(|n| !n.handled)
-            .count();
-        self.unread_notifications.set(count);
-        set_badge(u32::try_from(count).unwrap_or(u32::MAX));
-    }
 
     fn send_os_notification_if_backgrounded(&self, id: &str, title: &str, body: &str) {
         if self.ui_visible.get_untracked() && lifecycle() == Lifecycle::Active {
@@ -3262,7 +3249,7 @@ impl AppController {
         let id = format!("adshield.{id}");
         let title = title.to_owned();
         let body = body.to_owned();
-        drop(spawn(async move {
+        drop(self.spawn_root(async move {
             let perm = notification_permission().await;
             let allowed = match perm {
                 NotificationPermission::Granted => true,
@@ -3275,6 +3262,304 @@ impl AppController {
                 let _ = show_notification(Notification::new(id, title, body)).await;
             }
         }));
+    }
+
+    // -------------------------------------------------------------------------
+    // Mobile Persistent Lock-Screen / Notification-Shade Status & Silent Background
+    // -------------------------------------------------------------------------
+
+    /// Refreshes OS notification authorization, Android battery-optimization whitelist status,
+    /// and Android Private DNS state on mobile startup and whenever returning from System Settings.
+    pub fn refresh_mobile_runtime_status(&self) {
+        if !self.is_mobile() {
+            return;
+        }
+        if self.platform.is_android {
+            self.battery_unrestricted
+                .set(crate::mobile_platform::android_is_ignoring_battery_optimizations());
+            self.private_dns_host
+                .set(crate::mobile_platform::android_is_private_dns_active());
+        }
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            let perm = notification_permission().await;
+            ctrl.notif_permission.set(perm);
+            ctrl.sync_mobile_status_notification(false);
+        }));
+    }
+
+    fn build_mobile_status_notif_copy(&self) -> (String, String) {
+        let active = self.protection_enabled.get_untracked();
+        let lang = self.lang_untracked();
+        let traffic = self.resolver.traffic_stats();
+        let rules_str = format_count(self.engine_stats.get_untracked().total_dns_rules());
+        let saved_str = format_bytes(traffic.estimated_bytes_saved);
+        let upstream_name = upstream_preset_by_id(&self.upstream_id.get_untracked())
+            .map_or("DNS", |p| p.name);
+
+        let title = lang.mobile_status_notif_title(active, upstream_name);
+        let body = lang.fmt_mobile_status_notif_body(
+            traffic.blocked_queries,
+            &saved_str,
+            &rules_str,
+        );
+        (title, body)
+    }
+
+    /// Synchronizes AdShield's persistent silent status notification in the phone notification
+    /// shade & lock screen ("负屏显示"), matching FlClash's live status card design.
+    ///
+    /// - **Android**: posts a native `IMPORTANCE_LOW` + `setOngoing(true)` + `VISIBILITY_PUBLIC`
+    ///   status notification (or updates `AdShieldVpnService`'s single foreground notification
+    ///   directly when the local VPN tunnel is running, avoiding duplicate cards).
+    /// - **iOS**: posts a silent Lock Screen / Notification Center notification on background/inactive
+    ///   transitions (or immediately when `allow_ios_foreground` is true after explicit user opt-in),
+    ///   avoiding intrusive foreground banners while browsing inside the app.
+    /// - **Native Host Bridge**: also posts `vpn.updateStatus` so embedded Android `AdShieldVpnService`
+    ///   and iOS `AdShieldHostBridge` / `PacketTunnelProvider` stay synchronized.
+    pub fn sync_mobile_status_notification(&self, allow_ios_foreground: bool) {
+        if !self.is_mobile() {
+            return;
+        }
+        let active = self.protection_enabled.get_untracked();
+        let show_enabled = self.show_status_notification.get_untracked();
+        let silent_bg = self.background_silent_mode.get_untracked();
+        let should_show = active && show_enabled;
+
+        let lang = self.lang_untracked();
+        let traffic = self.resolver.traffic_stats();
+        let (title, body) = self.build_mobile_status_notif_copy();
+
+        let perm_granted = self.notif_permission.get_untracked() == NotificationPermission::Granted;
+        let in_background = !self.ui_visible.get_untracked() || lifecycle() != Lifecycle::Active;
+        let will_post_os_notif = should_show
+            && if self.platform.is_android {
+                true
+            } else if self.platform.is_ios {
+                perm_granted && (in_background || allow_ios_foreground)
+            } else {
+                false
+            };
+
+        let next_sig = MobileStatusNotifSignature {
+            should_show,
+            silent_bg,
+            will_post_os_notif,
+            title: title.clone(),
+            body: body.clone(),
+        };
+        let changed = self.last_status_notif_sig.borrow().as_ref() != Some(&next_sig);
+        if !changed && !allow_ios_foreground {
+            return;
+        }
+        *self.last_status_notif_sig.borrow_mut() = Some(next_sig);
+
+        host_post(
+            "vpn.updateStatus",
+            serde_json::json!({
+                "active": active,
+                "showStatusNotification": show_enabled,
+                "silentBackground": silent_bg,
+                "title": title,
+                "body": body,
+                "blockedQueries": traffic.blocked_queries,
+                "savedBytes": traffic.estimated_bytes_saved,
+                "activeRules": self.engine_stats.get_untracked().total_dns_rules(),
+            }),
+        );
+
+        if !should_show {
+            crate::mobile_platform::clear_android_ongoing_status();
+            close_notification("adshield.status");
+            return;
+        }
+
+        if self.platform.is_android {
+            let ch_name = lang.android_status_channel_name();
+            let ch_desc = lang.android_status_channel_desc();
+            if crate::mobile_platform::show_android_ongoing_status(&title, &body, ch_name, ch_desc)
+            {
+                return;
+            }
+            if perm_granted {
+                drop(self.spawn_root(async move {
+                    let _ = show_notification(
+                        Notification::new("adshield.status", title, body).silent(true),
+                    )
+                    .await;
+                }));
+            }
+            return;
+        }
+
+        if self.platform.is_ios && will_post_os_notif {
+            drop(self.spawn_root(async move {
+                let _ = show_notification(
+                    Notification::new("adshield.status", title, body).silent(true),
+                )
+                .await;
+            }));
+        }
+    }
+
+    /// Toggles persistent lock-screen / notification-shade status display ("负屏显示").
+    pub fn toggle_status_notification(&self) {
+        let next = !self.show_status_notification.get_untracked();
+        self.show_status_notification.set(next);
+        self.persist();
+        self.push_vpn_config_sync();
+        haptic(Haptic::Selection);
+
+        if !next {
+            self.sync_mobile_status_notification(false);
+            return;
+        }
+
+        if !self.is_mobile() {
+            return;
+        }
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            let mut perm = notification_permission().await;
+            if perm == NotificationPermission::Default {
+                perm = request_notification_permission().await;
+            }
+            ctrl.notif_permission.set(perm);
+            let lang = ctrl.lang_untracked();
+            match perm {
+                NotificationPermission::Granted => {
+                    ctrl.sync_mobile_status_notification(true);
+                    ctrl.show_status_toast(lang.toast_status_notif_enabled());
+                }
+                NotificationPermission::Denied => {
+                    ctrl.show_status_toast(lang.toast_notif_permission_denied());
+                    if ctrl.platform.is_android {
+                        if !crate::mobile_platform::android_open_notification_settings() {
+                            let _ = open_app_settings().await;
+                        }
+                    } else {
+                        let _ = open_app_settings().await;
+                    }
+                }
+                NotificationPermission::Default | NotificationPermission::Unavailable => {
+                    ctrl.sync_mobile_status_notification(true);
+                }
+            }
+        }));
+    }
+
+    /// Toggles mobile silent background keep-alive mode (Android ongoing service / iOS VPN On-Demand).
+    pub fn toggle_background_silent_mode(&self) {
+        let next = !self.background_silent_mode.get_untracked();
+        self.background_silent_mode.set(next);
+        self.persist();
+        self.push_vpn_config_sync();
+        self.sync_mobile_status_notification(false);
+        haptic(Haptic::Selection);
+    }
+
+    /// Requests OS notification permission in the foreground so lock-screen & notification-shade
+    /// live status ("负屏显示") works immediately on Android 13+ and iOS 15+.
+    pub fn request_mobile_notification_permission(&self) {
+        haptic(Haptic::Selection);
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            let current = notification_permission().await;
+            let perm = if current == NotificationPermission::Default {
+                request_notification_permission().await
+            } else {
+                current
+            };
+            ctrl.notif_permission.set(perm);
+            let lang = ctrl.lang_untracked();
+            match perm {
+                NotificationPermission::Granted => {
+                    if !ctrl.show_status_notification.get_untracked() {
+                        ctrl.show_status_notification.set(true);
+                        ctrl.persist();
+                    }
+                    ctrl.sync_mobile_status_notification(true);
+                    ctrl.show_status_toast(lang.toast_status_notif_enabled());
+                }
+                NotificationPermission::Denied => {
+                    ctrl.show_status_toast(lang.toast_notif_permission_denied());
+                    if ctrl.platform.is_android {
+                        if !crate::mobile_platform::android_open_notification_settings() {
+                            let _ = open_app_settings().await;
+                        }
+                    } else {
+                        let _ = open_app_settings().await;
+                    }
+                }
+                NotificationPermission::Default | NotificationPermission::Unavailable => {
+                    ctrl.show_status_toast(lang.toast_notif_open_settings_hint());
+                    let _ = open_app_settings().await;
+                }
+            }
+        }));
+    }
+
+    /// Guides Android users to exempt AdShield from battery optimization (Doze / OEM background killers).
+    pub fn request_android_battery_whitelist(&self) {
+        haptic(Haptic::Selection);
+        let opened_direct = crate::mobile_platform::android_request_ignore_battery_optimizations();
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            if !opened_direct {
+                let _ = open_app_settings().await;
+            }
+            ctrl.battery_unrestricted
+                .set(crate::mobile_platform::android_is_ignoring_battery_optimizations());
+            let lang = ctrl.lang_untracked();
+            ctrl.show_status_toast(lang.toast_android_battery_guide());
+        }));
+    }
+
+    /// Opens the app's native page in Android App Info or iOS Settings so the user can configure
+    /// notifications, background refresh, or battery policy in one tap.
+    pub fn open_mobile_system_settings(&self) {
+        haptic(Haptic::Selection);
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            let opened = open_app_settings().await.is_ok_and(|ok| ok);
+            let lang = ctrl.lang_untracked();
+            if !opened {
+                ctrl.show_status_toast(lang.toast_mobile_settings_hint(ctrl.platform.is_ios));
+            }
+        }));
+    }
+
+    /// Opens Android Network & Internet settings so users can turn off Strict Private DNS when
+    /// it bypasses local VPN DNS ad filtering.
+    pub fn open_android_network_settings(&self) {
+        haptic(Haptic::Selection);
+        let opened = crate::mobile_platform::android_open_network_settings();
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            if !opened {
+                let _ = open_app_settings().await;
+            }
+            ctrl.private_dns_host
+                .set(crate::mobile_platform::android_is_private_dns_active());
+            let lang = ctrl.lang_untracked();
+            ctrl.show_status_toast(lang.toast_android_private_dns_hint());
+        }));
+    }
+
+    /// Folds the Home mobile background guidance card (always reopenable from Settings).
+    pub fn dismiss_mobile_background_guide(&self) {
+        crate::ui::motion::animate_disclosure_layout();
+        self.mobile_guide_dismissed.set(true);
+        self.persist();
+        haptic(Haptic::Selection);
+    }
+
+    /// Reopens the Home mobile background guidance card and navigates to Protection.
+    pub fn reopen_mobile_background_guide(&self) {
+        self.mobile_guide_dismissed.set(false);
+        self.active_tab.set(AppTab::Protection);
+        self.persist();
+        haptic(Haptic::Selection);
     }
 
     fn is_export_visible(&self) -> bool {
@@ -3367,6 +3652,9 @@ impl AppController {
             return;
         }
         let apps = self.bypassed_apps.get_untracked();
+        if self.platform.is_android {
+            let _ = crate::mobile_platform::android_update_vpn_bypass(&apps);
+        }
         host_post("vpn.setBypassApps", serde_json::json!({ "packages": apps }));
     }
 
@@ -3401,6 +3689,8 @@ impl AppController {
             "cname_uncloaking": self.cname_uncloaking.get_untracked(),
             "cache_enabled": self.cache_enabled.get_untracked(),
             "upstream_id": self.upstream_id.get_untracked(),
+            "silent_background": self.background_silent_mode.get_untracked(),
+            "show_status_notification": self.show_status_notification.get_untracked(),
         });
         let user_rules = self.user_rules.get_untracked().join("\n");
 
@@ -3449,6 +3739,9 @@ impl AppController {
             custom_subscriptions,
             user_rules: self.user_rules.get_untracked(),
             bypassed_apps: self.bypassed_apps.get_untracked(),
+            show_status_notification: self.show_status_notification.get_untracked(),
+            background_silent_mode: self.background_silent_mode.get_untracked(),
+            mobile_guide_dismissed: self.mobile_guide_dismissed.get_untracked(),
         };
 
         if let Ok(json) = serde_json::to_string(&snapshot) {
@@ -3489,10 +3782,29 @@ pub fn parse_persisted_state(raw: &str) -> PersistedState {
     state
 }
 
+/// Selects the fastest reachable encrypted upstream DNS preset for fresh installs based on OS
+/// locale: Mainland China (`zh-CN` / `Lang::ZhHans`) defaults to AliDNS DoH (`223.5.5.5`), avoiding
+/// frequent 1.1.1.1 timeouts inside Mainland China; all other locales default to Cloudflare DoH.
+#[must_use]
+pub fn default_upstream_id_for_lang(lang: Lang) -> &'static str {
+    if lang == Lang::ZhHans {
+        "alidns-doh"
+    } else {
+        UPSTREAM_PRESETS[0].id
+    }
+}
+
+fn default_upstream_id_for_locale() -> &'static str {
+    default_upstream_id_for_lang(AppLanguage::System.resolve())
+}
+
 fn load_persisted_state() -> PersistedState {
     Storage::get_item(STORAGE_KEY)
         .map(|raw| parse_persisted_state(&raw))
-        .unwrap_or_default()
+        .unwrap_or_else(|| PersistedState {
+            upstream_id: default_upstream_id_for_locale().to_owned(),
+            ..PersistedState::default()
+        })
 }
 
 fn detect_platform() -> PlatformSummary {
@@ -4016,17 +4328,6 @@ fn take_conflicting_user_rules(
         !hit
     });
     removed
-}
-
-fn notification_stack_motion() -> ToastMotion {
-    let mut motion = ToastMotion::sonner();
-    motion.duration = Duration::from_millis(560);
-    motion.exit_duration = Duration::from_millis(260);
-    motion.collapsed_peek = px(12.0);
-    motion.expanded_gap = px(8.0);
-    motion.collapsed_scale_step = 0.05;
-    motion.collapsed_visible = 3;
-    motion
 }
 
 fn status_toast_duration_ms(message: &str) -> u64 {

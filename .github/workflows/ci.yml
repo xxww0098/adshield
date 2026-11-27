@@ -37,3 +37,8 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Verify Android VPN Service library build
+        run: |
+          chmod +x ./scripts/build-android-vpn-jar.sh
+          ./scripts/build-android-vpn-jar.sh

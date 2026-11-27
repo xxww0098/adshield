@@ -6,7 +6,7 @@
 use adshield_dns::{BlockMode, UPSTREAM_PRESETS, upstream_preset_by_id};
 use adshield_filter::GithubMirrorMode;
 use nsh_base::button;
-use nsh_core::{TransformKind, prelude::*};
+use nsh_core::{TransformKind, notifications::NotificationPermission, prelude::*};
 
 use crate::{
     desktop_shell::GLOBAL_TOGGLE_SHORTCUT,
@@ -17,9 +17,9 @@ use crate::{
     },
     ui::{
         icons::{
-            ICON_APPS, ICON_BRANCH, ICON_CHECK, ICON_CHIP, ICON_COPY, ICON_DEVICE, ICON_GLOBE,
-            ICON_LOCK, ICON_MOON, ICON_PALETTE, ICON_RULE_LIST, ICON_SHIELD, ICON_SLIDERS,
-            ICON_SUN, ICON_TARGET, glyph,
+            ICON_APPS, ICON_BELL, ICON_BRANCH, ICON_CHECK, ICON_CHIP, ICON_COPY, ICON_DEVICE,
+            ICON_GLOBE, ICON_LOCK, ICON_MOON, ICON_PALETTE, ICON_RULE_LIST, ICON_SHIELD,
+            ICON_SLIDERS, ICON_SUN, ICON_TARGET, glyph,
         },
         motion::{DURATION_FEEDBACK_MS, DURATION_STATE_MS, animated_ratio, reveal_on_mount},
         theme::{
@@ -48,6 +48,7 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
     let dns_ctrl = ctrl.clone();
     let mirror_ctrl = ctrl.clone();
     let desktop_ctrl = ctrl.clone();
+    let mobile_bg_ctrl = ctrl.clone();
     let ios_ctrl = ctrl.clone();
     let android_ctrl = ctrl.clone();
 
@@ -74,6 +75,7 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
                 move || has_device_section,
                 move || {
                     let desk = desktop_ctrl.clone();
+                    let mob_bg = mobile_bg_ctrl.clone();
                     let ios = ios_ctrl.clone();
                     let and = android_ctrl.clone();
                     view()
@@ -86,6 +88,9 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
                                 .gap(px(Space::SECTION))
                                 .child(when(is_desktop, move || {
                                     desktop_integration_card(desk.clone())
+                                }))
+                                .child(when(is_ios || is_android, move || {
+                                    mobile_background_card(mob_bg.clone())
                                 }))
                                 .child(when(is_ios, move || ios_integration_card(ios.clone())))
                                 .child(when(is_android, move || {
@@ -120,8 +125,11 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
                         move || {
                             let dns = dns_ctrl.clone();
                             let mirror = mirror_ctrl.clone();
+                            let (op, ty) = reveal_on_mount(8.0, 200.0);
                             view()
                                 .gap(px(Space::SECTION))
+                                .bind_opacity(&op)
+                                .bind_translate_y(&ty)
                                 .child(upstream_dns_card(dns.clone()))
                                 .child(engine_options_card(dns.clone()))
                                 .child(memory_proxy_and_cache_card(dns))
@@ -235,25 +243,12 @@ fn desktop_integration_card(ctrl: AppController) -> impl IntoElement {
     let accent = ctrl.accent;
     let language = ctrl.language;
     let login_ctrl = ctrl.clone();
-    let os_badge = ctrl.platform.os_badge;
 
     card()
         .gap_3()
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(card_header(ICON_DEVICE, move || {
-                    SharedString::from(language.get().resolve().desktop_tray_title())
-                }))
-                .child(badge(
-                    os_badge,
-                    move || accent.get().tokens().primary,
-                    move || accent.get().tokens().soft,
-                )),
-        )
+        .child(card_header(ICON_DEVICE, move || {
+            SharedString::from(language.get().resolve().desktop_tray_title())
+        }))
         .child(
             view()
                 .flex_row()
@@ -1020,6 +1015,218 @@ fn github_acceleration_card(ctrl: AppController) -> impl IntoElement {
         )
 }
 
+/// FlClash-inspired Mobile Silent Background & Lock-Screen ("负屏显示") configuration card
+/// for Android and iOS: toggles, direct OS permission / battery-whitelist shortcuts, guide restore,
+/// and OEM keep-alive tips.
+fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
+    let is_ios = ctrl.platform.is_ios;
+    let is_android = ctrl.platform.is_android;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let notif_perm = ctrl.notif_permission;
+    let show_status = ctrl.show_status_notification;
+    let silent_bg = ctrl.background_silent_mode;
+    let guide_dismissed = ctrl.mobile_guide_dismissed;
+    let private_dns = ctrl.private_dns_host;
+
+    let toggle_status_ctrl = ctrl.clone();
+    let toggle_silent_ctrl = ctrl.clone();
+    let perm_ctrl = ctrl.clone();
+    let battery_ctrl = ctrl.clone();
+    let net_ctrl = ctrl.clone();
+    let settings_ctrl = ctrl.clone();
+    let reopen_ctrl = ctrl.clone();
+
+    card()
+        .test_id("mobile-background-settings-card")
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(card_header(ICON_BELL, move || {
+                    SharedString::from(language.get().resolve().mobile_bg_card_title())
+                }))
+                .child(badge(
+                    move || {
+                        let lang = language.get().resolve();
+                        SharedString::from(match notif_perm.get() {
+                            NotificationPermission::Granted => lang.mobile_bg_badge_granted(),
+                            NotificationPermission::Denied => lang.mobile_bg_badge_denied(),
+                            NotificationPermission::Default
+                            | NotificationPermission::Unavailable => lang.mobile_bg_badge_pending(),
+                        })
+                    },
+                    move || match notif_perm.get() {
+                        NotificationPermission::Granted => Palette::ALLOWED,
+                        NotificationPermission::Denied => Palette::AMBER,
+                        NotificationPermission::Default | NotificationPermission::Unavailable => {
+                            accent.get().tokens().primary
+                        }
+                    },
+                    move || match notif_perm.get() {
+                        NotificationPermission::Granted => Palette::ALLOWED_SOFT,
+                        NotificationPermission::Denied => Palette::AMBER_SOFT,
+                        NotificationPermission::Default | NotificationPermission::Unavailable => {
+                            accent.get().tokens().soft
+                        }
+                    },
+                )),
+        )
+        .child(engine_toggle_row(
+            move || SharedString::from(language.get().resolve().mobile_toggle_status_notif_title()),
+            move || {
+                SharedString::from(
+                    language
+                        .get()
+                        .resolve()
+                        .mobile_toggle_status_notif_desc(is_ios),
+                )
+            },
+            show_status,
+            "Toggle Lock-Screen Status Display",
+            accent,
+            move |_| toggle_status_ctrl.toggle_status_notification(),
+        ))
+        .child(divider())
+        .child(engine_toggle_row(
+            move || SharedString::from(language.get().resolve().mobile_toggle_silent_bg_title()),
+            move || {
+                SharedString::from(
+                    language
+                        .get()
+                        .resolve()
+                        .mobile_toggle_silent_bg_desc(is_ios),
+                )
+            },
+            silent_bg,
+            "Toggle Silent Background Mode",
+            accent,
+            move |_| toggle_silent_ctrl.toggle_background_silent_mode(),
+        ))
+        .child(divider())
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .child(action_button(
+                    move || {
+                        let lang = language.get().resolve();
+                        SharedString::from(match notif_perm.get() {
+                            NotificationPermission::Granted => lang.btn_sync_status_now(),
+                            NotificationPermission::Denied => lang.btn_go_configure(),
+                            NotificationPermission::Default
+                            | NotificationPermission::Unavailable => lang.btn_authorize_now(),
+                        })
+                    },
+                    "Request Notification Permission",
+                    true,
+                    accent,
+                    move || perm_ctrl.request_mobile_notification_permission(),
+                ))
+                .child(when(
+                    move || is_android,
+                    move || {
+                        let bat = battery_ctrl.clone();
+                        action_button(
+                            move || {
+                                SharedString::from(language.get().resolve().btn_battery_whitelist())
+                            },
+                            "Request Battery Optimization Whitelist",
+                            false,
+                            accent,
+                            move || bat.request_android_battery_whitelist(),
+                        )
+                    },
+                ))
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().btn_app_settings()),
+                    "Open Mobile System Settings",
+                    false,
+                    accent,
+                    move || settings_ctrl.open_mobile_system_settings(),
+                ))
+                .child(when(
+                    move || guide_dismissed.get(),
+                    move || {
+                        let reopen = reopen_ctrl.clone();
+                        action_button(
+                            move || SharedString::from(language.get().resolve().btn_reopen_guide()),
+                            "Reopen Background Guide",
+                            false,
+                            accent,
+                            move || reopen.reopen_mobile_background_guide(),
+                        )
+                    },
+                )),
+        )
+        .child(when(
+            move || is_android && private_dns.get().is_some(),
+            move || {
+                let dns_ctrl = net_ctrl.clone();
+                view()
+                    .test_id("android-private-dns-warning")
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(14.0))
+                    .border_curve(BorderCurve::Continuous)
+                    .bg(Palette::AMBER_SOFT)
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w(px(180.0))
+                            .gap_1()
+                            .child(
+                                text(move || {
+                                    language.get().resolve().android_private_dns_title()
+                                })
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::AMBER),
+                            )
+                            .child(
+                                text(move || {
+                                    let host = private_dns.get().unwrap_or_default();
+                                    language
+                                        .get()
+                                        .resolve()
+                                        .fmt_android_private_dns_desc(&host)
+                                })
+                                .text_size(px(11.0))
+                                .text_color(Palette::TEXT_SECONDARY),
+                            ),
+                    )
+                    .child(action_button(
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().btn_open_network_settings(),
+                            )
+                        },
+                        "Open Android Network Settings",
+                        false,
+                        accent,
+                        move || dns_ctrl.open_android_network_settings(),
+                    ))
+            },
+        ))
+        .child(
+            tone_tile().px_3().py_2().child(
+                text(move || language.get().resolve().mobile_oem_keepalive_tip(is_ios))
+                    .text_size(px(11.0))
+                    .text_color(Palette::TEXT_SECONDARY),
+            ),
+        )
+}
+
 fn android_bypass_card(ctrl: AppController) -> impl IntoElement {
     let add_ctrl = ctrl.clone();
     let submit_ctrl = ctrl.clone();
@@ -1029,21 +1236,9 @@ fn android_bypass_card(ctrl: AppController) -> impl IntoElement {
 
     card()
         .gap_3()
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(card_header(ICON_APPS, move || {
-                    SharedString::from(language.get().resolve().android_bypass_title())
-                }))
-                .child(badge(
-                    "Android",
-                    move || accent.get().tokens().primary,
-                    move || accent.get().tokens().soft,
-                )),
-        )
+        .child(card_header(ICON_APPS, move || {
+            SharedString::from(language.get().resolve().android_bypass_title())
+        }))
         .child(
             text(move || language.get().resolve().android_bypass_desc())
                 .text_size(px(11.0))
@@ -1126,17 +1321,9 @@ fn ios_integration_card(ctrl: AppController) -> impl IntoElement {
 
     card()
         .gap_3()
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(card_header(ICON_SHIELD, move || {
-                    SharedString::from(language.get().resolve().ios_integration_title())
-                }))
-                .child(badge("iOS 15+", Palette::ALLOWED, Palette::ALLOWED_SOFT)),
-        )
+        .child(card_header(ICON_SHIELD, move || {
+            SharedString::from(language.get().resolve().ios_integration_title())
+        }))
         .child(
             text(move || language.get().resolve().ios_quick_setup_desc())
                 .text_size(px(12.0))

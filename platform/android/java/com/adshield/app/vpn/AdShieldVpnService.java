@@ -1,0 +1,651 @@
+package com.adshield.app.vpn;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.net.VpnService;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.util.Log;
+
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Non-root system-wide Android DNS Ad-Blocking VPN Service packaged directly into AdShield's
+ * NSH Android APK via {@code nsh.json android.libraries} and {@code android.application}.
+ *
+ * <p>Routes ONLY local virtual DNS traffic ({@code 10.111.222.2/32}, {@code 10.111.222.3/32},
+ * {@code fd66::2/128}, {@code fd66::3/128}) through AdShield's in-process Rust {@code libnsh.so}
+ * {@code DnsResolver} so non-DNS app connections remain at native speed while all ad/tracker
+ * DNS lookups (including Hongguo Short Drama, Douyin, Pangle/CSJ, GDT, etc.) are filtered and
+ * streamed directly into AdShield's live Home counters and Activity log.
+ */
+public final class AdShieldVpnService extends VpnService {
+    private static final String TAG = "AdShieldVpnService";
+    private static final String PREFS_NAME = "adshield_vpn_prefs";
+    private static final String PREF_BYPASS_PACKAGES = "bypass_packages";
+    private static final String PREF_STATUS_TITLE = "status_title";
+    private static final String PREF_STATUS_BODY = "status_body";
+
+    public static final String CHANNEL_ID = "adshield_vpn_channel";
+    public static final int NOTIFICATION_ID = 1001;
+
+    public static final String ACTION_START = "com.adshield.app.vpn.START";
+    public static final String ACTION_STOP = "com.adshield.app.vpn.STOP";
+    public static final String ACTION_UPDATE_STATUS = "com.adshield.app.vpn.UPDATE_STATUS";
+    public static final String ACTION_UPDATE_BYPASS = "com.adshield.app.vpn.UPDATE_BYPASS";
+
+    public static final String EXTRA_BYPASS_PACKAGES = "bypass_packages";
+    public static final String EXTRA_STATUS_TITLE = "status_title";
+    public static final String EXTRA_STATUS_BODY = "status_body";
+
+    private static final String TUN_IPV4 = "10.111.222.1";
+    private static final String DNS_IPV4_PRIMARY = "10.111.222.2";
+    private static final String DNS_IPV4_SECONDARY = "10.111.222.3";
+    private static final String TUN_IPV6 = "fd66::1";
+    private static final String DNS_IPV6_PRIMARY = "fd66::2";
+    private static final String DNS_IPV6_SECONDARY = "fd66::3";
+
+    private static final int WORKER_POOL_SIZE = 4;
+    private static final int MAX_QUEUED_PACKETS = 128;
+    private static final long TEARDOWN_WAIT_SECONDS = 4L;
+    private static final long STATS_NOTIFICATION_INTERVAL_MS = 3000L;
+
+    private static final boolean NATIVE_LOADED;
+
+    static {
+        boolean loaded = false;
+        try {
+            System.loadLibrary("nsh");
+            loaded = true;
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "Failed to load libnsh.so for AdShieldVpnService", e);
+        }
+        NATIVE_LOADED = loaded;
+    }
+
+    private static native void nativeEnsureEngineReady();
+    private static native byte[] nativeProcessTunPacket(byte[] packet);
+    private static native String nativeGetStatsSummary();
+    private static native void nativeOnVpnStateChanged(boolean active);
+
+    // Owned exclusively by `lifecycleExecutor` so start/restart/stop never race.
+    private ParcelFileDescriptor vpnInterface;
+    private Thread readerThread;
+    private ExecutorService packetExecutor;
+    private AtomicBoolean activeSessionFlag;
+
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicInteger lifecycleGeneration = new AtomicInteger(0);
+    private final AtomicLong lastStatsNotifyMs = new AtomicLong(0L);
+    private volatile String statusTitle = "AdShield";
+    private volatile String statusBody = "Local on-device DNS ad blocking active";
+
+    private final ExecutorService lifecycleExecutor = Executors.newSingleThreadExecutor(
+            new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "AdShield-VPN-Lifecycle");
+                    t.setDaemon(true);
+                    return t;
+                }
+            }
+    );
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent != null ? intent.getAction() : ACTION_START;
+
+        if (ACTION_STOP.equals(action)) {
+            final int gen = lifecycleGeneration.incrementAndGet();
+            running.set(false);
+            notifyNativeState(false);
+            enqueueLifecycle(new Runnable() {
+                @Override
+                public void run() {
+                    boolean stillLatest = lifecycleGeneration.get() == gen;
+                    stopTunnelOnLifecycleThread(stillLatest);
+                    stopSelf(startId);
+                }
+            });
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_UPDATE_STATUS.equals(action)) {
+            applyStatusExtras(intent);
+            if (running.get()) {
+                updateForegroundNotification(statusTitle, statusBody);
+            }
+            return running.get() ? START_STICKY : START_NOT_STICKY;
+        }
+
+        if (ACTION_UPDATE_BYPASS.equals(action)) {
+            final List<String> bypass = extractAndPersistBypassPackages(intent);
+            if (!running.get()) {
+                return START_NOT_STICKY;
+            }
+            final int gen = lifecycleGeneration.incrementAndGet();
+            enqueueLifecycle(new Runnable() {
+                @Override
+                public void run() {
+                    startTunnelOnLifecycleThread(bypass, gen, startId);
+                }
+            });
+            return START_STICKY;
+        }
+
+        // ACTION_START or sticky OS restart (intent == null):
+        // Android O+ requires `startForeground(...)` synchronously inside `onStartCommand`.
+        loadPersistedStatusFallback();
+        applyStatusExtras(intent);
+        startForegroundNotification();
+
+        final List<String> bypass = extractAndPersistBypassPackages(intent);
+        final int gen = lifecycleGeneration.incrementAndGet();
+        enqueueLifecycle(new Runnable() {
+            @Override
+            public void run() {
+                startTunnelOnLifecycleThread(bypass, gen, startId);
+            }
+        });
+        return START_STICKY;
+    }
+
+    @Override
+    public void onRevoke() {
+        lifecycleGeneration.incrementAndGet();
+        running.set(false);
+        notifyNativeState(false);
+        enqueueLifecycle(new Runnable() {
+            @Override
+            public void run() {
+                stopTunnelOnLifecycleThread(true);
+                stopSelf();
+            }
+        });
+        super.onRevoke();
+    }
+
+    @Override
+    public void onDestroy() {
+        lifecycleGeneration.incrementAndGet();
+        running.set(false);
+        notifyNativeState(false);
+        enqueueLifecycle(new Runnable() {
+            @Override
+            public void run() {
+                stopTunnelOnLifecycleThread(true);
+            }
+        });
+        lifecycleExecutor.shutdown();
+        super.onDestroy();
+    }
+
+    private void enqueueLifecycle(Runnable task) {
+        if (lifecycleExecutor.isShutdown()) {
+            return;
+        }
+        try {
+            lifecycleExecutor.execute(task);
+        } catch (RejectedExecutionException ignored) {
+            // Service is already shutting down.
+        }
+    }
+
+    private void loadPersistedStatusFallback() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            String savedTitle = prefs.getString(PREF_STATUS_TITLE, null);
+            String savedBody = prefs.getString(PREF_STATUS_BODY, null);
+            if (savedTitle != null && !savedTitle.isEmpty()) {
+                statusTitle = savedTitle;
+            }
+            if (savedBody != null && !savedBody.isEmpty()) {
+                statusBody = savedBody;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void applyStatusExtras(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String nextTitle = intent.getStringExtra(EXTRA_STATUS_TITLE);
+        String nextBody = intent.getStringExtra(EXTRA_STATUS_BODY);
+        boolean updated = false;
+        if (nextTitle != null && !nextTitle.trim().isEmpty()) {
+            statusTitle = nextTitle;
+            updated = true;
+        }
+        if (nextBody != null && !nextBody.trim().isEmpty()) {
+            statusBody = nextBody;
+            updated = true;
+        }
+        if (updated) {
+            try {
+                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                        .edit()
+                        .putString(PREF_STATUS_TITLE, statusTitle)
+                        .putString(PREF_STATUS_BODY, statusBody)
+                        .apply();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private List<String> extractAndPersistBypassPackages(Intent intent) {
+        if (intent != null && intent.hasExtra(EXTRA_BYPASS_PACKAGES)) {
+            ArrayList<String> list = intent.getStringArrayListExtra(EXTRA_BYPASS_PACKAGES);
+            List<String> clean = new ArrayList<>();
+            if (list != null) {
+                for (String pkg : list) {
+                    if (pkg != null) {
+                        String trimmed = pkg.trim();
+                        if (!trimmed.isEmpty()) {
+                            clean.add(trimmed);
+                        }
+                    }
+                }
+            }
+            try {
+                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                        .edit()
+                        .putStringSet(PREF_BYPASS_PACKAGES, new HashSet<>(clean))
+                        .apply();
+            } catch (Exception ignored) {
+            }
+            return clean;
+        }
+
+        try {
+            Set<String> saved = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .getStringSet(PREF_BYPASS_PACKAGES, null);
+            if (saved != null) {
+                return new ArrayList<>(saved);
+            }
+        } catch (Exception ignored) {
+        }
+        return Collections.singletonList("com.android.vending");
+    }
+
+    private void startTunnelOnLifecycleThread(List<String> bypassPackages, int generation, int startId) {
+        if (lifecycleGeneration.get() != generation) {
+            return;
+        }
+        stopTunnelOnLifecycleThread(false);
+
+        if (!NATIVE_LOADED) {
+            Log.e(TAG, "libnsh.so unavailable; stopping VPN service");
+            if (lifecycleGeneration.get() == generation) {
+                removeForegroundNotification();
+            }
+            notifyNativeState(false);
+            stopSelf(startId);
+            return;
+        }
+
+        try {
+            nativeEnsureEngineReady();
+        } catch (Throwable t) {
+            Log.e(TAG, "nativeEnsureEngineReady failed", t);
+        }
+
+        if (lifecycleGeneration.get() != generation) {
+            return;
+        }
+
+        Builder builder = new Builder()
+                .setSession("AdShield")
+                .setMtu(1500)
+                .setBlocking(true)
+                .addAddress(TUN_IPV4, 24)
+                .addDnsServer(DNS_IPV4_PRIMARY)
+                .addDnsServer(DNS_IPV4_SECONDARY)
+                .addRoute(DNS_IPV4_PRIMARY, 32)
+                .addRoute(DNS_IPV4_SECONDARY, 32);
+
+        // Configure IPv6 DNS interception best-effort so IPv4-only kernels still establish cleanly.
+        try {
+            builder.addAddress(TUN_IPV6, 126)
+                    .addDnsServer(DNS_IPV6_PRIMARY)
+                    .addDnsServer(DNS_IPV6_SECONDARY)
+                    .addRoute(DNS_IPV6_PRIMARY, 128)
+                    .addRoute(DNS_IPV6_SECONDARY, 128);
+        } catch (Exception e) {
+            Log.w(TAG, "IPv6 TUN route setup skipped: " + e.getMessage());
+        }
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                builder.setMetered(false);
+            } catch (Exception ignored) {
+            }
+        }
+
+        // Always exclude AdShield itself so upstream DoH / DoT / UDP lookups never loop into TUN.
+        try {
+            builder.addDisallowedApplication(getPackageName());
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+
+        for (String pkg : bypassPackages) {
+            if (pkg == null || pkg.isEmpty() || pkg.equals(getPackageName())) {
+                continue;
+            }
+            try {
+                builder.addDisallowedApplication(pkg);
+            } catch (PackageManager.NameNotFoundException ignored) {
+                // Package not installed on this device.
+            }
+        }
+
+        ParcelFileDescriptor pfd = null;
+        try {
+            pfd = builder.establish();
+        } catch (Exception e) {
+            Log.e(TAG, "VpnService.Builder.establish() threw", e);
+        }
+
+        if (pfd == null) {
+            Log.e(TAG, "VpnService.Builder.establish() returned null (VPN consent missing or revoked)");
+            if (lifecycleGeneration.get() == generation) {
+                removeForegroundNotification();
+            }
+            running.set(false);
+            notifyNativeState(false);
+            stopSelf(startId);
+            return;
+        }
+
+        final AtomicBoolean sessionActive = new AtomicBoolean(true);
+        vpnInterface = pfd;
+        activeSessionFlag = sessionActive;
+        running.set(true);
+        notifyNativeState(true);
+
+        String freshSummary = safeGetStatsSummary();
+        if (freshSummary != null && !freshSummary.isEmpty()) {
+            statusBody = freshSummary;
+            updateForegroundNotification(statusTitle, statusBody);
+        }
+
+        final ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                WORKER_POOL_SIZE,
+                WORKER_POOL_SIZE,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(MAX_QUEUED_PACKETS),
+                new ThreadPoolExecutor.DiscardPolicy()
+        );
+        packetExecutor = executor;
+
+        final ParcelFileDescriptor tunPfd = pfd;
+        Thread reader = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                runPacketLoop(tunPfd, executor, sessionActive);
+            }
+        }, "AdShield-TUN-Reader");
+        reader.setDaemon(true);
+        readerThread = reader;
+        reader.start();
+    }
+
+    private void runPacketLoop(
+            ParcelFileDescriptor pfd,
+            ExecutorService executor,
+            final AtomicBoolean sessionActive
+    ) {
+        FileInputStream input = new FileInputStream(pfd.getFileDescriptor());
+        final FileOutputStream output = new FileOutputStream(pfd.getFileDescriptor());
+        final Object writeLock = new Object();
+        byte[] buffer = new byte[4096];
+
+        while (sessionActive.get() && running.get()) {
+            int read;
+            try {
+                read = input.read(buffer);
+            } catch (IOException e) {
+                if (sessionActive.get()) {
+                    Log.w(TAG, "TUN read closed: " + e.getMessage());
+                }
+                break;
+            }
+
+            if (read < 0) {
+                break;
+            }
+            if (read == 0) {
+                continue;
+            }
+
+            final byte[] packet = Arrays.copyOf(buffer, read);
+            try {
+                executor.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!sessionActive.get()) {
+                            return;
+                        }
+                        try {
+                            byte[] reply = nativeProcessTunPacket(packet);
+                            if (reply != null && reply.length > 0 && sessionActive.get()) {
+                                synchronized (writeLock) {
+                                    if (sessionActive.get()) {
+                                        output.write(reply);
+                                        output.flush();
+                                    }
+                                }
+                                maybeRefreshStatsNotification(sessionActive);
+                            }
+                        } catch (Throwable t) {
+                            if (sessionActive.get()) {
+                                Log.w(TAG, "DNS packet error: " + t.getMessage());
+                            }
+                        }
+                    }
+                });
+            } catch (RejectedExecutionException ignored) {
+            }
+        }
+    }
+
+    private void maybeRefreshStatsNotification(AtomicBoolean sessionActive) {
+        if (!sessionActive.get() || !running.get()) {
+            return;
+        }
+        long nowMs = SystemClock.elapsedRealtime();
+        long prevMs = lastStatsNotifyMs.get();
+        if (nowMs - prevMs < STATS_NOTIFICATION_INTERVAL_MS) {
+            return;
+        }
+        if (!lastStatsNotifyMs.compareAndSet(prevMs, nowMs)) {
+            return;
+        }
+        String summary = safeGetStatsSummary();
+        if (summary != null && !summary.isEmpty() && !summary.equals(statusBody)) {
+            statusBody = summary;
+            updateForegroundNotification(statusTitle, statusBody);
+        }
+    }
+
+    private String safeGetStatsSummary() {
+        if (!NATIVE_LOADED) {
+            return null;
+        }
+        try {
+            return nativeGetStatsSummary();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void notifyNativeState(boolean active) {
+        if (!NATIVE_LOADED) {
+            return;
+        }
+        try {
+            nativeOnVpnStateChanged(active);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void stopTunnelOnLifecycleThread(boolean removeNotification) {
+        if (activeSessionFlag != null) {
+            activeSessionFlag.set(false);
+            activeSessionFlag = null;
+        }
+        running.set(false);
+
+        if (vpnInterface != null) {
+            try {
+                vpnInterface.close();
+            } catch (Exception ignored) {
+            }
+            vpnInterface = null;
+        }
+
+        Thread reader = readerThread;
+        readerThread = null;
+        if (reader != null) {
+            reader.interrupt();
+            try {
+                reader.join(TimeUnit.SECONDS.toMillis(TEARDOWN_WAIT_SECONDS));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        ExecutorService pool = packetExecutor;
+        packetExecutor = null;
+        if (pool != null) {
+            pool.shutdownNow();
+            try {
+                pool.awaitTermination(TEARDOWN_WAIT_SECONDS, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        if (removeNotification) {
+            removeForegroundNotification();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void removeForegroundNotification() {
+        if (Build.VERSION.SDK_INT >= 24) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
+    }
+
+    private void ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    "AdShield Live Protection Status",
+                    NotificationManager.IMPORTANCE_LOW
+            );
+            channel.setDescription("Silent ongoing protection status shown in the notification shade and lock screen");
+            channel.setShowBadge(false);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (manager != null) {
+                manager.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private Notification buildForegroundNotification(String title, String body) {
+        ensureNotificationChannel();
+
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this);
+
+        int appIcon = getApplicationInfo() != null ? getApplicationInfo().icon : 0;
+        int smallIcon = appIcon != 0 ? appIcon : android.R.drawable.ic_lock_lock;
+        int piFlags = Build.VERSION.SDK_INT >= 23
+                ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+
+        PackageManager pm = getPackageManager();
+        if (pm != null) {
+            Intent launchIntent = pm.getLaunchIntentForPackage(getPackageName());
+            if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                PendingIntent contentPi = PendingIntent.getActivity(this, NOTIFICATION_ID, launchIntent, piFlags);
+                if (contentPi != null) {
+                    builder.setContentIntent(contentPi);
+                }
+            }
+        }
+
+        Intent stopIntent = new Intent(this, AdShieldVpnService.class);
+        stopIntent.setAction(ACTION_STOP);
+        PendingIntent stopPi = PendingIntent.getService(this, NOTIFICATION_ID + 1, stopIntent, piFlags);
+        if (stopPi != null) {
+            builder.addAction(android.R.drawable.ic_media_pause, "Pause", stopPi);
+        }
+
+        return builder
+                .setSmallIcon(smallIcon)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(false)
+                .setShowWhen(true)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .build();
+    }
+
+    private void updateForegroundNotification(String title, String body) {
+        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (manager != null) {
+            manager.notify(NOTIFICATION_ID, buildForegroundNotification(title, body));
+        }
+    }
+
+    private void startForegroundNotification() {
+        Notification notification = buildForegroundNotification(statusTitle, statusBody);
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            );
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+    }
+}

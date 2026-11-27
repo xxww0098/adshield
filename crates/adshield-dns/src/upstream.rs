@@ -235,12 +235,24 @@ pub const UPSTREAM_PRESETS: &[UpstreamPreset] = &[
     UpstreamPreset {
         id: "alidns-doh",
         name: "AliDNS DoH (CN)",
-        subtitle: "Low-latency mainland China encrypted resolver",
+        subtitle: "Low-latency mainland China encrypted resolver (223.5.5.5)",
         endpoint: "https://dns.alidns.com/dns-query",
         bootstrap_ipv4: Ipv4Addr::new(223, 5, 5, 5),
         bootstrap_ipv6: Some(Ipv6Addr::new(0x2400, 0x3200, 0, 0, 0, 0, 0, 1)),
         kind: UpstreamPresetKind::Doh {
             host: "dns.alidns.com",
+            path: "/dns-query",
+        },
+    },
+    UpstreamPreset {
+        id: "dnspod-doh",
+        name: "DNSPod DoH (CN)",
+        subtitle: "Tencent Cloud mainland China encrypted resolver (1.12.12.12)",
+        endpoint: "https://doh.pub/dns-query",
+        bootstrap_ipv4: Ipv4Addr::new(1, 12, 12, 12),
+        bootstrap_ipv6: Some(Ipv6Addr::new(0x2402, 0x4e00, 0, 0, 0, 0, 0, 0)),
+        kind: UpstreamPresetKind::Doh {
+            host: "doh.pub",
             path: "/dns-query",
         },
     },

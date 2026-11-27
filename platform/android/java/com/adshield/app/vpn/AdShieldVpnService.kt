@@ -3,14 +3,17 @@ package com.adshield.app.vpn
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -24,6 +27,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Non-root system-wide Android DNS Ad-Blocking VPN Service (AdAway / RethinkDNS architecture).
@@ -45,8 +49,11 @@ class AdShieldVpnService : VpnService() {
         const val ACTION_START = "com.adshield.app.vpn.START"
         const val ACTION_STOP = "com.adshield.app.vpn.STOP"
         const val ACTION_UPDATE_CONFIG = "com.adshield.app.vpn.UPDATE_CONFIG"
+        const val ACTION_UPDATE_STATUS = "com.adshield.app.vpn.UPDATE_STATUS"
         const val EXTRA_STATE_DIR = "state_dir"
         const val EXTRA_BYPASS_PACKAGES = "bypass_packages"
+        const val EXTRA_STATUS_TITLE = "status_title"
+        const val EXTRA_STATUS_BODY = "status_body"
 
         private const val TUN_IPV4 = "10.111.222.1"
         private const val DNS_IPV4 = "10.111.222.2"
@@ -55,6 +62,7 @@ class AdShieldVpnService : VpnService() {
         private const val WORKER_POOL_SIZE = 4
         private const val MAX_QUEUED_PACKETS = 64
         private const val TEARDOWN_WAIT_SECONDS = 5L
+        private const val STATS_NOTIFICATION_INTERVAL_MS = 3000L
     }
 
     // Owned exclusively by `lifecycleExecutor` so create/reload/shutdown/destroy never race.
@@ -66,6 +74,12 @@ class AdShieldVpnService : VpnService() {
 
     private val running = AtomicBoolean(false)
     private val lifecycleGeneration = AtomicInteger(0)
+    private val lastStatsNotifyMs = AtomicLong(0L)
+    private val lastNotifiedBlocked = AtomicLong(-1L)
+    @Volatile
+    private var statusTitle: String = "AdShield"
+    @Volatile
+    private var statusBody: String = "Blocking ads & trackers via local on-device DNS"
     private val lifecycleExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "AdShield-VPN-Lifecycle").apply { isDaemon = true }
     }
@@ -89,7 +103,29 @@ class AdShieldVpnService : VpnService() {
                 }
                 return if (running.get()) START_STICKY else START_NOT_STICKY
             }
+            ACTION_UPDATE_STATUS -> {
+                val nextTitle = intent.getStringExtra(EXTRA_STATUS_TITLE)
+                val nextBody = intent.getStringExtra(EXTRA_STATUS_BODY)
+                if (!nextTitle.isNullOrBlank()) {
+                    statusTitle = nextTitle
+                }
+                if (!nextBody.isNullOrBlank()) {
+                    statusBody = nextBody
+                }
+                if (running.get()) {
+                    updateForegroundNotification(statusTitle, statusBody)
+                }
+                return if (running.get()) START_STICKY else START_NOT_STICKY
+            }
             else -> {
+                val nextTitle = intent?.getStringExtra(EXTRA_STATUS_TITLE)
+                val nextBody = intent?.getStringExtra(EXTRA_STATUS_BODY)
+                if (!nextTitle.isNullOrBlank()) {
+                    statusTitle = nextTitle
+                }
+                if (!nextBody.isNullOrBlank()) {
+                    statusBody = nextBody
+                }
                 // Android O+ requires `startForeground(...)` synchronously in `onStartCommand`
                 // whenever started via `startForegroundService(...)`.
                 startForegroundNotification()
@@ -324,6 +360,7 @@ class AdShieldVpnService : VpnService() {
                                     output.flush()
                                 }
                             }
+                            maybeRefreshStatsNotification(handle, sessionActive)
                         }
                     } catch (e: Exception) {
                         if (sessionActive.get()) {
@@ -413,16 +450,56 @@ class AdShieldVpnService : VpnService() {
         }
     }
 
-    private fun startForegroundNotification() {
+    private fun maybeRefreshStatsNotification(handle: Long, sessionActive: AtomicBoolean) {
+        if (!sessionActive.get() || !running.get()) return
+        val nowMs = SystemClock.elapsedRealtime()
+        val prevMs = lastStatsNotifyMs.get()
+        if (nowMs - prevMs < STATS_NOTIFICATION_INTERVAL_MS) return
+        if (!lastStatsNotifyMs.compareAndSet(prevMs, nowMs)) return
+
+        val statsJson = AdShieldNative.nativeStatsJson(handle) ?: return
+        try {
+            val obj = JSONObject(statsJson)
+            val blocked = obj.optLong("blocked_queries", 0L)
+            if (blocked == lastNotifiedBlocked.get()) return
+            lastNotifiedBlocked.set(blocked)
+            val savedBytes = obj.optLong("estimated_bytes_saved", 0L)
+            val activeRules = obj.optLong("active_block_rules", 0L) + obj.optLong("active_allow_rules", 0L)
+            val body = "↑ $blocked blocked · ↓ ${formatBytes(savedBytes)} · $activeRules rules"
+            statusBody = body
+            updateForegroundNotification(statusTitle, body)
+        } catch (_: Exception) {
+            // Best-effort live notification stats refresh.
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        return when {
+            bytes >= 1024L * 1024L * 1024L -> String.format("%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+            bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+            bytes >= 1024L -> String.format("%.1f KB", bytes / 1024.0)
+            else -> "$bytes B"
+        }
+    }
+
+    private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "AdShield Local DNS Protection",
+                "AdShield Live Protection Status",
                 NotificationManager.IMPORTANCE_LOW
-            )
+            ).apply {
+                description = "Silent ongoing protection status shown in the notification shade and lock screen"
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
             val manager = getSystemService(NotificationManager::class.java)
             manager?.createNotificationChannel(channel)
         }
+    }
+
+    private fun buildForegroundNotification(title: String, body: String): Notification {
+        ensureNotificationChannel()
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
@@ -432,14 +509,47 @@ class AdShieldVpnService : VpnService() {
         }
 
         val smallIcon = applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_lock_lock
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
 
-        val notification = builder
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        if (launchIntent != null) {
+            val contentPi = PendingIntent.getActivity(this, NOTIFICATION_ID, launchIntent, piFlags)
+            builder.setContentIntent(contentPi)
+        }
+
+        val stopIntent = Intent(this, AdShieldVpnService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPi = PendingIntent.getService(this, NOTIFICATION_ID + 1, stopIntent, piFlags)
+        @Suppress("DEPRECATION")
+        builder.addAction(android.R.drawable.ic_media_pause, "Pause", stopPi)
+
+        return builder
             .setSmallIcon(smallIcon)
-            .setContentTitle("AdShield Active")
-            .setContentText("Blocking ads & trackers via local on-device DNS")
+            .setContentTitle(title)
+            .setContentText(body)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(false)
+            .setShowWhen(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setCategory(Notification.CATEGORY_SERVICE)
             .build()
+    }
 
+    private fun updateForegroundNotification(title: String, body: String) {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        manager.notify(NOTIFICATION_ID, buildForegroundNotification(title, body))
+    }
+
+    private fun startForegroundNotification() {
+        val notification = buildForegroundNotification(statusTitle, statusBody)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,

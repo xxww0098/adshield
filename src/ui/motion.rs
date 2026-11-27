@@ -8,13 +8,15 @@
 
 use std::cell::Cell;
 
-use nsh_core::{platform::Lifecycle, prelude::*};
+use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition, platform::Lifecycle, prelude::*};
+
+use crate::ui::theme::is_wide_layout;
 
 /// Confident exponential deceleration for arrivals and state morphs (`cubic-bezier(0.16, 1, 0.3, 1)`).
 pub const EASE_OUT_EXPO: Easing = Easing::Bezier(0.16, 1.0, 0.3, 1.0);
 
-/// Immediate control feedback duration (press, hover, focus ring).
-pub const DURATION_FEEDBACK_MS: f32 = 130.0;
+/// Immediate touch & pointer control feedback duration (snappy mobile press, hover, focus ring).
+pub const DURATION_FEEDBACK_MS: f32 = 110.0;
 
 /// Routine state change duration (colors, connected-segment corner morph, badge swaps).
 pub const DURATION_STATE_MS: f32 = 200.0;
@@ -30,16 +32,47 @@ pub const DURATION_REDUCED_MS: f32 = 120.0;
 /// matches `0°` visually on boot while rotating one crisp lobe forward/back on toggle.
 pub const SCALLOP_LOCK_DEGREES: f32 = 36.0;
 
-/// Tactile damped spring for the focal 10-lobe shield engagement (~350 ms settle, minimal crisp overshoot).
+/// Tactile damped spring for the focal 10-lobe shield engagement (~340 ms settle, crisp lock).
 #[must_use]
 pub fn shield_lock_spring() -> Spring {
     Spring::new(290.0).damping_ratio(0.80)
 }
 
-/// Calm, nearly critically damped spring for routine control releases and icon settles.
+/// Calm, nearly critically damped spring for routine control releases and drag spring-back.
 #[must_use]
 pub fn control_spring() -> Spring {
-    Spring::new(220.0).damping_ratio(0.88)
+    Spring::new(240.0).damping_ratio(0.88)
+}
+
+/// Crisp drop-in spring for mobile floating toasts (~250 ms settle, minimal overshoot).
+#[must_use]
+pub fn toast_enter_spring() -> Spring {
+    Spring::new(360.0).damping_ratio(0.84)
+}
+
+/// Tactile micro-spring for active mobile NavigationDock icon selection confirmation.
+#[must_use]
+pub fn dock_icon_spring() -> Spring {
+    Spring::new(340.0).damping_ratio(0.76)
+}
+
+/// Animates sibling layout shifts smoothly on the native UI thread when progressive-disclosure
+/// panels or mobile guide cards expand or collapse. No-op when OS Reduce Motion is enabled.
+pub fn animate_disclosure_layout() {
+    if reduce_motion() {
+        return;
+    }
+    animate_layout(LayoutAnimation {
+        create: Some(LayoutTransition::new(
+            LayoutCurve::bezier(0.16, 1.0, 0.3, 1.0),
+            180.0,
+        )),
+        update: Some(LayoutTransition::new(
+            LayoutCurve::bezier(0.16, 1.0, 0.3, 1.0),
+            220.0,
+        )),
+        delete: Some(LayoutTransition::new(LayoutCurve::EaseOut, 140.0)),
+    });
 }
 
 /// Smooth continuous rotation for the filter-list refresh glyph while syncing.
@@ -75,6 +108,9 @@ pub struct HeroShieldMotion {
     pub halo_scale: AnimatedValue,
     /// One-shot confirmation ring opacity (`0.0` at rest; `0.30 -> 0.0` on arming).
     pub halo_opacity: AnimatedValue,
+    /// Tracks whether the toggle originated from a direct touch/pointer press so arming
+    /// springs smoothly out of the compressed press without a double-dip hitch.
+    pressed_down: Signal<bool>,
 }
 
 impl HeroShieldMotion {
@@ -89,6 +125,7 @@ impl HeroShieldMotion {
             glyph_opacity: animated_value(1.0),
             halo_scale: animated_value(0.90),
             halo_opacity: animated_value(0.0),
+            pressed_down: signal(false),
         };
 
         let last_enabled = Cell::new(initial);
@@ -103,6 +140,9 @@ impl HeroShieldMotion {
                 return;
             }
 
+            let from_press = motion.pressed_down.get_untracked();
+            motion.pressed_down.set(false);
+
             if reduced {
                 motion.settle_reduced_static(now);
                 motion.glyph_opacity.set(0.5);
@@ -116,22 +156,24 @@ impl HeroShieldMotion {
                 let _ = motion
                     .scallop_rotate
                     .spring(SCALLOP_LOCK_DEGREES, shield_lock_spring());
-                motion.scallop_scale.set(0.93);
+                if !from_press {
+                    motion.scallop_scale.set(0.93);
+                }
                 let _ = motion.scallop_scale.spring(1.0, shield_lock_spring());
                 motion.glyph_scale.set(0.78);
                 let _ = motion.glyph_scale.spring(1.0, control_spring());
                 motion.glyph_opacity.set(0.35);
-                let _ = motion.glyph_opacity.timing(1.0, 180.0, EASE_OUT_EXPO);
+                let _ = motion.glyph_opacity.timing(1.0, 170.0, EASE_OUT_EXPO);
 
                 motion.halo_scale.set(0.90);
                 motion.halo_opacity.set(0.30);
                 let _ = Animation::parallel([
-                    Animation::timing(&motion.halo_scale, 1.36, Timing::new(420.0, EASE_OUT_EXPO)),
-                    Animation::timing(&motion.halo_opacity, 0.0, Timing::new(420.0, EASE_OUT_EXPO)),
+                    Animation::timing(&motion.halo_scale, 1.38, Timing::new(400.0, EASE_OUT_EXPO)),
+                    Animation::timing(&motion.halo_opacity, 0.0, Timing::new(400.0, EASE_OUT_EXPO)),
                 ])
                 .start();
             } else {
-                let _ = motion.scallop_rotate.timing(0.0, 220.0, EASE_OUT_EXPO);
+                let _ = motion.scallop_rotate.timing(0.0, 200.0, EASE_OUT_EXPO);
                 let _ = motion
                     .scallop_scale
                     .timing(1.0, DURATION_EXIT_MS, EASE_OUT_EXPO);
@@ -155,10 +197,11 @@ impl HeroShieldMotion {
 
     /// Compresses the inner scalloped seal on pointer/touch down without moving the hit target.
     pub fn press_down(&self) {
+        self.pressed_down.set(true);
         if reduce_motion() {
             return;
         }
-        let _ = self.scallop_scale.timing(0.92, 90.0, Easing::EaseOut);
+        let _ = self.scallop_scale.timing(0.91, 80.0, Easing::EaseOut);
     }
 
     /// Releases the inner scalloped seal back to `1.0` smoothly if no toggle replaced it.
@@ -288,39 +331,152 @@ pub fn pulse_on_change<T: PartialEq + 'static>(
     (scale, opacity)
 }
 
-/// Lightweight screen arrival on tab or sub-tab switch (never runs on cold boot).
-/// Moves only 5 pt over 160 ms so Operate-mode navigation feels crisp rather than slow;
-/// under Reduce Motion falls back to a 100 ms opacity settle with zero displacement.
+/// Directional Shared-Axis X arrival for horizontal tabs (mobile NavigationDock, Filters
+/// sub-tab capsule, and coordinated mobile page headers). Never runs on cold boot.
+///
+/// Moving forward (`next_idx > prev_idx`) enters cleanly from `+travel_x -> 0`, and moving
+/// backward enters from `-travel_x -> 0`, matching the spring-gliding horizontal tab indicator.
+/// Under Reduce Motion, strips horizontal travel and uses a calm `100 ms` opacity settle.
 #[must_use]
-pub fn tab_switch_motion<T: PartialEq + Copy + 'static>(
+pub fn directional_tab_motion<T: PartialEq + Copy + 'static>(
     tab: Signal<T>,
+    index_of: impl Fn(T) -> usize + 'static,
+    travel_x: f32,
 ) -> (AnimatedValue, AnimatedValue) {
     let opacity = animated_value(1.0);
-    let translate_y = animated_value(0.0);
+    let translate_x = animated_value(0.0);
     let previous = Cell::new(tab.get_untracked());
 
     effect(move || {
         let next = tab.get();
-        if previous.replace(next) == next {
+        let prev = previous.replace(next);
+        if prev == next {
             return;
         }
 
         if reduce_motion() {
-            translate_y.set(0.0);
-            opacity.set(0.76);
+            translate_x.set(0.0);
+            opacity.set(0.78);
             let _ = opacity.timing(1.0, 100.0, Easing::EaseOut);
         } else {
-            opacity.set(0.55);
-            translate_y.set(5.0);
+            let dir = if index_of(next) >= index_of(prev) {
+                1.0
+            } else {
+                -1.0
+            };
+            opacity.set(0.35);
+            translate_x.set(dir * travel_x);
             let _ = Animation::parallel([
-                Animation::timing(&opacity, 1.0, Timing::new(160.0, EASE_OUT_EXPO)),
-                Animation::timing(&translate_y, 0.0, Timing::new(160.0, EASE_OUT_EXPO)),
+                Animation::timing(&opacity, 1.0, Timing::new(180.0, EASE_OUT_EXPO)),
+                Animation::timing(&translate_x, 0.0, Timing::new(210.0, EASE_OUT_EXPO)),
             ])
             .start();
         }
     });
 
-    (opacity, translate_y)
+    (opacity, translate_x)
+}
+
+/// Adaptive top-level screen arrival matching the active navigation shell:
+/// - **Mobile / compact (`!is_wide_layout()`)**: horizontal Shared-Axis X (`±18 pt -> 0`)
+///   matching the horizontal bottom `NavigationDock`.
+/// - **Desktop / tablet (`is_wide_layout()`)**: subtle vertical Shared-Axis Y (`±8 pt -> 0`)
+///   matching the vertical left sidebar rail.
+/// - **Reduce Motion**: `100 ms` opacity crossfade with zero spatial travel.
+#[must_use]
+pub fn adaptive_nav_motion<T: PartialEq + Copy + 'static>(
+    tab: Signal<T>,
+    index_of: impl Fn(T) -> usize + 'static,
+) -> (AnimatedValue, AnimatedValue, AnimatedValue) {
+    let opacity = animated_value(1.0);
+    let translate_x = animated_value(0.0);
+    let translate_y = animated_value(0.0);
+    let previous = Cell::new(tab.get_untracked());
+
+    effect(move || {
+        let next = tab.get();
+        let prev = previous.replace(next);
+        if prev == next {
+            return;
+        }
+
+        if reduce_motion() {
+            translate_x.set(0.0);
+            translate_y.set(0.0);
+            opacity.set(0.78);
+            let _ = opacity.timing(1.0, 100.0, Easing::EaseOut);
+            return;
+        }
+
+        let dir = if index_of(next) >= index_of(prev) {
+            1.0
+        } else {
+            -1.0
+        };
+        opacity.set(0.35);
+        if is_wide_layout() {
+            translate_x.set(0.0);
+            translate_y.set(dir * 8.0);
+            let _ = Animation::parallel([
+                Animation::timing(&opacity, 1.0, Timing::new(165.0, EASE_OUT_EXPO)),
+                Animation::timing(&translate_y, 0.0, Timing::new(190.0, EASE_OUT_EXPO)),
+            ])
+            .start();
+        } else {
+            translate_y.set(0.0);
+            translate_x.set(dir * 18.0);
+            let _ = Animation::parallel([
+                Animation::timing(&opacity, 1.0, Timing::new(180.0, EASE_OUT_EXPO)),
+                Animation::timing(&translate_x, 0.0, Timing::new(210.0, EASE_OUT_EXPO)),
+            ])
+            .start();
+        }
+    });
+
+    (opacity, translate_x, translate_y)
+}
+
+/// Restrained spring pop on mobile NavigationDock icons when a tab becomes active.
+/// Skips cold boot; no-op under Reduce Motion.
+#[must_use]
+pub fn active_icon_pop(selected: impl Fn() -> bool + 'static) -> AnimatedValue {
+    let scale = animated_value(1.0);
+    let previous = Cell::new(untracked(&selected));
+
+    effect(move || {
+        let now = selected();
+        let prev = previous.replace(now);
+        if now && !prev && !reduce_motion() {
+            scale.set(0.82);
+            let _ = scale.spring(1.0, dock_icon_spring());
+        }
+    });
+
+    scale
+}
+
+/// Smooth 0° <-> 180° disclosure chevron rotation driven on the native UI thread.
+/// Snaps cleanly without rotation sweep when OS Reduce Motion is enabled.
+#[must_use]
+pub fn chevron_rotate(expanded: Signal<bool>) -> AnimatedValue {
+    let initial = if expanded.get_untracked() { 180.0 } else { 0.0 };
+    let rotate = animated_value(initial);
+    let previous = Cell::new(expanded.get_untracked());
+
+    effect(move || {
+        let now = expanded.get();
+        if previous.replace(now) == now {
+            return;
+        }
+        let target = if now { 180.0 } else { 0.0 };
+        if reduce_motion() {
+            rotate.set(target);
+        } else {
+            let _ = rotate.timing(target, DURATION_STATE_MS, EASE_OUT_EXPO);
+        }
+    });
+
+    rotate
 }
 
 /// Crisp icon twist-in when toggling appearance (Sun <-> Moon).

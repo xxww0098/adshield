@@ -5,14 +5,14 @@
 //! 4. Collapsible `Rule test & diagnostics` disclosure drawer (collapsed by default)
 
 use nsh_base::button;
-use nsh_core::prelude::*;
+use nsh_core::{notifications::NotificationPermission, prelude::*};
 
 use crate::{
-    state::{AppController, AppTab},
+    state::{AppController, AppTab, ExportFormat, FilterSubTab},
     ui::{
         icons::{
-            ICON_ARROW_DOWN, ICON_ARROW_UP, ICON_CHECK, ICON_GAUGE, ICON_PULSE, ICON_SEARCH,
-            ICON_SHIELD, PAUSE_SOLID, PLAY_SOLID, SCALLOP_10_BG, WAVE_CURVE_PRIMARY,
+            ICON_ARROW_DOWN, ICON_ARROW_UP, ICON_BELL, ICON_CHECK, ICON_GAUGE, ICON_PULSE,
+            ICON_SEARCH, ICON_SHIELD, PAUSE_SOLID, PLAY_SOLID, SCALLOP_10_BG, WAVE_CURVE_PRIMARY,
             WAVE_CURVE_SOFT, glyph, glyph_reactive, svg_inline,
         },
         motion::{
@@ -47,6 +47,7 @@ pub fn protection_screen(ctrl: AppController) -> impl IntoElement {
                             .child(hero_status_card(single_ctrl.clone()))
                             .child(activity_wave_card(single_ctrl.clone()))
                             .child(protection_overview_card(single_ctrl.clone()))
+                            .child(mobile_background_guide_section(single_ctrl.clone()))
                             .child(diagnostics_disclosure(single_ctrl.clone())),
                     )
                 },
@@ -80,6 +81,7 @@ pub fn protection_screen(ctrl: AppController) -> impl IntoElement {
                                     .min_w(px(0.0)),
                             ),
                     )
+                    .child(mobile_background_guide_section(bento_ctrl.clone()))
                     .child(diagnostics_disclosure(bento_ctrl.clone()))
             })),
     ))
@@ -454,10 +456,6 @@ fn hero_status_card(ctrl: AppController) -> View {
                                         .h(px(72.0))
                                         .items_center()
                                         .justify_center()
-                                        .transition_transform()
-                                        .duration(DURATION_FEEDBACK_MS)
-                                        .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                                        .group_hover(|s| s.scale(1.04))
                                         .bind_scale(&shield_motion.scallop_scale)
                                         .bind_rotate(&shield_motion.scallop_rotate)
                                         .child(
@@ -512,7 +510,9 @@ fn hero_status_card(ctrl: AppController) -> View {
                                     } else {
                                         Palette::TEXT_SECONDARY
                                     }
-                                }),
+                                })
+                                .transition_colors()
+                                .duration(DURATION_STATE_MS),
                         ),
                 ),
         )
@@ -557,6 +557,8 @@ fn activity_wave_card(ctrl: AppController) -> View {
     let traffic = ctrl.traffic_stats;
     let accent = ctrl.accent;
     let language = ctrl.language;
+    let (blocked_scale, blocked_op) = pulse_on_change(move || traffic.get().blocked_queries);
+    let (saved_scale, saved_op) = pulse_on_change(move || traffic.get().estimated_bytes_saved);
 
     card()
         .gap_3()
@@ -603,6 +605,8 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                         .flex_row()
                                         .items_baseline()
                                         .gap_1()
+                                        .bind_scale(&blocked_scale)
+                                        .bind_opacity(&blocked_op)
                                         .child(
                                             text(move || traffic.get().blocked_queries.to_string())
                                                 .text_size(px(22.0))
@@ -673,11 +677,18 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                         ),
                                 )
                                 .child(
-                                    text(move || format_bytes(traffic.get().estimated_bytes_saved))
-                                        .text_size(px(22.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .tabular_nums()
-                                        .text_color(Palette::TEXT_PRIMARY),
+                                    view()
+                                        .bind_scale(&saved_scale)
+                                        .bind_opacity(&saved_op)
+                                        .child(
+                                            text(move || {
+                                                format_bytes(traffic.get().estimated_bytes_saved)
+                                            })
+                                            .text_size(px(22.0))
+                                            .font_weight(FontWeight::BOLD)
+                                            .tabular_nums()
+                                            .text_color(Palette::TEXT_PRIMARY),
+                                        ),
                                 )
                                 .child(
                                     text(move || {
@@ -880,6 +891,337 @@ fn shield_pillar_row(
         ))
 }
 
+/// FlClash-inspired Mobile Silent Background & Lock-Screen ("负屏显示") Guided Setup card.
+///
+/// Shown only on iOS and Android while un-dismissed (always reopenable from Settings) and
+/// positioned below `protection_overview_card` so the top Hero & Activity cards never shift.
+fn mobile_background_guide_section(ctrl: AppController) -> impl IntoElement {
+    let is_mobile = ctrl.is_mobile();
+    let is_android = ctrl.platform.is_android;
+    let dismissed = ctrl.mobile_guide_dismissed;
+    let private_dns = ctrl.private_dns_host;
+
+    when(
+        move || is_mobile && (!dismissed.get() || (is_android && private_dns.get().is_some())),
+        move || mobile_background_guide_card(ctrl.clone()),
+    )
+}
+
+fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
+    let is_ios = ctrl.platform.is_ios;
+    let is_android = ctrl.platform.is_android;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let notif_perm = ctrl.notif_permission;
+    let show_status = ctrl.show_status_notification;
+    let silent_bg = ctrl.background_silent_mode;
+    let battery_ok = ctrl.battery_unrestricted;
+    let private_dns = ctrl.private_dns_host;
+
+    let hide_ctrl = ctrl.clone();
+    let notif_ctrl = ctrl.clone();
+    let battery_ctrl = ctrl.clone();
+    let net_ctrl = ctrl.clone();
+    let ios_export_ctrl = ctrl.clone();
+    let settings_ctrl = ctrl.clone();
+
+    let is_ready = move || {
+        let notif_ready = notif_perm.get() == NotificationPermission::Granted && show_status.get();
+        if is_android {
+            notif_ready && battery_ok.get() == Some(true) && private_dns.get().is_none()
+        } else {
+            notif_ready && silent_bg.get()
+        }
+    };
+
+    card()
+        .test_id("mobile-background-guide-card")
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(card_header(ICON_BELL, move || {
+                    SharedString::from(language.get().resolve().mobile_bg_guide_title())
+                }))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(badge(
+                            move || {
+                                let lang = language.get().resolve();
+                                SharedString::from(if is_ready() {
+                                    lang.mobile_bg_badge_ready()
+                                } else {
+                                    lang.mobile_bg_badge_setup()
+                                })
+                            },
+                            move || {
+                                if is_ready() {
+                                    Palette::ALLOWED
+                                } else {
+                                    accent.get().tokens().primary
+                                }
+                            },
+                            move || {
+                                if is_ready() {
+                                    Palette::ALLOWED_SOFT
+                                } else {
+                                    accent.get().tokens().soft
+                                }
+                            },
+                        ))
+                        .child(action_button(
+                            move || SharedString::from(language.get().resolve().btn_hide_guide()),
+                            "Dismiss Background Guide",
+                            false,
+                            accent,
+                            move || hide_ctrl.dismiss_mobile_background_guide(),
+                        )),
+                ),
+        )
+        .child(
+            text(move || language.get().resolve().mobile_bg_guide_intro(is_ios))
+                .text_size(px(12.0))
+                .text_color(Palette::TEXT_SECONDARY),
+        )
+        // Android Strict Private DNS warning (bypasses local VPN DNS interception when enabled)
+        .child(when(
+            move || is_android && private_dns.get().is_some(),
+            move || {
+                let dns_ctrl = net_ctrl.clone();
+                mobile_guide_step_row(
+                    move || SharedString::from(language.get().resolve().android_private_dns_title()),
+                    move || {
+                        let host = private_dns.get().unwrap_or_default();
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .fmt_android_private_dns_desc(&host),
+                        )
+                    },
+                    move || SharedString::from(language.get().resolve().mobile_bg_badge_pending()),
+                    || false,
+                    || true,
+                    move || SharedString::from(language.get().resolve().btn_open_network_settings()),
+                    "Open Android Network Settings",
+                    accent,
+                    move || dns_ctrl.open_android_network_settings(),
+                )
+            },
+        ))
+        // Step 1: Lock-Screen & Notification-Shade Live Status ("负屏显示")
+        .child(mobile_guide_step_row(
+            move || SharedString::from(language.get().resolve().mobile_step_notif_title(is_ios)),
+            move || SharedString::from(language.get().resolve().mobile_step_notif_desc(is_ios)),
+            move || {
+                let lang = language.get().resolve();
+                SharedString::from(match (notif_perm.get(), show_status.get()) {
+                    (NotificationPermission::Granted, true) => lang.mobile_bg_badge_granted(),
+                    (NotificationPermission::Denied, _) => lang.mobile_bg_badge_denied(),
+                    _ => lang.mobile_bg_badge_pending(),
+                })
+            },
+            move || notif_perm.get() == NotificationPermission::Granted && show_status.get(),
+            move || notif_perm.get() == NotificationPermission::Denied,
+            move || {
+                let lang = language.get().resolve();
+                SharedString::from(match (notif_perm.get(), show_status.get()) {
+                    (NotificationPermission::Granted, true) => lang.btn_sync_status_now(),
+                    (NotificationPermission::Denied, _) => lang.btn_go_configure(),
+                    _ => lang.btn_authorize_now(),
+                })
+            },
+            "Enable Lock-Screen Status",
+            accent,
+            move || {
+                if notif_ctrl.notif_permission.get_untracked() == NotificationPermission::Granted
+                    && notif_ctrl.show_status_notification.get_untracked()
+                {
+                    notif_ctrl.sync_mobile_status_notification(true);
+                    notif_ctrl.show_status_toast(
+                        notif_ctrl.lang_untracked().toast_status_notif_enabled(),
+                    );
+                } else {
+                    notif_ctrl.request_mobile_notification_permission();
+                }
+            },
+        ))
+        // Step 2 (Android): Unrestricted Battery Optimization / Keep-Alive
+        .child(when(
+            move || is_android,
+            move || {
+                let bat_ctrl = battery_ctrl.clone();
+                mobile_guide_step_row(
+                    move || SharedString::from(language.get().resolve().mobile_step_battery_title()),
+                    move || SharedString::from(language.get().resolve().mobile_step_battery_desc()),
+                    move || {
+                        let lang = language.get().resolve();
+                        SharedString::from(if battery_ok.get() == Some(true) {
+                            lang.mobile_bg_badge_granted()
+                        } else {
+                            lang.mobile_bg_badge_setup()
+                        })
+                    },
+                    move || battery_ok.get() == Some(true),
+                    || false,
+                    move || SharedString::from(language.get().resolve().btn_go_configure()),
+                    "Configure Battery Whitelist",
+                    accent,
+                    move || bat_ctrl.request_android_battery_whitelist(),
+                )
+            },
+        ))
+        // Step 2 (iOS): System-level silent encrypted DNS profile + Safari Blocker
+        .child(when(
+            move || is_ios,
+            move || {
+                let exp_ctrl = ios_export_ctrl.clone();
+                mobile_guide_step_row(
+                    move || {
+                        SharedString::from(language.get().resolve().mobile_step_ios_silent_title())
+                    },
+                    move || {
+                        SharedString::from(language.get().resolve().mobile_step_ios_silent_desc())
+                    },
+                    move || {
+                        let lang = language.get().resolve();
+                        SharedString::from(if silent_bg.get() {
+                            lang.mobile_bg_badge_granted()
+                        } else {
+                            lang.mobile_bg_badge_setup()
+                        })
+                    },
+                    move || silent_bg.get(),
+                    || false,
+                    move || SharedString::from(language.get().resolve().btn_go_configure()),
+                    "Open iOS Background Setup",
+                    accent,
+                    move || {
+                        exp_ctrl.select_export_format(ExportFormat::IosMobileConfig);
+                        exp_ctrl.filter_subtab.set(FilterSubTab::Export);
+                        exp_ctrl.active_tab.set(AppTab::Filters);
+                    },
+                )
+            },
+        ))
+        // Step 3: System App Settings / Background Refresh shortcut
+        .child(mobile_guide_step_row(
+            move || SharedString::from(language.get().resolve().mobile_step_settings_title(is_ios)),
+            move || SharedString::from(language.get().resolve().mobile_step_settings_desc(is_ios)),
+            move || {
+                let lang = language.get().resolve();
+                SharedString::from(if silent_bg.get() {
+                    lang.mobile_bg_badge_ready()
+                } else {
+                    lang.mobile_bg_badge_setup()
+                })
+            },
+            move || silent_bg.get(),
+            || false,
+            move || SharedString::from(language.get().resolve().btn_app_settings()),
+            "Open System App Settings",
+            accent,
+            move || settings_ctrl.open_mobile_system_settings(),
+        ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mobile_guide_step_row(
+    title: impl IntoReactive<SharedString>,
+    subtitle: impl IntoReactive<SharedString>,
+    status_label: impl IntoReactive<SharedString>,
+    is_done: impl Fn() -> bool + Copy + 'static,
+    is_warn: impl Fn() -> bool + Copy + 'static,
+    cta_label: impl IntoReactive<SharedString>,
+    cta_a11y: &'static str,
+    accent: Signal<crate::state::ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    tone_tile()
+        .gap_2()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            view()
+                                .w(px(7.0))
+                                .h(px(7.0))
+                                .rounded_full()
+                                .flex_shrink_0()
+                                .bg(move || {
+                                    if is_done() {
+                                        Palette::RUNNING_DOT
+                                    } else if is_warn() {
+                                        Palette::AMBER
+                                    } else {
+                                        accent.get().tokens().primary
+                                    }
+                                }),
+                        )
+                        .child(
+                            view().flex_1().min_w(px(0.0)).child(
+                                text(title)
+                                    .truncate()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Palette::TEXT_PRIMARY),
+                            ),
+                        ),
+                )
+                .child(badge(
+                    status_label,
+                    move || {
+                        if is_done() {
+                            Palette::ALLOWED
+                        } else if is_warn() {
+                            Palette::AMBER
+                        } else {
+                            accent.get().tokens().primary
+                        }
+                    },
+                    Palette::CARD,
+                )),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    view().flex_1().min_w(px(0.0)).child(
+                        text(subtitle)
+                            .text_size(px(11.0))
+                            .text_color(Palette::TEXT_MUTED),
+                    ),
+                )
+                .child(action_button(
+                    cta_label,
+                    cta_a11y,
+                    false,
+                    accent,
+                    on_press,
+                )),
+        )
+}
+
 /// Progressive-disclosure wrapper hiding developer domain/video diagnostics until requested.
 fn diagnostics_disclosure(ctrl: AppController) -> impl IntoElement {
     let show = ctrl.show_diagnostics;
@@ -900,7 +1242,13 @@ fn diagnostics_disclosure(ctrl: AppController) -> impl IntoElement {
         ))
         .child(when(
             move || show.get(),
-            move || domain_inspector_card(body_ctrl.clone()),
+            move || {
+                let (op, ty) = reveal_on_mount(8.0, 200.0);
+                view()
+                    .bind_opacity(&op)
+                    .bind_translate_y(&ty)
+                    .child(domain_inspector_card(body_ctrl.clone()))
+            },
         ))
 }
 
@@ -1220,7 +1568,7 @@ fn quick_chip(domain: &'static str, on_press: impl Fn() + 'static) -> impl IntoE
         .duration(DURATION_FEEDBACK_MS)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
         .hover(|s| s.bg(Palette::TONE_HOVER))
-        .active(|s| s.scale(0.96).opacity(0.8))
+        .active(|s| s.scale(0.94).opacity(0.82))
         .focus_visible(|s| {
             s.ring(px(2.0))
                 .ring_color(Palette::TEXT_SECONDARY)

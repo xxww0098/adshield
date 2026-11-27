@@ -2,8 +2,11 @@ package com.adshield.app.vpn
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -178,6 +181,60 @@ class AdShieldHostBridge(private val context: Context) {
         }
         if (tunnelActive && VpnService.prepare(context) == null) {
             startOrRestartService()
+        }
+    }
+
+    /**
+     * Forwards localized status text from `vpn.updateStatus` into the running [AdShieldVpnService]
+     * foreground notification so the notification shade and lock screen show live localized stats.
+     */
+    fun updateStatusNotification(title: String, body: String, active: Boolean) {
+        if (!tunnelActive || !active) return
+        val statusIntent = Intent(context, AdShieldVpnService::class.java).apply {
+            action = AdShieldVpnService.ACTION_UPDATE_STATUS
+            putExtra(AdShieldVpnService.EXTRA_STATUS_TITLE, title)
+            putExtra(AdShieldVpnService.EXTRA_STATUS_BODY, body)
+        }
+        try {
+            context.startService(statusIntent)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Deferred VPN status notification update (service not running): ${e.message}")
+        }
+    }
+
+    /** Returns `true` when Android has exempted AdShield from Doze / battery optimization. */
+    fun isIgnoringBatteryOptimizations(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    /** Builds a system Intent prompting the user to exempt AdShield from battery optimization. */
+    fun createBatteryOptimizationIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } else {
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    /** Builds a system Intent opening AdShield's Android notification channel settings screen. */
+    fun createNotificationSettingsIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } else {
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
 

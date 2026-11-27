@@ -166,7 +166,7 @@ adshield/
 │   ├── logging.rs / os_log.c         # `tracing` pipeline: daily rolling files + macOS Unified Logging (`os_log`)
 │   └── ui/                           # Adaptive FlClash-inspired native UI:
 │       ├── theme.rs / icons.rs       # Light/Dark palettes, 5 Material You accent seeds & custom vector glyphs
-│       ├── motion.rs / feedback.rs   # Spring physics (`reduce_motion` aware), floating Toasts & Notification Bell inbox
+│       ├── motion.rs / feedback.rs   # Spring physics (`reduce_motion` aware) & floating top-center Toasts
 │       ├── nav.rs                    # Wide vertical sidebar (>= 760pt) + compact floating capsule dock (< 760pt)
 │       ├── protection.rs             # Shield hero, live wave telemetry deck, Block Mode & Rule Diagnostics
 │       ├── filters.rs                # Preset subscriptions, GitHub mirror config, Custom Rules & Rule Exporters

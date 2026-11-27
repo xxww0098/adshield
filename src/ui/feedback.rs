@@ -1,31 +1,23 @@
-//! Floating Top-Center Toast and Top-Right Notification Stack / Bell Inbox.
+//! Floating Top-Center Toast overlay.
 //!
-//! Built natively on `nsh_core` and `nsh_base::toast`:
+//! Built natively on `nsh_core`:
 //! - **Toast**: 40pt tall, 16pt continuous squircle, concentric 8pt/10pt inner radii,
 //!   enter/leave/sheen/morph-in-place motion, countdown ring, hover/focus pause, polite SR.
-//! - **Notifications**: 344pt wide, 24pt continuous cards with 12pt padding and 12pt concentric
-//!   buttons/icons, 3-card stack with 12pt peek, hover/tap spread, macOS-style top-left close,
-//!   and persistent bell inbox.
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use nsh_base::{
-    SwipeDirection, ToastMotion, ToastStackState, button, toast, toast_stack,
-};
+use nsh_base::button;
 use nsh_core::{LiveRegion, TouchEvent, TouchPhase, element::ImageSrc, prelude::*};
 
 use crate::{
-    state::{AppController, NotificationItem, NotificationSeverity, ToastItem, ToastKind},
+    state::{AppController, ToastItem, ToastKind},
     ui::{
-        icons::{
-            ICON_ALERT, ICON_CHECK, ICON_CLOSE, ICON_SHIELD, ICON_SPINNER, SCALLOP_8_BG, glyph,
-            svg_inline,
+        icons::{ICON_CHECK, ICON_CLOSE, ICON_SPINNER, glyph},
+        motion::{
+            DURATION_FEEDBACK_MS, EASE_OUT_EXPO, control_spring, sync_spin_animation,
+            toast_enter_spring,
         },
-        motion::{DURATION_FEEDBACK_MS, DURATION_REDUCED_MS, sync_spin_animation},
-        theme::{
-            Palette, action_button, badge, notif_front_shadows, notif_list_shadows, sheen_color,
-            toast_border, toast_shadows,
-        },
+        theme::{Palette, sheen_color, toast_border, toast_shadows},
     },
 };
 
@@ -33,49 +25,36 @@ use crate::{
 pub fn feedback_overlay(ctrl: AppController) -> impl IntoElement {
     let header_bottom = ctrl.header_bottom_y;
     let esc_ctrl = ctrl.clone();
-    let has_any = move || {
-        ctrl.active_toast.get().is_some()
-            || !ctrl.visible_notifications.get().is_empty()
-            || ctrl.notif_inbox_open.get()
-    };
+    let has_any = move || ctrl.active_toast.get().is_some();
 
     view()
         .absolute()
         .inset_0()
         .z_index(40)
-        .p_safe_area()
         .pointer_events(PointerEvents::BoxNone)
-        // Top-center Toast slot (12pt under the top bar).
+        // Top-center Toast slot positioned strictly below status bar / Dynamic Island + top header.
         .child(
             view()
                 .absolute()
                 .left_0()
                 .right_0()
+                .px_3()
                 .items_center()
                 .pointer_events(PointerEvents::BoxNone)
-                .style_with(move |s| s.top(px(header_bottom.get() + 12.0)))
-                .child(toast_host(ctrl.clone())),
-        )
-        // Top-right Notification Stack slot (12pt under the top bar, 344pt max width).
-        .child(
-            view()
-                .absolute()
-                .right(px(16.0))
-                .pointer_events(PointerEvents::BoxNone)
                 .style_with(move |s| {
-                    let max_w = (window().width.0 - 32.0).clamp(240.0, 344.0);
-                    s.top(px(header_bottom.get() + 12.0)).w(px(max_w))
+                    let top_inset = safe_area().top.0;
+                    s.top(px(top_inset + header_bottom.get() + 8.0))
                 })
-                .child(notification_stack_host(ctrl.clone())),
+                .child(toast_host(ctrl)),
         )
-        // Escape / Android Back key closes whichever focused/topmost overlay is open without stealing focus.
+        // Escape / Android Back key dismisses the active toast without stealing focus.
         .child(when(has_any, move || {
             let cancel_ctrl = esc_ctrl.clone();
             overlay()
                 .size_0()
                 .pointer_events(PointerEvents::None)
                 .focusable(false)
-                .on_cancel(move || cancel_ctrl.dismiss_newest_overlay())
+                .on_cancel(move || cancel_ctrl.dismiss_toast())
         }))
 }
 
@@ -100,11 +79,13 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                 play_sheen: false,
             });
 
-            // Shell entrance/exit animated values.
-            let shell_ty = animated_value(if reduce_motion() { 0.0 } else { -10.0 });
-            let shell_scale = animated_value(if reduce_motion() { 1.0 } else { 0.96 });
+            // Shell entrance/exit & live finger-tracking animated values (100% GPU transform + opacity on mobile).
+            let use_blur = toast_ctrl.platform.is_desktop;
+            let shell_tx = animated_value(0.0);
+            let shell_ty = animated_value(if reduce_motion() { 0.0 } else { -14.0 });
+            let shell_scale = animated_value(if reduce_motion() { 1.0 } else { 0.94 });
             let shell_op = animated_value(0.0);
-            let shell_blur = signal(if reduce_motion() { 0.0 } else { 8.0 });
+            let shell_blur = signal(if !use_blur || reduce_motion() { 0.0 } else { 6.0 });
 
             // Content morph-in-place animated values (Progress -> Result, Action -> Restored).
             let line_ty = animated_value(0.0);
@@ -118,26 +99,31 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
             let sheen_x = animated_value(-140.0);
             let sheen_op = animated_value(0.0);
 
+            // Remembers swipe fling vector when dismissed via interactive drag (`None` = standard top exit).
+            let swipe_exit_dir: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
+            let swipe_exit_for_run = swipe_exit_dir.clone();
+
             let run_enter = move |play_sheen: bool| {
+                shell_tx.stop();
+                shell_ty.stop();
+                shell_scale.stop();
+                shell_op.stop();
+                shell_tx.set(0.0);
                 if reduce_motion() {
                     shell_ty.set(0.0);
                     shell_scale.set(1.0);
                     shell_blur.set(0.0);
                     shell_op.set(0.0);
-                    let _ = shell_op.timing(1.0, 150.0, Easing::EaseOut);
+                    let _ = shell_op.timing(1.0, 120.0, Easing::EaseOut);
                     return;
                 }
-                let enter_curve = Easing::Bezier(0.25, 0.1, 0.25, 1.0);
-                shell_ty.set(-10.0);
-                shell_scale.set(0.96);
+                shell_ty.set(-14.0);
+                shell_scale.set(0.94);
                 shell_op.set(0.0);
                 shell_blur.set(0.0);
-                let _ = Animation::parallel([
-                    Animation::timing(&shell_ty, 0.0, Timing::new(500.0, enter_curve)),
-                    Animation::timing(&shell_scale, 1.0, Timing::new(500.0, enter_curve)),
-                    Animation::timing(&shell_op, 1.0, Timing::new(380.0, enter_curve)),
-                ])
-                .start();
+                let _ = shell_ty.spring(0.0, toast_enter_spring());
+                let _ = shell_scale.spring(1.0, toast_enter_spring());
+                let _ = shell_op.timing(1.0, 180.0, EASE_OUT_EXPO);
 
                 if play_sheen {
                     trigger_sheen(sheen_x, sheen_op);
@@ -145,61 +131,78 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
             };
 
             let run_exit = move || {
+                let fling = swipe_exit_for_run.replace(None);
                 if reduce_motion() {
-                    let _ = shell_op.timing(0.0, 150.0, Easing::EaseOut);
+                    let _ = shell_op.timing(0.0, 120.0, Easing::EaseOut);
                     return;
                 }
-                shell_blur.set(6.0);
-                let _ = Animation::parallel([
-                    Animation::timing(&shell_ty, -6.0, Timing::new(220.0, Easing::EaseIn)),
-                    Animation::timing(&shell_op, 0.0, Timing::new(220.0, Easing::EaseIn)),
-                ])
-                .start();
+                if use_blur {
+                    shell_blur.set(4.0);
+                }
+                match fling {
+                    Some((fx, fy)) => {
+                        let _ = Animation::parallel([
+                            Animation::timing(&shell_tx, fx, Timing::new(160.0, EASE_OUT_EXPO)),
+                            Animation::timing(&shell_ty, fy, Timing::new(160.0, EASE_OUT_EXPO)),
+                            Animation::timing(&shell_op, 0.0, Timing::new(150.0, Easing::EaseOut)),
+                        ])
+                        .start();
+                    }
+                    None => {
+                        let _ = Animation::parallel([
+                            Animation::timing(&shell_ty, -8.0, Timing::new(170.0, Easing::EaseIn)),
+                            Animation::timing(
+                                &shell_scale,
+                                0.96,
+                                Timing::new(170.0, Easing::EaseIn),
+                            ),
+                            Animation::timing(&shell_op, 0.0, Timing::new(160.0, Easing::EaseIn)),
+                        ])
+                        .start();
+                    }
+                }
             };
 
             let run_morph = move |play_sheen: bool| {
-                    if reduce_motion() {
-                        line_ty.set(0.0);
-                        line_blur.set(0.0);
-                        icon_rot.set(0.0);
-                        icon_scale.set(1.0);
-                        line_op.set(0.4);
-                        icon_op.set(0.4);
-                        let _ = Animation::parallel([
-                            Animation::timing(&line_op, 1.0, Timing::new(150.0, Easing::EaseOut)),
-                            Animation::timing(&icon_op, 1.0, Timing::new(150.0, Easing::EaseOut)),
-                        ])
-                        .start();
-                        return;
-                    }
-                    // Old line moves 5px up & blurs out in 180ms, then new line blurs in from 5px below over 100..400ms.
-                    line_blur.set(4.0);
+                if reduce_motion() {
+                    line_ty.set(0.0);
+                    line_blur.set(0.0);
+                    icon_rot.set(0.0);
+                    icon_scale.set(1.0);
+                    line_op.set(0.45);
+                    icon_op.set(0.45);
                     let _ = Animation::parallel([
-                        Animation::timing(&line_ty, -5.0, Timing::new(140.0, Easing::EaseIn)),
-                        Animation::timing(&line_op, 0.0, Timing::new(140.0, Easing::EaseIn)),
+                        Animation::timing(&line_op, 1.0, Timing::new(120.0, Easing::EaseOut)),
+                        Animation::timing(&icon_op, 1.0, Timing::new(120.0, Easing::EaseOut)),
                     ])
                     .start();
+                    return;
+                }
+                if use_blur {
+                    line_blur.set(3.0);
+                }
+                let _ = Animation::parallel([
+                    Animation::timing(&line_ty, -5.0, Timing::new(110.0, Easing::EaseIn)),
+                    Animation::timing(&line_op, 0.0, Timing::new(110.0, Easing::EaseIn)),
+                ])
+                .start();
 
-                    icon_scale.set(0.5);
-                    icon_rot.set(-40.0);
-                    icon_op.set(0.0);
-                    let morph_curve = Easing::Bezier(0.32, 0.72, 0.0, 1.0);
+                icon_scale.set(0.65);
+                icon_rot.set(-28.0);
+                icon_op.set(0.0);
+                let _ = icon_rot.timing(0.0, 220.0, EASE_OUT_EXPO);
+                let _ = icon_scale.spring(1.0, control_spring());
+                let _ = icon_op.timing(1.0, 180.0, Easing::EaseOut);
+
+                drop(set_timeout(Duration::from_millis(80), move || {
+                    line_ty.set(5.0);
+                    line_blur.set(0.0);
                     let _ = Animation::parallel([
-                        Animation::timing(&icon_rot, 0.0, Timing::new(360.0, morph_curve)),
-                        Animation::timing(&icon_scale, 1.0, Timing::new(360.0, morph_curve)),
-                        Animation::timing(&icon_op, 1.0, Timing::new(300.0, Easing::EaseOut)),
+                        Animation::timing(&line_ty, 0.0, Timing::new(220.0, EASE_OUT_EXPO)),
+                        Animation::timing(&line_op, 1.0, Timing::new(200.0, Easing::EaseOut)),
                     ])
                     .start();
-
-                    drop(set_timeout(Duration::from_millis(100), move || {
-                        line_ty.set(5.0);
-                        line_blur.set(0.0);
-                        let _ = Animation::parallel([
-                            Animation::timing(&line_ty, 0.0, Timing::new(300.0, morph_curve)),
-                            Animation::timing(&line_op, 1.0, Timing::new(300.0, Easing::EaseOut)),
-                        ])
-                        .start();
-                    }));
+                }));
 
                 if play_sheen {
                     trigger_sheen(sheen_x, sheen_op);
@@ -235,37 +238,62 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                 }
             });
 
-            // Touch swipe-to-dismiss tracking (vertical up or horizontal swipe).
+            // Touch swipe-to-dismiss & tap-to-dismiss tracking (vertical up, horizontal swipe, or tap on Status/Restored).
+            // Record the toast `(id, content_rev)` on TouchPhase::Start so tapping an Action button
+            // (e.g. Undo) that morphs into `Restored` never bubble-dismisses the new confirmation!
             let touch_start_y = Rc::new(Cell::new(None::<f32>));
             let touch_start_x = Rc::new(Cell::new(None::<f32>));
+            let touch_moved = Rc::new(Cell::new(false));
+            let touch_tap_target = Rc::new(Cell::new(None::<(u64, u64)>));
             let ts_y_for_touch = touch_start_y.clone();
             let ts_x_for_touch = touch_start_x.clone();
+            let tm_for_touch = touch_moved.clone();
+            let tt_for_touch = touch_tap_target.clone();
             let swipe_ctrl = toast_ctrl.clone();
+            let tap_ctrl = toast_ctrl.clone();
+            let swipe_exit_for_touch = swipe_exit_dir;
 
+            let supports_hover = toast_ctrl.platform.is_desktop || toast_ctrl.platform.is_web;
             let hover_enter_ctrl = toast_ctrl.clone();
             let hover_leave_ctrl = toast_ctrl.clone();
             let focus_in_ctrl = toast_ctrl.clone();
             let focus_out_ctrl = toast_ctrl.clone();
             let trigger_ctrl = toast_ctrl.clone();
             let close_ctrl = toast_ctrl.clone();
+            let status_close_ctrl = toast_ctrl.clone();
 
             let toast_ref = element_ref();
             toast_ref.on_focus_in(move || focus_in_ctrl.set_toast_focused(true));
             toast_ref.on_focus_out(move || focus_out_ctrl.set_toast_focused(false));
 
             view()
+                .test_id("active-toast")
                 .element_ref(&toast_ref)
                 .role(AccessibilityRole::Summary)
                 .accessibility_live_region(move || LiveRegion::Polite)
                 .optional_label(move || active_toast.get().map(|t| SharedString::from(t.message)))
                 .pointer_events(PointerEvents::Auto)
-                .on_mouse_enter(move |_: &MouseEvent| hover_enter_ctrl.set_toast_hovered(true))
-                .on_mouse_leave(move |_: &MouseEvent| hover_leave_ctrl.set_toast_hovered(false))
+                .on_mouse_enter(move |_: &MouseEvent| {
+                    if supports_hover {
+                        hover_enter_ctrl.set_toast_hovered(true);
+                    }
+                })
+                .on_mouse_leave(move |_: &MouseEvent| {
+                    if supports_hover {
+                        hover_leave_ctrl.set_toast_hovered(false);
+                    }
+                })
                 .on_touch(move |e: &TouchEvent| match e.phase {
                     TouchPhase::Start => {
                         if let Some(pt) = e.points.first() {
                             ts_y_for_touch.set(Some(pt.page.y.0));
                             ts_x_for_touch.set(Some(pt.page.x.0));
+                            tm_for_touch.set(false);
+                            let tap_target = tap_ctrl.active_toast.get_untracked().and_then(|t| {
+                                matches!(t.kind, ToastKind::Status | ToastKind::Restored)
+                                    .then_some((t.id, t.content_rev))
+                            });
+                            tt_for_touch.set(tap_target);
                         }
                     }
                     TouchPhase::Move => {
@@ -273,22 +301,106 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                             (ts_y_for_touch.get(), ts_x_for_touch.get(), e.points.first())
                         {
                             let dy = pt.page.y.0 - sy;
-                            let dx = (pt.page.x.0 - sx).abs();
-                            if dy < -28.0 || dx > 48.0 {
+                            let dx = pt.page.x.0 - sx;
+                            let abs_dx = dx.abs();
+                            let abs_dy = dy.abs();
+                            if abs_dy > 8.0 || abs_dx > 8.0 {
+                                tm_for_touch.set(true);
+                            }
+
+                            // Interactive 1:1 finger-tracking drag (with downward rubber-band) on touch devices.
+                            if !reduce_motion() && tm_for_touch.get() {
+                                if abs_dx > abs_dy {
+                                    let clamped_x = dx.clamp(-110.0, 110.0);
+                                    shell_tx.set(clamped_x);
+                                    shell_ty.set(0.0);
+                                    let progress = (abs_dx / 72.0).clamp(0.0, 1.0);
+                                    shell_op.set(1.0 - progress * 0.48);
+                                } else {
+                                    let tracked_y = if dy < 0.0 {
+                                        dy.clamp(-54.0, 0.0)
+                                    } else {
+                                        // Soft downward rubber-band resistance.
+                                        (dy * 0.22).min(14.0)
+                                    };
+                                    shell_tx.set(0.0);
+                                    shell_ty.set(tracked_y);
+                                    let progress = ((-dy).max(0.0) / 40.0).clamp(0.0, 1.0);
+                                    shell_op.set(1.0 - progress * 0.45);
+                                }
+                            }
+
+                            if dy < -26.0 || abs_dx > 48.0 {
+                                let fling = if abs_dx > abs_dy {
+                                    (if dx >= 0.0 { 96.0 } else { -96.0 }, 0.0)
+                                } else {
+                                    (0.0, -32.0)
+                                };
+                                swipe_exit_for_touch.set(Some(fling));
                                 ts_y_for_touch.set(None);
                                 ts_x_for_touch.set(None);
+                                tm_for_touch.set(true);
+                                tt_for_touch.set(None);
                                 swipe_ctrl.dismiss_toast();
                             }
                         }
                     }
-                    TouchPhase::End | TouchPhase::Cancel => {
+                    TouchPhase::End => {
+                        let was_tracking = ts_y_for_touch.get().is_some();
+                        let was_moved = tm_for_touch.get();
+                        let was_tap = was_tracking && !was_moved;
+                        let started_target = tt_for_touch.replace(None);
                         ts_y_for_touch.set(None);
                         ts_x_for_touch.set(None);
+                        tm_for_touch.set(false);
+                        if was_tap
+                            && let Some((tid, rev)) = started_target
+                            && tap_ctrl.active_toast.get_untracked().is_some_and(|t| {
+                                t.id == tid
+                                    && t.content_rev == rev
+                                    && matches!(t.kind, ToastKind::Status | ToastKind::Restored)
+                            })
+                        {
+                            tap_ctrl.dismiss_toast();
+                        } else if was_tracking && was_moved {
+                            // Released before dismiss threshold: spring cleanly back to rest.
+                            if reduce_motion() {
+                                shell_tx.set(0.0);
+                                shell_ty.set(0.0);
+                                shell_op.set(1.0);
+                            } else {
+                                let _ = shell_tx.spring(0.0, control_spring());
+                                let _ = shell_ty.spring(0.0, control_spring());
+                                let _ = shell_op.timing(1.0, 150.0, Easing::EaseOut);
+                            }
+                        }
+                    }
+                    TouchPhase::Cancel => {
+                        let was_moved = tm_for_touch.get();
+                        ts_y_for_touch.set(None);
+                        ts_x_for_touch.set(None);
+                        tm_for_touch.set(false);
+                        tt_for_touch.set(None);
+                        if was_moved {
+                            if reduce_motion() {
+                                shell_tx.set(0.0);
+                                shell_ty.set(0.0);
+                                shell_op.set(1.0);
+                            } else {
+                                let _ = shell_tx.spring(0.0, control_spring());
+                                let _ = shell_ty.spring(0.0, control_spring());
+                                let _ = shell_op.timing(1.0, 150.0, Easing::EaseOut);
+                            }
+                        }
                     }
                 })
                 .relative()
                 .overflow_hidden()
                 .h(px(40.0))
+                .style_with(move |s| {
+                    let max_w = (window().width.0 - 24.0).clamp(200.0, 560.0);
+                    s.max_w(px(max_w))
+                })
                 .rounded(px(16.0))
                 .border_curve(BorderCurve::Continuous)
                 .border_1()
@@ -306,9 +418,9 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                     let b = shell_blur.get();
                     if b > 0.05 { s.blur(px(b)) } else { s }
                 })
-                .transition_all()
-                .duration(380.0)
-                .ease_bezier(0.32, 0.72, 0.0, 1.0)
+                .transition_colors()
+                .duration(DURATION_FEEDBACK_MS)
+                .bind_translate_x(&shell_tx)
                 .bind_translate_y(&shell_ty)
                 .bind_scale(&shell_scale)
                 .bind_opacity(&shell_op)
@@ -422,6 +534,8 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                 // Message + Action + Close move together as one line during morph
                 .child(
                     view()
+                        .min_w(px(0.0))
+                        .flex_shrink(1.0)
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
@@ -432,12 +546,16 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                         .bind_translate_y(&line_ty)
                         .bind_opacity(&line_op)
                         .child(
-                            text(move || active_toast.get().map_or_else(String::new, |t| t.message))
+                            view().min_w(px(0.0)).flex_shrink(1.0).child(
+                                text(move || {
+                                    active_toast.get().map_or_else(String::new, |t| t.message)
+                                })
+                                .truncate()
                                 .text_size(px(14.0))
                                 .line_height(px(20.0))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(Palette::TEXT_PRIMARY)
-                                .whitespace_nowrap(),
+                                .text_color(Palette::TEXT_PRIMARY),
+                            ),
                         )
                         .child(when(
                             move || {
@@ -501,6 +619,7 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                                     )
                                     .child(
                                         button()
+                                            .test_id("toast-dismiss-btn")
                                             .accessibility_label(move || {
                                                 Some(SharedString::from(
                                                     language.get().resolve().btn_dismiss(),
@@ -526,6 +645,42 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                                             .child(glyph(ICON_CLOSE, 13.0, Palette::TEXT_MUTED)),
                                     )
                             },
+                        ))
+                        .child(when(
+                            move || {
+                                active_toast.get().is_some_and(|t| {
+                                    matches!(t.kind, ToastKind::Status | ToastKind::Restored)
+                                })
+                            },
+                            move || {
+                                let cls_ctrl = status_close_ctrl.clone();
+                                button()
+                                    .test_id("toast-dismiss-btn")
+                                    .accessibility_label(move || {
+                                        Some(SharedString::from(
+                                            language.get().resolve().btn_dismiss_toast(),
+                                        ))
+                                    })
+                                    .on_press(move || cls_ctrl.dismiss_toast())
+                                    .cursor_pointer()
+                                    .w(px(24.0))
+                                    .h(px(24.0))
+                                    .hit_slop(EdgeInsets::all(px(6.0)))
+                                    .rounded(px(8.0))
+                                    .border_curve(BorderCurve::Continuous)
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(AdaptiveColor::TRANSPARENT)
+                                    .transition()
+                                    .duration(DURATION_FEEDBACK_MS)
+                                    .hover(|s| s.bg(Palette::TONE))
+                                    .active(|s| s.scale(0.92).opacity(0.8))
+                                    .focus_visible(move |s| {
+                                        s.ring(px(2.0))
+                                            .ring_color(move || accent.get().tokens().primary)
+                                    })
+                                    .child(glyph(ICON_CLOSE, 12.0, Palette::TEXT_MUTED))
+                            },
                         )),
                 )
         },
@@ -548,501 +703,5 @@ fn countdown_ring_svg(ratio: f32) -> String {
     let dash_offset = circ * (1.0 - ratio.clamp(0.0, 1.0));
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="{radius}" stroke="currentColor" stroke-opacity="0.20" stroke-width="2"/><circle cx="12" cy="12" r="{radius}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="{circ:.2}" stroke-dashoffset="{dash_offset:.2}" transform="rotate(-90 12 12)"/></svg>"##
-    )
-}
-
-fn notification_stack_host(ctrl: AppController) -> impl IntoElement {
-    let visible = ctrl.visible_notifications;
-    let expanded = ctrl.notif_expanded;
-    let language = ctrl.language;
-    let accent = ctrl.accent;
-    let stack_state = ToastStackState::new();
-
-    let expand_ctrl = ctrl.clone();
-    let cancel_ctrl = ctrl.clone();
-    let clear_ctrl = ctrl.clone();
-
-    let mut motion = ToastMotion::sonner();
-    motion.duration = Duration::from_millis(560);
-    motion.exit_duration = Duration::from_millis(260);
-    motion.collapsed_peek = px(12.0);
-    motion.expanded_gap = px(8.0);
-    motion.collapsed_scale_step = 0.05;
-    motion.collapsed_visible = 3;
-
-    when(
-        move || !visible.get().is_empty(),
-        move || {
-            let exp_ctrl = expand_ctrl.clone();
-            let cnl_ctrl = cancel_ctrl.clone();
-            let clr_ctrl = clear_ctrl.clone();
-            let card_ctrl = ctrl.clone();
-
-            view()
-                .gap_2()
-                .pointer_events(PointerEvents::BoxNone)
-                .child(
-                    toast_stack()
-                        .motion(motion)
-                        .placement(nsh_base::Anchor::TopRight)
-                        .state(stack_state)
-                        .on_expanded_change(move |is_open: &bool| {
-                            exp_ctrl.notif_expanded.set(*is_open);
-                        })
-                        .on_cancel(move || {
-                            cnl_ctrl.dismiss_newest_overlay();
-                        })
-                        .w_full()
-                        .child(each(
-                            visible,
-                            |(id, _, _)| *id,
-                            move |entry_sig, at| {
-                                let card_hovered = signal(false);
-                                let initial = entry_sig.get_untracked();
-                                let item_id = initial.0;
-                                let dismiss_ctrl = card_ctrl.clone();
-                                let action_ctrl = card_ctrl.clone();
-                                let close_btn_ctrl = card_ctrl.clone();
-                                let enter_cls = if reduce_motion() {
-                                    "opacity-0"
-                                } else {
-                                    "opacity-0 -translate-y-[56px]"
-                                };
-                                let exit_cls = if reduce_motion() {
-                                    "opacity-0"
-                                } else {
-                                    "opacity-0 translate-x-[48px]"
-                                };
-
-                                toast()
-                                    .transition_status(move || entry_sig.get().2)
-                                    .starting_class(enter_cls)
-                                    .ending_class(exit_cls)
-                                    .swipe_direction(Some(SwipeDirection::Right))
-                                    .accessibility_label(move || {
-                                        let (_, item, _) = entry_sig.get();
-                                        Some(SharedString::from(format!(
-                                            "{}: {}",
-                                            item.title, item.body
-                                        )))
-                                    })
-                                    .on_dismiss_request(move || {
-                                        dismiss_ctrl.dismiss_floating_notification(item_id);
-                                    })
-                                    .relative()
-                                    .w_full()
-                                    .rounded(px(24.0))
-                                    .border_curve(BorderCurve::Continuous)
-                                    .bg(Palette::CARD)
-                                    .border_1()
-                                    .border_color(Palette::CARD_RING)
-                                    .p(px(12.0))
-                                    .gap_2()
-                                    .overflow_hidden()
-                                    .transition_all()
-                                    .duration(if reduce_motion() { 150.0 } else { 380.0 })
-                                    .ease_bezier(0.32, 0.72, 0.0, 1.0)
-                                    .style_with(move |s| {
-                                        let total = visible.get().len();
-                                        let is_front = at.get() + 1 == total;
-                                        if expanded.get() {
-                                            s.shadow(notif_list_shadows())
-                                        } else if is_front {
-                                            s.shadow(notif_front_shadows())
-                                        } else {
-                                            s.max_h(px(116.0)).shadow_none()
-                                        }
-                                    })
-                                    .on_mouse_enter(move |_: &MouseEvent| card_hovered.set(true))
-                                    .on_mouse_leave(move |_: &MouseEvent| card_hovered.set(false))
-                                    .child(notification_card_body(
-                                        entry_sig.get_untracked().1,
-                                        action_ctrl.clone(),
-                                        accent,
-                                    ))
-                                    // macOS-style hover close button (24x24, 10pt radius) over top-left corner.
-                                    .child(when(
-                                        move || card_hovered.get() || expanded.get(),
-                                        move || {
-                                            let cls_ctrl = close_btn_ctrl.clone();
-                                            let (op, _) = crate::ui::motion::reveal_on_mount(
-                                                0.0,
-                                                DURATION_REDUCED_MS,
-                                            );
-                                            button()
-                                                .accessibility_label(move || {
-                                                    Some(SharedString::from(
-                                                        language.get().resolve().btn_dismiss(),
-                                                    ))
-                                                })
-                                                .on_press(move || {
-                                                    cls_ctrl.dismiss_floating_notification(item_id);
-                                                })
-                                                .cursor_pointer()
-                                                .absolute()
-                                                .top(px(6.0))
-                                                .left(px(6.0))
-                                                .w(px(24.0))
-                                                .h(px(24.0))
-                                                .rounded(px(10.0))
-                                                .border_curve(BorderCurve::Continuous)
-                                                .bg(Palette::CARD)
-                                                .border_1()
-                                                .border_color(Palette::BORDER)
-                                                .shadow_xs()
-                                                .items_center()
-                                                .justify_center()
-                                                .bind_opacity(&op)
-                                                .hover(|s| s.bg(Palette::TONE))
-                                                .active(|s| s.scale(0.92).opacity(0.8))
-                                                .focus_visible(move |s| {
-                                                    s.ring(px(2.0)).ring_color(move || {
-                                                        accent.get().tokens().primary
-                                                    })
-                                                })
-                                                .child(glyph(
-                                                    ICON_CLOSE,
-                                                    12.0,
-                                                    Palette::TEXT_SECONDARY,
-                                                ))
-                                        },
-                                    ))
-                            },
-                        )),
-                )
-                // "Clear all" sits under the last card while expanded.
-                .child(when(
-                    move || expanded.get() && !visible.get().is_empty(),
-                    move || {
-                        let clr = clr_ctrl.clone();
-                        view().flex_row().justify_end().child(
-                            button()
-                                .accessibility_label(move || {
-                                    Some(SharedString::from(
-                                        language.get().resolve().btn_clear_all(),
-                                    ))
-                                })
-                                .on_press(move || clr.clear_floating_notifications())
-                                .cursor_pointer()
-                                .px_3()
-                                .py_1()
-                                .rounded(px(12.0))
-                                .border_curve(BorderCurve::Continuous)
-                                .bg(Palette::CARD)
-                                .border_1()
-                                .border_color(Palette::CARD_RING)
-                                .shadow_xs()
-                                .hover(|s| s.bg(Palette::CARD_HOVER))
-                                .active(|s| s.scale(0.96).opacity(0.84))
-                                .child(
-                                    text(move || language.get().resolve().btn_clear_all())
-                                        .text_size(px(12.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(Palette::TEXT_SECONDARY),
-                                ),
-                        )
-                    },
-                ))
-        },
-    )
-}
-
-fn notification_card_body(
-    item: NotificationItem,
-    ctrl: AppController,
-    accent: Signal<crate::state::ThemeAccent>,
-) -> impl IntoElement {
-    let (icon_svg, fg, bg) = match item.severity {
-        NotificationSeverity::Error => (ICON_ALERT, Palette::BLOCKED, Palette::BLOCKED_SOFT),
-        NotificationSeverity::Warning => (ICON_ALERT, Palette::AMBER, Palette::AMBER_SOFT),
-        NotificationSeverity::Success => (ICON_CHECK, Palette::ALLOWED, Palette::ALLOWED_SOFT),
-        NotificationSeverity::Info => (ICON_SHIELD, Palette::TEXT_PRIMARY, Palette::TONE),
-    };
-    let item_id = item.id;
-
-    view()
-        .gap_2()
-        .child(
-            view()
-                .flex_row()
-                .items_start()
-                .gap(px(10.0))
-                .child(
-                    // 32x32 concentric icon tile (12pt continuous corner)
-                    view()
-                        .relative()
-                        .w(px(32.0))
-                        .h(px(32.0))
-                        .rounded(px(12.0))
-                        .border_curve(BorderCurve::Continuous)
-                        .bg(bg)
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            svg_inline(SCALLOP_8_BG)
-                                .absolute()
-                                .w(px(28.0))
-                                .h(px(28.0))
-                                .text_color(bg),
-                        )
-                        .child(glyph(icon_svg, 16.0, fg)),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap(px(2.0))
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    view().flex_1().min_w(px(0.0)).child(
-                                        text(item.title)
-                                            .text_size(px(14.0))
-                                            .line_height(px(20.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(Palette::TEXT_PRIMARY),
-                                    ),
-                                )
-                                .child(
-                                    text(item.time_label)
-                                        .text_size(px(11.0))
-                                        .text_color(Palette::TEXT_MUTED)
-                                        .flex_shrink_0(),
-                                ),
-                        )
-                        .child(
-                            text(item.body)
-                                .text_size(px(13.0))
-                                .line_height(px(20.0))
-                                .number_of_lines(3u32)
-                                .text_color(Palette::TEXT_SECONDARY),
-                        ),
-                ),
-        )
-        .children((!item.actions.is_empty()).then(|| {
-            let actions = item.actions;
-            let btn_ctrl = ctrl.clone();
-            view()
-                    .flex_row()
-                    .justify_end()
-                    .gap_2()
-                    .children(actions.into_iter().map(move |act| {
-                        let act_ctrl = btn_ctrl.clone();
-                        let kind = act.kind;
-                        let primary = act.primary;
-                        let label = act.label.clone();
-                        button()
-                            .accessibility_label(Some(SharedString::from(label.clone())))
-                            .on_press(move || act_ctrl.trigger_notification_action(item_id, kind))
-                            .cursor_pointer()
-                            .h(px(32.0))
-                            .px_3()
-                            .rounded(px(12.0))
-                            .border_curve(BorderCurve::Continuous)
-                            .items_center()
-                            .justify_center()
-                            .bg(move || {
-                                if primary {
-                                    accent.get().tokens().primary
-                                } else {
-                                    Palette::TONE
-                                }
-                            })
-                            .transition()
-                            .duration(DURATION_FEEDBACK_MS)
-                            .hover(move |s| {
-                                if primary {
-                                    s.opacity(0.92)
-                                } else {
-                                    s.bg(Palette::TONE_HOVER)
-                                }
-                            })
-                            .active(|s| s.scale(0.96).opacity(0.84))
-                            .focus_visible(move |s| {
-                                s.ring(px(2.0))
-                                    .ring_color(move || accent.get().tokens().primary)
-                            })
-                            .child(
-                                text(label)
-                                    .text_size(px(12.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || {
-                                        if primary {
-                                            accent.get().tokens().on_primary
-                                        } else {
-                                            Palette::TEXT_PRIMARY
-                                        }
-                                    }),
-                            )
-                    }))
-        }))
-}
-
-/// Bell inbox popover panel anchored to the header Bell button.
-pub fn notification_inbox_popover(
-    ctrl: AppController,
-    bell_ref: ElementRef,
-) -> impl IntoElement {
-    let open = ctrl.notif_inbox_open;
-    let inbox = ctrl.inbox_notifications;
-    let language = ctrl.language;
-    let accent = ctrl.accent;
-
-    when(
-        move || open.get(),
-        move || {
-            let outside_ctrl = ctrl.clone();
-            let cancel_ctrl = ctrl.clone();
-            let clear_ctrl = ctrl.clone();
-            let row_ctrl = ctrl.clone();
-
-            overlay()
-                .anchor(&bell_ref)
-                .placement(Placement::Bottom)
-                .align(Align::End)
-                .offset(px(8.0))
-                .margin(px(12.0))
-                .on_press_outside(move |_: &Point<Points>| outside_ctrl.close_notif_inbox())
-                .on_cancel(move || cancel_ctrl.close_notif_inbox())
-                .child(
-                    view()
-                        .w(px(344.0))
-                        .max_h(px(440.0))
-                        .rounded(px(24.0))
-                        .border_curve(BorderCurve::Continuous)
-                        .bg(Palette::CARD)
-                        .border_1()
-                        .border_color(Palette::CARD_RING)
-                        .shadow(notif_front_shadows())
-                        .p(px(12.0))
-                        .gap_3()
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .px_1()
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            text(move || {
-                                                language.get().resolve().notif_center_title()
-                                            })
-                                            .text_size(px(15.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(Palette::TEXT_PRIMARY),
-                                        )
-                                        .child(when(
-                                            move || ctrl.unread_notifications.get() > 0,
-                                            move || {
-                                                badge(
-                                                    move || {
-                                                        SharedString::from(
-                                                            ctrl.unread_notifications
-                                                                .get()
-                                                                .to_string(),
-                                                        )
-                                                    },
-                                                    move || accent.get().tokens().primary,
-                                                    move || accent.get().tokens().soft,
-                                                )
-                                            },
-                                        )),
-                                )
-                                .child(when(
-                                    move || !inbox.get().is_empty(),
-                                    move || {
-                                        let clr = clear_ctrl.clone();
-                                        action_button(
-                                            move || {
-                                                SharedString::from(
-                                                    language.get().resolve().btn_clear_all(),
-                                                )
-                                            },
-                                            "Clear all notifications",
-                                            false,
-                                            accent,
-                                            move || clr.clear_inbox_notifications(),
-                                        )
-                                    },
-                                )),
-                        )
-                        .child(when(
-                            move || inbox.get().is_empty(),
-                            move || {
-                                view().py_6().items_center().child(
-                                    text(move || language.get().resolve().notif_center_empty())
-                                        .text_size(px(13.0))
-                                        .text_color(Palette::TEXT_MUTED),
-                                )
-                            },
-                        ))
-                        .child(when(
-                            move || !inbox.get().is_empty(),
-                            move || {
-                                let list_ctrl = row_ctrl.clone();
-                                scroll().max_h(px(360.0)).child(
-                                    view().gap_2().child(each(
-                                        inbox,
-                                        |n: &NotificationItem| n.id,
-                                        move |item_sig, _| {
-                                            let item = item_sig.get();
-                                            let id = item.id;
-                                            let dis_ctrl = list_ctrl.clone();
-                                            let body_ctrl = list_ctrl.clone();
-                                            view()
-                                                .relative()
-                                                .rounded(px(16.0))
-                                                .border_curve(BorderCurve::Continuous)
-                                                .bg(Palette::TONE)
-                                                .p(px(12.0))
-                                                .child(notification_card_body(
-                                                    item, body_ctrl, accent,
-                                                ))
-                                                .child(
-                                                    button()
-                                                        .accessibility_label(move || {
-                                                            Some(SharedString::from(
-                                                                language
-                                                                    .get()
-                                                                    .resolve()
-                                                                    .btn_dismiss(),
-                                                            ))
-                                                        })
-                                                        .on_press(move || {
-                                                            dis_ctrl.dismiss_inbox_notification(id);
-                                                        })
-                                                        .cursor_pointer()
-                                                        .absolute()
-                                                        .top(px(6.0))
-                                                        .right(px(6.0))
-                                                        .w(px(24.0))
-                                                        .h(px(24.0))
-                                                        .rounded(px(10.0))
-                                                        .border_curve(BorderCurve::Continuous)
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .hover(|s| s.bg(Palette::TONE_HOVER))
-                                                        .child(glyph(
-                                                            ICON_CLOSE,
-                                                            12.0,
-                                                            Palette::TEXT_MUTED,
-                                                        )),
-                                                )
-                                        },
-                                    )),
-                                )
-                            },
-                        )),
-                )
-        },
     )
 }

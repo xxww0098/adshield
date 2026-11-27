@@ -166,7 +166,7 @@ adshield/
 │   ├── logging.rs / os_log.c         # `tracing` 结构化日志：7 天滚动文件日志 + macOS `os_log` 统一日志
 │   └── ui/                           # FlClash 风格原生自适应界面模块：
 │       ├── theme.rs / icons.rs       # 浅/深色盘、5 组 Material You 种子色与自绘矢量图标
-│       ├── motion.rs / feedback.rs   # 弹簧物理动效（支持减弱动态效果）、顶部悬浮 Toast 与右上角通知中心
+│       ├── motion.rs / feedback.rs   # 弹簧物理动效（支持减弱动态效果）与顶部悬浮 Toast
 │       ├── nav.rs                    # 宽屏左侧垂直导航栏 (>= 760pt) + 窄屏底部悬浮胶囊导航 (< 760pt)
 │       ├── protection.rs             # 护盾主控台、实时流量波形面板、拦截模式与域名规则诊断器
 │       ├── filters.rs                # 订阅源管理、GitHub 镜像加速配置、自定义规则与多格式导出器

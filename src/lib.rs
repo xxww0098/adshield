@@ -4,6 +4,7 @@
 pub mod desktop_shell;
 pub mod i18n;
 pub mod logging;
+pub mod mobile_platform;
 pub mod state;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod system_proxy;
@@ -34,7 +35,7 @@ use crate::{
         activity::activity_screen,
         feedback::feedback_overlay,
         filters::filters_screen,
-        motion::tab_switch_motion,
+        motion::adaptive_nav_motion,
         nav::{bottom_nav, desktop_sidebar, top_header},
         protection::protection_screen,
         settings::settings_screen,
@@ -64,16 +65,26 @@ pub fn App() -> impl IntoElement {
     let ctrl = AppController::init();
     install_platform_shell(&ctrl);
 
-    let unread = ctrl.unread_notifications;
     let is_desktop = ctrl.platform.is_desktop;
     let window_open = ctrl.window_open;
 
     // On mobile/web (no desktop Window wrapper), track OS app lifecycle directly so backgrounding
-    // pauses UI timers and frees UI-cloned telemetry snapshots immediately.
+    // pauses UI timers, releases UI-cloned telemetry snapshots, and syncs the persistent
+    // lock-screen / notification-shade status card cleanly.
     if !is_desktop {
         let vis_ctrl = ctrl.clone();
+        let prev_lc = Cell::new(Lifecycle::Active);
         effect(move || {
-            vis_ctrl.set_ui_visible(lifecycle() != Lifecycle::Background);
+            let lc = lifecycle();
+            let prev = prev_lc.replace(lc);
+            vis_ctrl.set_ui_visible(lc != Lifecycle::Background);
+            if vis_ctrl.is_mobile() {
+                if lc != Lifecycle::Active {
+                    vis_ctrl.sync_mobile_status_notification(false);
+                } else if prev != Lifecycle::Active {
+                    vis_ctrl.refresh_mobile_runtime_status();
+                }
+            }
         });
     }
 
@@ -148,7 +159,7 @@ pub fn App() -> impl IntoElement {
         let filters_ctrl = content_ctrl.clone();
         let activity_ctrl = content_ctrl.clone();
         let settings_ctrl = content_ctrl.clone();
-        let (tab_op, tab_ty) = tab_switch_motion(active_tab);
+        let (tab_op, tab_tx, tab_ty) = adaptive_nav_motion(active_tab, AppTab::index);
 
         view()
             .flex_1()
@@ -172,7 +183,9 @@ pub fn App() -> impl IntoElement {
                     .child(
                         view()
                             .flex_1()
+                            .overflow_hidden()
                             .bind_opacity(&tab_op)
+                            .bind_translate_x(&tab_tx)
                             .bind_translate_y(&tab_ty)
                             .child(when(
                                 move || active_tab.get() == AppTab::Protection,
@@ -191,7 +204,7 @@ pub fn App() -> impl IntoElement {
                                 move || settings_screen(settings_ctrl.clone()),
                             )),
                     )
-                    // Global floating Toast (top-center) & Notification Stack (top-right).
+                    // Global floating Toast (top-center).
                     .child(feedback_overlay(overlay_ctrl.clone()))
                     // FlClash Mobile pill NavigationDock anchored cleanly below the scroll viewport
                     // on compact screens (< 760pt) so it never covers or blocks taps on page content.
@@ -214,14 +227,7 @@ pub fn App() -> impl IntoElement {
                 close_ctrl.enter_window_closed_background();
             }
         })
-        .title(move || {
-            let count = unread.get();
-            if count > 0 {
-                format!("({count}) AdShield")
-            } else {
-                "AdShield".to_owned()
-            }
-        })
+        .title("AdShield")
         .default_size(size(px(1040.0), px(720.0)))
         .restore_bounds(true)
         .attributes(window_attrs)
@@ -510,7 +516,7 @@ mod tests {
                 "expected LayoutAnimation::default() at start of resize step {idx} (w={w})"
             );
             if (w - 750.0).abs() < f32::EPSILON {
-                for expected in ["macOS", "Protection", "Filters", "Activity", "Settings"] {
+                for expected in ["Protection", "Filters", "Activity", "Settings"] {
                     assert!(
                         batch
                             .items
@@ -633,5 +639,227 @@ mod tests {
         );
 
         assert_eq!(parse_github_release_version("<html>404</html>"), None);
+    }
+
+    #[test]
+    fn migrates_mobile_background_and_lockscreen_defaults_and_formats_all_languages() {
+        // Legacy persisted snapshot without mobile background keys must default to silent
+        // lock-screen status enabled, silent background keep-alive enabled, and guide visible.
+        let legacy = parse_persisted_state(r#"{"protection_enabled":true}"#);
+        assert!(legacy.show_status_notification);
+        assert!(legacy.background_silent_mode);
+        assert!(!legacy.mobile_guide_dismissed);
+
+        // Explicit user overrides must be preserved verbatim.
+        let custom = parse_persisted_state(
+            r#"{"show_status_notification":false,"background_silent_mode":false,"mobile_guide_dismissed":true}"#,
+        );
+        assert!(!custom.show_status_notification);
+        assert!(!custom.background_silent_mode);
+        assert!(custom.mobile_guide_dismissed);
+
+        // Mobile lock-screen / notification-shade status copy & OEM tips must cover all 5 locales.
+        for lang in [Lang::En, Lang::ZhHans, Lang::ZhHant, Lang::Ja, Lang::Ko] {
+            let active_title = lang.mobile_status_notif_title(true, "Cloudflare DoH");
+            let paused_title = lang.mobile_status_notif_title(false, "Cloudflare DoH");
+            let body = lang.fmt_mobile_status_notif_body(42, "1.8 MB", "412");
+            assert!(active_title.contains("Cloudflare DoH"));
+            assert!(!paused_title.is_empty());
+            assert!(body.contains("42"));
+            assert!(body.contains("1.8 MB"));
+            assert!(body.contains("412"));
+            assert!(!lang.android_status_channel_name().is_empty());
+            assert!(!lang.android_status_channel_desc().is_empty());
+            assert!(!lang.mobile_bg_guide_title().is_empty());
+            assert!(!lang.mobile_oem_keepalive_tip(false).is_empty());
+            assert!(!lang.mobile_oem_keepalive_tip(true).is_empty());
+            assert!(!lang.android_private_dns_title().is_empty());
+            assert!(
+                lang.fmt_android_private_dns_desc("dns.google")
+                    .contains("dns.google")
+            );
+            assert!(!lang.btn_open_network_settings().is_empty());
+            assert!(!lang.android_vpn_permission_denied_reason().is_empty());
+            assert!(!lang.toast_android_private_dns_hint().is_empty());
+            assert!(!lang.upstream_subtitle("dnspod-doh", "fallback").is_empty());
+        }
+    }
+
+    #[test]
+    fn blocks_real_world_hongguo_pangle_httpdns_without_breaking_playback_and_defaults_china_dns() {
+        use adshield_dns::{UPSTREAM_PRESETS, upstream_preset_by_id};
+        use adshield_filter::{BUILTIN_PRESETS, DnsRecordType};
+        use crate::state::default_upstream_id_for_lang;
+
+        let mut builder = FilterEngineBuilder::new();
+        for preset in BUILTIN_PRESETS.iter().filter(|p| p.enabled_by_default) {
+            builder.add_subscription_list(preset.id, preset.bundled_rules);
+        }
+        let engine = builder.build().expect("compile default mobile presets");
+
+        for ad_domain in [
+            "p4-be-pack-sign.pglstatp-toutiao.com",
+            "sf3-fe-tos.pglstatp-toutiao.com",
+            "sf6-be-pack.pglstatp-toutiao.com",
+            "s3-fe-scm.pglstatp-toutiao.com",
+            "gromore-lq.snssdk.com",
+            "ad-sdk.snssdk.com",
+            "is.snssdk.com",
+            "vas.snssdk.com",
+            "httpdns.snssdk.com",
+            "httpdns.bytedance.com",
+            "httpdns.volcengineapi.com",
+            "dns.bytedance.com",
+            "dm.bytedance.com",
+            "toblog.ctobsnssdk.com",
+            "tobapplog.ctobsnssdk.com",
+            "ad.fqnovel.com",
+            "ads5-normal-lq.fqnovel.com",
+            "ads6-normal-hl.zijieapi.com",
+        ] {
+            assert!(
+                engine.evaluate(ad_domain, DnsRecordType::A).is_blocked(),
+                "expected Hongguo / ByteDance ad/HTTPDNS domain `{ad_domain}` to be blocked"
+            );
+        }
+
+        for playback_domain in [
+            "v3-novelapp.fqnovelvod.com",
+            "p3-novel.fqnovelpic.com",
+            "reading.snssdk.com",
+            "lf3-static.snssdk.com",
+        ] {
+            assert!(
+                !engine.evaluate(playback_domain, DnsRecordType::A).is_blocked(),
+                "expected Hongguo playback domain `{playback_domain}` to stay allowed"
+            );
+        }
+
+        // Mainland China (zh-CN) fresh installs default to AliDNS DoH; global defaults to Cloudflare DoH.
+        assert_eq!(default_upstream_id_for_lang(Lang::ZhHans), "alidns-doh");
+        assert_eq!(default_upstream_id_for_lang(Lang::En), "cloudflare-doh");
+        assert_eq!(default_upstream_id_for_lang(Lang::Ja), "cloudflare-doh");
+        assert_eq!(UPSTREAM_PRESETS[0].id, "cloudflare-doh");
+        assert!(upstream_preset_by_id("alidns-doh").is_some());
+        let dnspod = upstream_preset_by_id("dnspod-doh").expect("dnspod-doh preset");
+        assert_eq!(dnspod.endpoint, "https://doh.pub/dns-query");
+        assert_eq!(dnspod.bootstrap_ipv4, std::net::Ipv4Addr::new(1, 12, 12, 12));
+        assert!(dnspod.bootstrap_ipv6.is_some());
+    }
+
+    #[test]
+    fn mobile_motion_primitives_respect_tab_direction_accordion_layout_and_reduce_motion() {
+        use std::sync::Arc;
+        use nsh_core::{
+            AttributedText, Core, MountItem, Points, Size, TextEngine, TextLayout,
+            element::{Environment, Root},
+            geometry::size,
+            prelude::*,
+        };
+        use crate::{
+            state::{AppTab, FilterSubTab},
+            ui::motion::{
+                HeroShieldMotion, active_icon_pop, adaptive_nav_motion, animate_disclosure_layout,
+                chevron_rotate, directional_tab_motion,
+            },
+        };
+
+        assert_eq!(AppTab::Protection.index(), 0);
+        assert_eq!(AppTab::Filters.index(), 1);
+        assert_eq!(AppTab::Activity.index(), 2);
+        assert_eq!(AppTab::Settings.index(), 3);
+        assert_eq!(FilterSubTab::Subscriptions.index(), 0);
+        assert_eq!(FilterSubTab::CustomRules.index(), 1);
+        assert_eq!(FilterSubTab::Export.index(), 2);
+
+        struct DummyEngine;
+        struct DummyLayout;
+        impl TextEngine for DummyEngine {
+            type Prepared = usize;
+            fn prepare(&self, text: &AttributedText) -> usize {
+                text.text.chars().count()
+            }
+            fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
+                size(Points(chars as f32 * 8.0), Points(16.0))
+            }
+            fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
+                TextLayout(Arc::new(DummyLayout))
+            }
+        }
+
+        #[component]
+        fn MotionProbe() -> impl IntoElement {
+            let tab = signal(AppTab::Protection);
+            let expanded = signal(false);
+            let enabled = signal(true);
+            let shield = HeroShieldMotion::new(enabled);
+            let (nav_op, nav_tx, nav_ty) = adaptive_nav_motion(tab, AppTab::index);
+            let (sub_op, sub_tx) = directional_tab_motion(tab, AppTab::index, 12.0);
+            let icon_scale = active_icon_pop(move || tab.get() == AppTab::Filters);
+            let chev = chevron_rotate(expanded);
+
+            // Exercise forward/backward mobile directional tabs, press-to-arm shield sequence,
+            // and accordion layout animation inside the live reactive engine scope.
+            tab.set(AppTab::Filters);
+            tab.set(AppTab::Protection);
+
+            shield.press_down();
+            shield.press_up();
+            enabled.set(false);
+            shield.press_down();
+            shield.press_up();
+            enabled.set(true);
+
+            animate_disclosure_layout();
+            expanded.set(true);
+
+            view()
+                .bind_opacity(&nav_op)
+                .bind_translate_x(&nav_tx)
+                .bind_translate_y(&nav_ty)
+                .child(
+                    view()
+                        .bind_opacity(&sub_op)
+                        .bind_translate_x(&sub_tx)
+                        .bind_scale(&icon_scale)
+                        .bind_rotate(&chev),
+                )
+        }
+
+        // 1. Normal mobile viewport (iOS 390x844): accordion disclosure emits native LayoutAnimation.
+        let mut core = Core::new(DummyEngine, size(Points(390.0), Points(844.0)));
+        core.set_environment(Environment {
+            os: nsh_core::platform::Os::Ios,
+            window: size(Points(390.0), Points(844.0)),
+            reduce_motion: false,
+            ..Default::default()
+        });
+        core.mount_root(&Root::of::<MotionProbe>());
+        let batch = core.commit().expect("normal motion batch");
+        assert!(
+            batch
+                .items
+                .iter()
+                .any(|item| matches!(item, MountItem::LayoutAnimation(_))),
+            "expected native LayoutAnimation when expanding disclosure on mobile"
+        );
+
+        // 2. Under OS Reduce Motion (Android 412x915): disclosure suppresses LayoutAnimation cleanly.
+        let mut reduced_core = Core::new(DummyEngine, size(Points(412.0), Points(915.0)));
+        reduced_core.set_environment(Environment {
+            os: nsh_core::platform::Os::Android,
+            window: size(Points(412.0), Points(915.0)),
+            reduce_motion: true,
+            ..Default::default()
+        });
+        reduced_core.mount_root(&Root::of::<MotionProbe>());
+        let reduced_batch = reduced_core.commit().expect("reduced motion batch");
+        assert!(
+            !reduced_batch
+                .items
+                .iter()
+                .any(|item| matches!(item, MountItem::LayoutAnimation(_))),
+            "expected no LayoutAnimation under Reduce Motion"
+        );
     }
 }

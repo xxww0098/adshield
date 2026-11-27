@@ -15,7 +15,7 @@ describe("AdShield Mobile App (iOS & Android)", () => {
 
     const initial = app.texts();
     expect(initial).toContain("AdShield");
-    expect(initial).toContain("iOS");
+    expect(initial).not.toContain("iOS");
     expect(initial).toContain("Protection Active");
     expect(initial).toContain("Auto protection");
     expect(initial).toContain("Web & App Ads");
@@ -175,11 +175,12 @@ describe("AdShield Mobile App (iOS & Android)", () => {
       height: 915,
     });
 
-    expect(app.texts()).toContain("Android");
+    expect(app.texts()).not.toContain("Android");
     expect(app.texts()).toContain("Auto protection");
 
     // Open Settings: shows Android excluded apps immediately, hides unrelated iOS card & folds Advanced
     await app.press("label:Settings");
+    expect(app.texts()).not.toContain("Android");
     expect(app.texts()).not.toContain("iOS extension & profiles");
     expect(app.texts()).not.toContain("Encrypted upstream DNS");
 
@@ -418,6 +419,7 @@ describe("AdShield Mobile App (iOS & Android)", () => {
     // Navigate Settings on 320px narrow viewport: iOS shows iOS Quick Setup (no Android clutter); Advanced reveals cache stats
     await app.press("label:Settings");
     expect(app.texts()).toContain("Safari JSON");
+    expect(app.texts()).not.toContain("iOS 15+");
     expect(app.texts()).not.toContain("com.android.vending");
     await app.press("label:Toggle Advanced Settings");
     expect(app.texts().some((t) => t.startsWith("Cache:"))).toBe(true);
@@ -513,7 +515,7 @@ describe("AdShield Mobile App (iOS & Android)", () => {
 
     const initial = app.texts();
     expect(initial).toContain("AdShield");
-    expect(initial).toContain("macOS");
+    expect(initial).not.toContain("macOS");
     expect(initial).toContain("Dashboard");
     expect(initial).toContain("Shield Running");
     expect(initial).toContain("Hotkey: ⌘⇧A");
@@ -537,6 +539,7 @@ describe("AdShield Mobile App (iOS & Android)", () => {
     // Settings shows Desktop card + Accent picker cleanly (no iOS/Android cards); Advanced reveals DNS mode & CLI command
     await app.press("label:Settings");
     expect(app.texts()).toContain("Desktop & system tray");
+    expect(app.texts()).not.toContain("macOS");
     expect(app.texts()).not.toContain("iOS extension & profiles");
     expect(app.texts()).not.toContain("Excluded apps");
 
@@ -561,10 +564,11 @@ describe("AdShield Mobile App (iOS & Android)", () => {
       width: 1040,
       height: 720,
     });
-    expect(winApp.texts()).toContain("Windows");
+    expect(winApp.texts()).not.toContain("Windows");
     expect(winApp.texts()).toContain("Hotkey: Ctrl+Shift+A");
     await winApp.press("label:Settings");
     expect(winApp.texts()).toContain("Desktop & system tray");
+    expect(winApp.texts()).not.toContain("Windows");
     await winApp.press("label:Toggle Advanced Settings");
     await winApp.press("label:Copy System DNS Command");
     expect(winApp.clipboard() ?? "").toContain("Resolve-DnsName");
@@ -575,9 +579,10 @@ describe("AdShield Mobile App (iOS & Android)", () => {
       width: 1040,
       height: 720,
     });
-    expect(linuxApp.texts()).toContain("Linux");
+    expect(linuxApp.texts()).not.toContain("Linux");
     expect(linuxApp.texts()).toContain("Hotkey: Ctrl+Shift+A");
     await linuxApp.press("label:Settings");
+    expect(linuxApp.texts()).not.toContain("Linux");
     await linuxApp.press("label:Toggle Advanced Settings");
     await linuxApp.press("label:Copy System DNS Command");
     expect(linuxApp.clipboard() ?? "").toContain("resolvectl");
@@ -588,7 +593,7 @@ describe("AdShield Mobile App (iOS & Android)", () => {
       width: 1040,
       height: 720,
     });
-    expect(webApp.texts()).toContain("Web");
+    expect(webApp.texts()).not.toContain("Web");
     expect(webApp.texts()).toContain("Dashboard");
     await webApp.press("label:Toggle Rule Diagnostics");
     await webApp.press("label:Quick test ads.google.com");
@@ -1178,7 +1183,7 @@ describe("AdShield Mobile App (iOS & Android)", () => {
     expect(wideWave!.x + wideWave!.width).toBeLessThanOrEqual(1440);
   });
 
-  test("Feedback architecture: Action toast Undo morphs in-place, Clear Log requires AlertDialog confirm, and host drop pushes Notification + Bell inbox", async () => {
+  test("Feedback architecture: Action toast Undo morphs in-place, Clear Log requires AlertDialog confirm, and host drop shows Reconnect action toast without header bell", async () => {
     const app = await open(".", {
       platform: "macos",
       width: 1120,
@@ -1191,6 +1196,9 @@ describe("AdShield Mobile App (iOS & Android)", () => {
         },
       },
     });
+
+    // Header has no top-right Notifications bell button
+    expect(app.layout("label:Notifications")).toBeNull();
 
     // 1. Trigger Action toast via Allow button -> click Undo -> reverts rule & morphs to Restored
     await app.press("label:Toggle Rule Diagnostics");
@@ -1221,18 +1229,14 @@ describe("AdShield Mobile App (iOS & Android)", () => {
     );
     expect(app.texts()).not.toContain("ads.google.com");
 
-    // 3. Unexpected host VPN disconnect raises persistent Notification card & stays in Bell inbox after screen dismiss
+    // 3. Unexpected host VPN disconnect surfaces top-center Action toast & Protection inline error banner
     await app.host.send("vpn.status", { active: false });
     await app.waitUntil(() => app.texts().includes("Protection disconnected"));
     expect(app.texts()).toContain("Reconnect");
-    await app.hover("Protection disconnected");
-    await app.press("label:Dismiss");
-    await app.waitUntil(() => !app.texts().includes("Reconnect"));
-    await app.press("label:Notifications");
-    expect(app.texts()).toContain("Protection disconnected");
+    expect(app.layout("label:Notifications")).toBeNull();
     await app.press("Reconnect");
     await app.waitUntil(() => app.texts().includes("Shield Running"));
-    expect(app.texts()).not.toContain("Reconnect");
+    await app.waitUntil(() => !app.texts().includes("Reconnect"));
     await app.press("label:Protection");
     expect(app.texts()).toContain("Protection Active");
   });
@@ -1301,5 +1305,309 @@ describe("AdShield Mobile App (iOS & Android)", () => {
     };
     expect(chained.activePort).not.toBeNull();
     expect(chained.chainedUpstream).toBe("127.0.0.1:7890");
+  });
+
+  test("Toast auto-dismiss & safe-area layout: survives tab switch and row deletion on Android & iOS without overlapping top header", async () => {
+    // 1. Reproduce Screenshot 2 on Android (zh-CN, notch/status bar safeArea top=48):
+    //    Confirm "Clear Log & Stats" on Activity -> immediately switch to Protection ->
+    //    toast MUST sit below the top header (no overlap with "AdShield") AND auto-close cleanly!
+    const android = await open(".", {
+      platform: "android",
+      width: 412,
+      height: 915,
+      locale: "zh-CN",
+      safeArea: { top: 48, bottom: 24 },
+      clock: {},
+    });
+
+    await android.press("label:Toggle Rule Diagnostics");
+    await android.press("label:Quick test ads.google.com");
+
+    await android.press("label:Activity");
+    android.onDialog((d) => d.buttons.find((b) => b.includes("清空")) ?? d.buttons[d.buttons.length - 1]);
+    await android.press("label:Clear Query Log");
+    await android.waitUntil(() =>
+      android.texts().some((t) => t.includes("已清空查询日志与统计计数"))
+    );
+
+    // Switch back to Protection immediately (disposes Activity tab's reactive owner!)
+    await android.press("label:Protection");
+    expect(android.texts()).toContain("已清空查询日志与统计计数");
+
+    // Verify floating toast sits strictly below the "AdShield" top header (zero overlap!)
+    const brandBounds = android.layout("AdShield");
+    const toastBounds = android.layout("id:active-toast");
+    expect(brandBounds).not.toBeNull();
+    expect(toastBounds).not.toBeNull();
+    expect(toastBounds!.y).toBeGreaterThanOrEqual(brandBounds!.y + brandBounds!.height);
+
+    // Advance virtual clock past status toast timeout + exit animation -> MUST auto-dismiss!
+    await android.clock!.runFor(4500);
+    expect(android.texts()).not.toContain("已清空查询日志与统计计数");
+    expect(android.layout("id:active-toast")).toBeNull();
+
+    // 2. Verify toast also auto-closes after deleting an `each(...)` custom rule row (whose owner is disposed)
+    await android.press("label:Filters");
+    await android.press("自定义规则");
+    await android.type("label:Custom Rule Input", "toast-row-delete.test");
+    await android.press("label:Add Custom Rule");
+    expect(android.texts()).toContain("||toast-row-delete.test^");
+    await android.press("label:Remove rule ||toast-row-delete.test^");
+    expect(android.texts().some((t) => t.includes("已移除规则"))).toBe(true);
+    await android.clock!.runFor(6500);
+    expect(android.texts().some((t) => t.includes("已移除规则"))).toBe(false);
+
+    // 3. Verify explicit Dismiss button works immediately on Status toasts too
+    await android.press("规则导出");
+    await android.press("label:Copy Exported Rules");
+    expect(android.layout("id:active-toast")).not.toBeNull();
+    await android.press("id:toast-dismiss-btn");
+    await android.clock!.runFor(350);
+    expect(android.layout("id:active-toast")).toBeNull();
+
+    // 4. Repeat toast auto-dismiss & safe-area check on iOS Dynamic Island viewport (top=59)
+    const ios = await open(".", {
+      platform: "ios",
+      width: 390,
+      height: 844,
+      locale: "zh-CN",
+      safeArea: { top: 59, bottom: 34 },
+      clock: {},
+    });
+    await ios.press("label:Activity");
+    ios.onDialog((d) => d.buttons.find((b) => b.includes("清空")) ?? d.buttons[d.buttons.length - 1]);
+    await ios.press("label:Clear Query Log");
+    await ios.waitUntil(() => ios.texts().some((t) => t.includes("已清空查询日志与统计计数")));
+    await ios.press("label:Protection");
+
+    const iosBrand = ios.layout("AdShield");
+    const iosToast = ios.layout("id:active-toast");
+    expect(iosBrand).not.toBeNull();
+    expect(iosToast).not.toBeNull();
+    expect(iosToast!.y).toBeGreaterThanOrEqual(iosBrand!.y + iosBrand!.height);
+
+    await ios.clock!.runFor(4500);
+    expect(ios.texts()).not.toContain("已清空查询日志与统计计数");
+    expect(ios.layout("id:active-toast")).toBeNull();
+  });
+
+  test("Mobile silent background & lock-screen (负屏显示) guide: Android & iOS guided setup, Settings persistence, and vpn.updateStatus bridge", async () => {
+    // 1. Android phone (zh-CN): displays FlClash-style Home background guide with Android battery whitelist
+    const android = await open(".", {
+      platform: "android",
+      width: 412,
+      height: 915,
+      locale: "zh-CN",
+      host: {
+        handlers: {
+          "vpn.syncConfig": () => ({ ok: true }),
+          "vpn.setBypassApps": () => ({ ok: true }),
+          "vpn.updateStatus": () => ({ ok: true }),
+        },
+      },
+    });
+
+    expect(android.layout("id:mobile-background-guide-card")).not.toBeNull();
+    expect(android.texts()).toContain("后台静默运行与负屏显示引导");
+    expect(android.texts()).toContain("通知栏与锁屏负屏显示");
+    expect(android.texts()).toContain("忽略电池优化（后台静默保活）");
+    expect(android.texts()).not.toContain("系统级静默防护（加密 DNS + Safari）");
+
+    // Verify initial `vpn.syncConfig` carries silent background & status notification flags
+    await android.waitUntil(() =>
+      android.host.posts().some((p) => p.name === "vpn.syncConfig")
+    );
+    const androidSync = android.host
+      .posts()
+      .find((p) => p.name === "vpn.syncConfig");
+    const androidCfg = (
+      androidSync?.data as {
+        config?: { silent_background?: boolean; show_status_notification?: boolean };
+      }
+    )?.config;
+    expect(androidCfg?.silent_background).toBe(true);
+    expect(androidCfg?.show_status_notification).toBe(true);
+
+    // Dismissing the Home guide hides it cleanly & can be reopened from Settings
+    await android.press("label:Dismiss Background Guide");
+    expect(android.layout("id:mobile-background-guide-card")).toBeNull();
+
+    await android.press("label:Settings");
+    expect(android.layout("id:mobile-background-settings-card")).not.toBeNull();
+    expect(android.texts()).toContain("后台静默运行与负屏显示");
+    expect(android.texts()).toContain("忽略电池优化");
+    expect(android.texts()).toContain("查看后台引导");
+
+    // Toggle silent background off & lock-screen status off -> persists across restart
+    await android.press("label:Toggle Lock-Screen Status Display");
+    await android.press("label:Toggle Silent Background Mode");
+    const saved = android.storage();
+    expect(saved.adshield_state_v1).toContain('"show_status_notification":false');
+    expect(saved.adshield_state_v1).toContain('"background_silent_mode":false');
+    expect(saved.adshield_state_v1).toContain('"mobile_guide_dismissed":true');
+
+    // Reopen guide from Settings jumps back to Protection with guide visible
+    await android.press("label:Reopen Background Guide");
+    expect(android.layout("id:mobile-background-guide-card")).not.toBeNull();
+
+    // Restart with saved snapshot preserves toggled-off preferences cleanly
+    const androidRestarted = await open(".", {
+      platform: "android",
+      locale: "zh-CN",
+      storage: saved,
+    });
+    expect(androidRestarted.layout("id:mobile-background-guide-card")).toBeNull();
+
+    // 2. iOS phone (zh-CN): displays iOS silent DNS/Safari step (hiding Android battery step)
+    //    and pushes localized `vpn.updateStatus` on boot, toggle, and background transition!
+    const ios = await open(".", {
+      platform: "ios",
+      width: 390,
+      height: 844,
+      locale: "zh-CN",
+      host: {
+        handlers: {
+          "vpn.setEnabled": () => ({ ok: true }),
+          "vpn.syncConfig": () => ({ ok: true }),
+          "vpn.setBypassApps": () => ({ ok: true }),
+          "vpn.updateStatus": () => ({ ok: true }),
+          "safari.syncRules": () => ({ ok: true }),
+        },
+      },
+    });
+
+    expect(ios.layout("id:mobile-background-guide-card")).not.toBeNull();
+    expect(ios.texts()).toContain("锁屏与通知中心负屏显示");
+    expect(ios.texts()).toContain("系统级静默防护（加密 DNS + Safari）");
+    expect(ios.texts()).not.toContain("忽略电池优化（后台静默保活）");
+
+    // Background transition syncs localized lock-screen status via `vpn.updateStatus`
+    await ios.setLifecycle("background");
+    await ios.waitUntil(() =>
+      ios.host.posts().some((p) => p.name === "vpn.updateStatus")
+    );
+    const statusPost = ios.host
+      .posts()
+      .reverse()
+      .find((p) => p.name === "vpn.updateStatus");
+    const statusData = statusPost?.data as {
+      active?: boolean;
+      showStatusNotification?: boolean;
+      silentBackground?: boolean;
+      title?: string;
+      body?: string;
+    };
+    expect(statusData.active).toBe(true);
+    expect(statusData.showStatusNotification).toBe(true);
+    expect(statusData.silentBackground).toBe(true);
+    expect(statusData.title).toContain("AdShield");
+    expect(statusData.body).toContain("已拦截");
+
+    await ios.setLifecycle("active");
+    // Tapping "去设置" on the iOS silent step navigates directly to Filters -> Export -> iOS Profile
+    await ios.press("label:Open iOS Background Setup");
+    expect(ios.texts()).toContain("iOS 描述文件");
+
+    // iOS Settings hides Android-only battery whitelist button
+    await ios.press("label:Settings");
+    expect(ios.layout("id:mobile-background-settings-card")).not.toBeNull();
+    expect(ios.texts()).not.toContain("忽略电池优化");
+  });
+
+  test("Android China (zh-CN) defaults to AliDNS DoH, offers DNSPod DoH, and blocks real-world Hongguo Pangle & HTTPDNS domains while preserving playback", async () => {
+    const zhAndroid = await open(".", {
+      platform: "android",
+      width: 412,
+      height: 915,
+      locale: "zh-CN",
+    });
+
+    // Fresh zh-CN boot selects AliDNS DoH (CN) automatically instead of 1.1.1.1
+    await zhAndroid.press("label:Settings");
+    expect(zhAndroid.texts()).toContain("AliDNS DoH (CN)");
+
+    // Expand Advanced Settings: DNSPod DoH (CN) is available & selectable
+    await zhAndroid.press("label:Toggle Advanced Settings");
+    expect(zhAndroid.texts()).toContain("DNSPod DoH (CN)");
+    await zhAndroid.press("label:Select upstream DNSPod DoH (CN)");
+    expect(zhAndroid.storage().adshield_state_v1).toContain("dnspod-doh");
+
+    // Verify enriched Hongguo / Pangle / GroMore / HTTPDNS domains block live while playback stays allowed
+    await zhAndroid.press("label:Protection");
+    await zhAndroid.press("label:Toggle Rule Diagnostics");
+
+    for (const adDomain of [
+      "p4-be-pack-sign.pglstatp-toutiao.com",
+      "httpdns.bytedance.com",
+      "gromore-lq.snssdk.com",
+      "ad.fqnovel.com",
+    ]) {
+      await zhAndroid.clear("label:Test Domain Input");
+      await zhAndroid.type("label:Test Domain Input", adDomain);
+      await zhAndroid.press("label:Check Domain");
+      expect(zhAndroid.texts()).toContain(adDomain);
+      expect(zhAndroid.texts()).toContain("已拦截");
+    }
+
+    await zhAndroid.clear("label:Test Domain Input");
+    await zhAndroid.type("label:Test Domain Input", "v3-novelapp.fqnovelvod.com");
+    await zhAndroid.press("label:Check Domain");
+    expect(zhAndroid.texts()).toContain("v3-novelapp.fqnovelvod.com");
+    expect(zhAndroid.texts()).toContain("已放行");
+
+    // Non-zh-CN (en-US) fresh Android boot continues defaulting to Cloudflare DoH
+    const enAndroid = await open(".", {
+      platform: "android",
+      width: 412,
+      height: 915,
+      locale: "en-US",
+    });
+    await enAndroid.press("label:Settings");
+    expect(enAndroid.texts()).toContain("Cloudflare DoH");
+  });
+
+  test("Mobile motion & gestures: directional tabs, accordion disclosures, and spring toast stay responsive on Android & iOS", async () => {
+    for (const cfg of [
+      { platform: "ios" as const, width: 390, height: 844 },
+      { platform: "android" as const, width: 412, height: 915 },
+    ]) {
+      const app = await open(".", {
+        platform: cfg.platform,
+        width: cfg.width,
+        height: cfg.height,
+        locale: "zh-CN",
+        clock: {},
+      });
+
+      // Expand & collapse Home Rule Diagnostics accordion cleanly
+      await app.press("label:Toggle Rule Diagnostics");
+      expect(app.texts()).toContain("规则检测器");
+      await app.press("label:Quick test ads.google.com");
+      expect(app.texts()).toContain("已拦截");
+      await app.press("label:Toggle Rule Diagnostics");
+      expect(app.texts()).not.toContain("规则检测器");
+
+      // Traverse bottom NavigationDock forward & backward (Protection -> Filters -> Activity -> Settings -> Protection)
+      await app.press("label:Filters");
+      expect(app.texts()).toContain("订阅列表");
+      await app.press("自定义规则");
+      await app.press("规则导出");
+      await app.press("label:Copy Exported Rules");
+      expect(app.layout("id:active-toast")).not.toBeNull();
+      await app.clock!.runFor(4500);
+      expect(app.layout("id:active-toast")).toBeNull();
+
+      await app.press("label:Activity");
+      expect(app.texts()).toContain("ads.google.com");
+
+      await app.press("label:Settings");
+      await app.press("label:Toggle Advanced Settings");
+      expect(app.texts()).toContain("加密上游 DNS");
+      await app.press("label:Toggle Advanced Settings");
+      expect(app.texts()).not.toContain("加密上游 DNS");
+
+      await app.press("label:Protection");
+      expect(app.texts()).toContain("广告拦截已开启");
+    }
   });
 });

@@ -6,9 +6,11 @@
 
 import Foundation
 import NetworkExtension
+import UserNotifications
 
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let appGroupId = "group.com.adshield.app"
+    private static let statusNotificationId = "adshield.status"
     private static let tunnelIPv4 = "10.111.222.1"
     private static let tunnelIPv4Mask = "255.255.255.0"
     private static let fakeDnsIPv4 = "10.111.222.2"
@@ -138,6 +140,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             completionHandler(nil)
             if !self.stopping() {
+                self.syncSilentStatusNotification(in: sharedDir)
                 self.readPacketsLoop()
             }
         }
@@ -147,6 +150,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         with reason: NEProviderStopReason,
         completionHandler: @escaping () -> Void
     ) {
+        clearSilentStatusNotification()
         stopAndFreeEngine(completion: completionHandler)
     }
 
@@ -178,6 +182,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     return
                 }
                 let rc = self.reloadEngine(engine: engine, fromDir: dir)
+                if rc == ADSHIELD_OK {
+                    self.syncSilentStatusNotification(in: dir)
+                }
                 let reply = rc == ADSHIELD_OK ? "ok" : "error"
                 completionHandler?(reply.data(using: .utf8))
             }
@@ -320,6 +327,52 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self?.drainAndCleanupEngine()
             completion()
         }
+    }
+
+    private func shouldShowStatusNotification(in dir: URL?) -> Bool {
+        guard let dir else { return true }
+        let configURL = dir.appendingPathComponent("resolver-config.json")
+        guard let data = try? Data(contentsOf: configURL),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            return true
+        }
+        return (obj["show_status_notification"] as? Bool) ?? true
+    }
+
+    private func syncSilentStatusNotification(in dir: URL?) {
+        guard shouldShowStatusNotification(in: dir) else {
+            clearSilentStatusNotification()
+            return
+        }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            let authorized = settings.authorizationStatus == .authorized
+                || settings.authorizationStatus == .provisional
+            guard authorized else { return }
+
+            let content = UNMutableNotificationContent()
+            content.title = "AdShield"
+            content.body = "Local on-device DNS ad blocking is running silently"
+            content.sound = nil
+            if #available(iOS 15.0, *) {
+                content.interruptionLevel = .passive
+                content.relevanceScore = 0.2
+            }
+
+            let request = UNNotificationRequest(
+                identifier: Self.statusNotificationId,
+                content: content,
+                trigger: nil
+            )
+            center.add(request, withCompletionHandler: nil)
+        }
+    }
+
+    private func clearSilentStatusNotification() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [Self.statusNotificationId])
+        center.removeDeliveredNotifications(withIdentifiers: [Self.statusNotificationId])
     }
 
     private func drainAndCleanupEngine() {

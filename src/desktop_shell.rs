@@ -167,6 +167,37 @@ pub fn install_platform_shell(ctrl: &AppController) {
             link_ctrl.handle_deep_link(&url);
         }
     }));
+
+    // 6. Listen for OS notification presses (e.g. tapping the persistent lock-screen /
+    //    notification-shade status card returns cleanly to the Protection dashboard).
+    let notif_press_ctrl = ctrl.clone();
+    drop(spawn(async move {
+        loop {
+            let pressed_id = next_notification_press().await;
+            if pressed_id.is_empty() {
+                break;
+            }
+            tracing::info!(notification_id = %pressed_id, "OS notification pressed");
+            match pressed_id.as_str() {
+                "adshield.status" => {
+                    notif_press_ctrl.active_tab.set(AppTab::Protection);
+                    notif_press_ctrl.show_main_window();
+                }
+                "adshield.sync.done" | "adshield.sync.failed" => {
+                    notif_press_ctrl.active_tab.set(AppTab::Filters);
+                    notif_press_ctrl.show_main_window();
+                }
+                "adshield.upstream.error" => {
+                    notif_press_ctrl.active_tab.set(AppTab::Activity);
+                    notif_press_ctrl.show_main_window();
+                    notif_press_ctrl.refresh_telemetry();
+                }
+                _ => {
+                    notif_press_ctrl.show_main_window();
+                }
+            }
+        }
+    }));
 }
 
 fn install_app_menu(

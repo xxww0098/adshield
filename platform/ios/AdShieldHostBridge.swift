@@ -1,34 +1,62 @@
 // AdShield iOS Host Bridge for NSH (`NshAppView` host channel handlers).
 //
 // Connects `host_call("vpn.setEnabled", ...)`, `host_post("vpn.syncConfig", ...)`,
-// and `host_post("safari.syncRules", ...)` from the Rust NSH UI to Apple's
-// NetworkExtension and SafariServices frameworks.
+// `host_post("vpn.updateStatus", ...)`, and `host_post("safari.syncRules", ...)` from
+// the Rust NSH UI to Apple's NetworkExtension, SafariServices, and UserNotifications frameworks.
 
 import Foundation
 import NetworkExtension
 import SafariServices
+import UserNotifications
 
 final class AdShieldHostBridge {
     static let appGroupId = "group.com.adshield.app"
     static let tunnelBundleId = "com.adshield.app.tunnel"
     static let safariBlockerBundleId = "com.adshield.app.safari-blocker"
+    static let statusNotificationId = "adshield.status"
+
+    private let stateLock = NSLock()
+    private var silentBackgroundEnabled = true
+    private var showStatusNotification = true
 
     /// Starts or stops the local `NEPacketTunnelProvider` VPN configuration.
+    ///
+    /// When silent background mode is enabled, configures an iOS VPN On-Demand rule so
+    /// protection automatically reconnects silently across screen lock and network handoffs.
+    /// When the user explicitly pauses protection, On-Demand is disabled before stopping the
+    /// tunnel so iOS does not immediately reconnect it.
     func setTunnelEnabled(_ enabled: Bool, completion: @escaping (Result<Bool, Error>) -> Void) {
-        NETunnelProviderManager.loadAllFromPreferences { managers, error in
+        NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, error in
             if let error {
                 completion(.failure(error))
                 return
             }
-
-            if !enabled {
-                // Stop an existing tunnel directly without saving a brand new VPN configuration
-                // (avoiding an unexpected iOS "Add VPN Configuration" prompt when disabling).
-                managers?.first?.connection.stopVPNTunnel()
-                completion(.success(false))
+            guard let self else {
+                completion(.success(enabled))
                 return
             }
 
+            if !enabled {
+                self.clearStatusNotification()
+                guard let manager = managers?.first else {
+                    completion(.success(false))
+                    return
+                }
+                if manager.isOnDemandEnabled {
+                    manager.isOnDemandEnabled = false
+                    manager.onDemandRules = nil
+                    manager.saveToPreferences { _ in
+                        manager.connection.stopVPNTunnel()
+                        completion(.success(false))
+                    }
+                } else {
+                    manager.connection.stopVPNTunnel()
+                    completion(.success(false))
+                }
+                return
+            }
+
+            let silentBackground = self.readSilentBackgroundFlag()
             let manager = managers?.first ?? NETunnelProviderManager()
             let proto = NETunnelProviderProtocol()
             proto.providerBundleIdentifier = Self.tunnelBundleId
@@ -36,6 +64,8 @@ final class AdShieldHostBridge {
             manager.protocolConfiguration = proto
             manager.localizedDescription = "AdShield Local Firewall"
             manager.isEnabled = true
+            manager.isOnDemandEnabled = silentBackground
+            manager.onDemandRules = silentBackground ? [NEOnDemandRuleConnect()] : nil
 
             manager.saveToPreferences { saveError in
                 if let saveError {
@@ -127,11 +157,36 @@ final class AdShieldHostBridge {
             return
         }
 
-        // Notify the running NEPacketTunnelProvider (if connected) to hot-reload in memory.
+        // Extract optional background behavior preferences from `resolver-config.json`.
+        if let data = configJson.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        {
+            stateLock.lock()
+            if let silent = obj["silent_background"] as? Bool {
+                silentBackgroundEnabled = silent
+            }
+            if let showStatus = obj["show_status_notification"] as? Bool {
+                showStatusNotification = showStatus
+            }
+            stateLock.unlock()
+        }
+
+        let silentBackground = readSilentBackgroundFlag()
+
+        // Notify the running NEPacketTunnelProvider (if connected) to hot-reload in memory
+        // and keep iOS VPN On-Demand synchronized with the user's silent background toggle.
         NETunnelProviderManager.loadAllFromPreferences { managers, error in
             if let error {
                 completion(error)
                 return
+            }
+            if let manager = managers?.first,
+               manager.isEnabled,
+               manager.isOnDemandEnabled != silentBackground
+            {
+                manager.isOnDemandEnabled = silentBackground
+                manager.onDemandRules = silentBackground ? [NEOnDemandRuleConnect()] : nil
+                manager.saveToPreferences { _ in }
             }
             if let session = managers?.first?.connection as? NETunnelProviderSession,
                session.status == .connected,
@@ -149,6 +204,64 @@ final class AdShieldHostBridge {
             }
             completion(nil)
         }
+    }
+
+    /// Handles `vpn.updateStatus` host messages to update or clear AdShield's silent
+    /// Lock Screen & Notification Center status card (iOS 15+ passive interruption level).
+    func updateStatusNotification(
+        active: Bool,
+        show: Bool,
+        silentBackground: Bool? = nil,
+        title: String,
+        body: String
+    ) {
+        stateLock.lock()
+        showStatusNotification = show
+        if let silentBackground {
+            silentBackgroundEnabled = silentBackground
+        }
+        stateLock.unlock()
+
+        guard active && show else {
+            clearStatusNotification()
+            return
+        }
+
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            let authorized = settings.authorizationStatus == .authorized
+                || settings.authorizationStatus == .provisional
+            guard authorized else { return }
+
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = nil
+            if #available(iOS 15.0, *) {
+                content.interruptionLevel = .passive
+                content.relevanceScore = 0.2
+            }
+
+            let request = UNNotificationRequest(
+                identifier: Self.statusNotificationId,
+                content: content,
+                trigger: nil
+            )
+            center.add(request, withCompletionHandler: nil)
+        }
+    }
+
+    /// Removes the silent Lock Screen / Notification Center status notification.
+    func clearStatusNotification() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [Self.statusNotificationId])
+        center.removeDeliveredNotifications(withIdentifiers: [Self.statusNotificationId])
+    }
+
+    private func readSilentBackgroundFlag() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return silentBackgroundEnabled
     }
 
     /// Writes compiled Safari Content Blocker JSON to the shared App Group and reloads Safari.

@@ -9,8 +9,8 @@ use crate::{
     ui::{
         icons::{ICON_COPY, ICON_GLOBE, ICON_REFRESH, ICON_SLIDERS, NAV_FILTERS, glyph},
         motion::{
-            DURATION_FEEDBACK_MS, DURATION_STATE_MS, reveal_on_mount, sync_spin_animation,
-            tab_switch_motion,
+            DURATION_FEEDBACK_MS, DURATION_STATE_MS, directional_tab_motion, reveal_on_mount,
+            sync_spin_animation,
         },
         theme::{
             PAGE_MAX_WIDTH, Palette, SegmentPos, Space, action_button, badge, card,
@@ -27,15 +27,16 @@ pub fn filters_screen(ctrl: AppController) -> impl IntoElement {
     let list_ctrl = ctrl.clone();
     let custom_ctrl = ctrl.clone();
     let export_ctrl = ctrl.clone();
-    let (panel_op, panel_ty) = tab_switch_motion(subtab);
+    let (panel_op, panel_tx) = directional_tab_motion(subtab, FilterSubTab::index, 16.0);
 
     view().flex_1().child(subtab_bar(ctrl)).child(
         scroll().flex_1().child(page_scroll_body(
             PAGE_MAX_WIDTH,
             view()
                 .gap(px(Space::SECTION))
+                .overflow_hidden()
                 .bind_opacity(&panel_op)
-                .bind_translate_y(&panel_ty)
+                .bind_translate_x(&panel_tx)
                 .child(when(
                     move || subtab.get() == FilterSubTab::Subscriptions,
                     move || subscriptions_panel(list_ctrl.clone()),
@@ -115,7 +116,7 @@ fn subtab_bar(ctrl: AppController) -> impl IntoElement {
                             .items_center()
                             .justify_center()
                             .bg(AdaptiveColor::TRANSPARENT)
-                            .transition_colors()
+                            .transition()
                             .duration(DURATION_FEEDBACK_MS)
                             .ease_bezier(0.16, 1.0, 0.3, 1.0)
                             .hover(move |s| {
@@ -127,6 +128,7 @@ fn subtab_bar(ctrl: AppController) -> impl IntoElement {
                                     }
                                 })
                             })
+                            .active(|s| s.scale(0.95).opacity(0.84))
                             .focus_visible(move |s| {
                                 s.ring(px(2.0))
                                     .ring_color(move || accent.get().tokens().primary)
@@ -364,8 +366,11 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                         let imp = import_ctrl.clone();
                         let add = add_ctrl.clone();
                         let sub = add_submit_ctrl.clone();
+                        let (op, ty) = reveal_on_mount(8.0, 200.0);
                         card()
                             .gap_3()
+                            .bind_opacity(&op)
+                            .bind_translate_y(&ty)
                             .child(
                                 view()
                                     .flex_row()
@@ -466,6 +471,8 @@ fn subscription_tile(
                 AdaptiveColor::TRANSPARENT
             }
         })
+        .transition_colors()
+        .duration(DURATION_STATE_MS)
         .child(
             view()
                 .flex_row()
@@ -949,8 +956,11 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                 .child(when(
                     move || show_preview.get(),
                     move || {
+                        let (op, ty) = reveal_on_mount(8.0, 200.0);
                         card()
                             .gap_2()
+                            .bind_opacity(&op)
+                            .bind_translate_y(&ty)
                             .child(
                                 text(move || language.get().resolve().generated_preview_title())
                                     .text_size(px(13.0))

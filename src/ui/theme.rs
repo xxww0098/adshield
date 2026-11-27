@@ -11,8 +11,11 @@ use nsh_core::{BoxShadow, Color, prelude::*};
 use crate::{
     state::ThemeAccent,
     ui::{
-        icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, glyph, glyph_reactive},
-        motion::{DURATION_FEEDBACK_MS, DURATION_STATE_MS},
+        icons::{ICON_CHEVRON_DOWN, glyph},
+        motion::{
+            DURATION_FEEDBACK_MS, DURATION_STATE_MS, animate_disclosure_layout, chevron_rotate,
+            reveal_on_mount,
+        },
     },
 };
 
@@ -130,42 +133,6 @@ pub fn toast_shadows() -> [BoxShadow; 2] {
             inset: false,
         },
     ]
-}
-
-/// Front-most notification card deep shadow when stacked.
-#[must_use]
-pub fn notif_front_shadows() -> [BoxShadow; 2] {
-    [
-        BoxShadow {
-            offset_x: px(0.0),
-            offset_y: px(18.0),
-            blur: px(40.0),
-            spread: px(0.0),
-            color: Color::from(rgba(0x11182718)),
-            inset: false,
-        },
-        BoxShadow {
-            offset_x: px(0.0),
-            offset_y: px(4.0),
-            blur: px(12.0),
-            spread: px(0.0),
-            color: Color::from(rgba(0x1118270E)),
-            inset: false,
-        },
-    ]
-}
-
-/// Subtle list-mode shadow when notifications are expanded so no shadow bleeds over the next card.
-#[must_use]
-pub fn notif_list_shadows() -> [BoxShadow; 1] {
-    [BoxShadow {
-        offset_x: px(0.0),
-        offset_y: px(2.0),
-        blur: px(8.0),
-        spread: px(0.0),
-        color: Color::from(rgba(0x1118270A)),
-        inset: false,
-    }]
 }
 
 /// Resolved Material You accent role tokens for a [`ThemeAccent`].
@@ -377,7 +344,7 @@ pub fn action_button(
                 s.bg(Palette::CARD_HOVER)
             }
         })
-        .active(|s| s.scale(0.97).opacity(0.82))
+        .active(|s| s.scale(0.95).opacity(0.84))
         .focus_visible(move |s| {
             s.ring(px(2.0))
                 .ring_color(move || accent.get().tokens().primary)
@@ -425,7 +392,7 @@ pub fn danger_action_button(
         .duration(DURATION_FEEDBACK_MS)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
         .hover(|s| s.opacity(0.88))
-        .active(|s| s.scale(0.97).opacity(0.80))
+        .active(|s| s.scale(0.95).opacity(0.80))
         .focus_visible(move |s| {
             s.ring(px(2.0))
                 .ring_color(move || accent.get().tokens().primary)
@@ -487,7 +454,7 @@ pub fn icon_action_button(
                 s.bg(Palette::CARD_HOVER)
             }
         })
-        .active(|s| s.scale(0.97).opacity(0.82))
+        .active(|s| s.scale(0.95).opacity(0.84))
         .focus_visible(move |s| {
             s.ring(px(2.0))
                 .ring_color(move || accent.get().tokens().primary)
@@ -596,7 +563,7 @@ pub fn connected_segment(
         })
         // Native shape + color morph: inner joints smoothly expand 10px -> 22px into a capsule.
         .transition_all()
-        .duration(DURATION_STATE_MS)
+        .duration(180.0)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
         .hover(move |s| {
             s.bg(move || {
@@ -607,7 +574,7 @@ pub fn connected_segment(
                 }
             })
         })
-        .active(|s| s.scale(0.97).opacity(0.86))
+        .active(|s| s.scale(0.96).opacity(0.86))
         .focus_visible(move |s| {
             s.ring(px(2.0))
                 .ring_color(move || accent.get().tokens().primary)
@@ -719,10 +686,13 @@ pub fn disclosure_button(
     expanded: Signal<bool>,
     accent: Signal<ThemeAccent>,
 ) -> impl IntoElement {
+    let chev_rot = chevron_rotate(expanded);
+
     button()
         .selected(move || expanded.get())
         .accessibility_label(Some(accessibility_label.into()))
         .on_press(move || {
+            animate_disclosure_layout();
             expanded.set(!expanded.get_untracked());
             haptic(Haptic::Selection);
         })
@@ -743,7 +713,7 @@ pub fn disclosure_button(
         .duration(DURATION_FEEDBACK_MS)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
         .hover(|s| s.bg(Palette::CARD_HOVER))
-        .active(|s| s.scale(0.99).opacity(0.88))
+        .active(|s| s.scale(0.985).opacity(0.90))
         .focus_visible(move |s| {
             s.ring(px(2.0))
                 .ring_color(move || accent.get().tokens().primary)
@@ -803,17 +773,13 @@ pub fn disclosure_button(
                         )
                     },
                 ))
-                .child(glyph_reactive(
-                    move || {
-                        if expanded.get() {
-                            ICON_CHEVRON_UP
-                        } else {
-                            ICON_CHEVRON_DOWN
-                        }
-                    },
-                    16.0,
-                    Palette::TEXT_MUTED,
-                )),
+                .child(
+                    view()
+                        .items_center()
+                        .justify_center()
+                        .bind_rotate(&chev_rot)
+                        .child(glyph(ICON_CHEVRON_DOWN, 16.0, Palette::TEXT_MUTED)),
+                ),
         )
 }
 
@@ -822,12 +788,15 @@ pub fn inline_field_error(error: Signal<Option<String>>) -> impl IntoElement {
     when(
         move || error.get().is_some(),
         move || {
+            let (op, ty) = reveal_on_mount(4.0, 150.0);
             view()
                 .flex_row()
                 .items_center()
                 .gap_1()
                 .px_1()
                 .role(AccessibilityRole::Alert)
+                .bind_opacity(&op)
+                .bind_translate_y(&ty)
                 .child(
                     text(move || error.get().unwrap_or_default())
                         .text_size(px(12.0))
@@ -851,6 +820,7 @@ pub fn card_error_banner(
         move || {
             let act_cb = on_action.clone();
             let dis_cb = on_dismiss.clone();
+            let (op, ty) = reveal_on_mount(6.0, 180.0);
             view()
                 .rounded(px(16.0))
                 .border_curve(BorderCurve::Continuous)
@@ -864,6 +834,8 @@ pub fn card_error_banner(
                 .justify_between()
                 .gap_2()
                 .role(AccessibilityRole::Alert)
+                .bind_opacity(&op)
+                .bind_translate_y(&ty)
                 .child(
                     view().flex_1().min_w(px(0.0)).child(
                         text(move || error.get().unwrap_or_default())
@@ -892,11 +864,16 @@ pub fn card_error_banner(
                                 .cursor_pointer()
                                 .w(px(28.0))
                                 .h(px(28.0))
+                                .hit_slop(EdgeInsets::all(px(8.0)))
                                 .rounded(px(10.0))
                                 .border_curve(BorderCurve::Continuous)
                                 .items_center()
                                 .justify_center()
+                                .transition()
+                                .duration(DURATION_FEEDBACK_MS)
+                                .ease_bezier(0.16, 1.0, 0.3, 1.0)
                                 .hover(|s| s.bg(Palette::CARD_HOVER))
+                                .active(|s| s.scale(0.92).opacity(0.80))
                                 .child(glyph(crate::ui::icons::ICON_CLOSE, 13.0, Palette::BLOCKED)),
                         ),
                 )
