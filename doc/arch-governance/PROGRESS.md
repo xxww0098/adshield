@@ -85,11 +85,11 @@ aabc554 fix(android): align JNIEnv and JObject lifetimes in mobile_platform
 
 ---
 
-## 5. Pending Confirmation Items (Tracked in [ADR.md](ADR.md))
+## 5. Resolved Decisions (Tracked in [ADR.md](ADR.md))
 
-1. **Android Dormant Kotlin VPN Bridge (`977` LOC)**: Delete or isolate `AdShieldVpnService.kt`, `AdShieldHostBridge.kt`, `AdShieldNative.kt` vs active `AdShieldVpnService.java` (`703` LOC).
-2. **`jni` Crate Version Alignment**: Align `"0.21"` (root `Cargo.toml`) vs `"0.22"` (`crates/adshield-ffi/Cargo.toml`).
-3. **Legacy `BUILTIN_PRESETS` in `crates/adshield-filter/src/presets.rs`**: Prune or retain empty `BUILTIN_PRESETS` / `FilterPreset` / `preset_by_id` metadata structures.
+1. **Android Kotlin VPN Bridge (`977` LOC)**: Resolved (Retained) — standalone `libadshield_ffi.so` Kotlin client matching `crates/adshield-ffi/src/jni_bridge.rs` alongside active NSH APK `AdShieldVpnService.java` (`703` LOC).
+2. **`jni` Crate Version Alignment**: Resolved (Retained dual `0.21.1` / `0.22.4`) — `nsh-platform-android 0.7.1` depends on `jni 0.21.1` while `adshield-ffi` uses `jni 0.22.4` (`with_env`).
+3. **`BUILTIN_PRESETS` in `crates/adshield-filter/src/presets.rs`**: Resolved (Retained) — public pure-BYOL empty sentinel asserted by `filter_compliance.rs`, `src/app_tests.rs`, and `tests/architecture_guards.rs`.
 
 ---
 
@@ -101,4 +101,4 @@ aabc554 fix(android): align JNIEnv and JObject lifetimes in mobile_platform
 | **Wave 2** | Core crates & `Cargo.toml` SSOT (`W2-A`..`W2-D` by `@core-eng`, verified `#15`, `#18`) | **Completed** | `5184dfa`, `d7eb9a3` |
 | **Wave 3** | `src/state/`, `control_plane/`, `system_proxy.rs`, `mobile_platform/` (`W3-A`..`W3-C` by `@app-eng`, verified `#22`, `#29`) | **Completed** | `516e0e5`, `a58d8fe` |
 | **Wave 4** | `src/i18n/`, `src/ui/` design system & logic isolation (`W4-A`..`W4-C` by `@ui-eng` + `@app-eng`, verified `#32`, `#38`) | **Completed** | `fedc489`, `b0ac12b` |
-| **Wave 5** | Enforceable architecture guards, CI hardening & governance finalization (`W5-A` by `@verifier` #41, docs by `@architect`) | **Completed** | Working tree (`tests/architecture_guards.rs`, `.github/workflows/ci.yml`, `doc/arch-governance/*`) |
+| **Wave 5** | Enforceable architecture guards, CI hardening & governance finalization (`W5-A` by `@verifier` #41, docs by `@architect`) | **Completed** | `f956ff6`, `a6057fe` |

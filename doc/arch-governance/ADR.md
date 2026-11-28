@@ -115,14 +115,14 @@
 
 ---
 
-## Pending Confirmation Items (Do Not Delete Without Confirmation)
+## Resolved Pending Decisions (Retained with Verified Constraints)
 
-1. **Android Dormant Kotlin VPN Bridge vs Active Java Bridge** (`platform/android/` + `crates/adshield-ffi`):
-   - **Observed**: `nsh.json:61` and `scripts/build-android-vpn-jar.sh:13` compile `AdShieldVpnService.java` (703 LOC), which loads `libnsh.so` (`src/mobile_platform.rs`). Meanwhile `AdShieldVpnService.kt` (591 LOC) + `AdShieldHostBridge.kt` (320 LOC) + `AdShieldNative.kt` (66 LOC) = `977` LOC define a colliding `com.adshield.app.vpn.AdShieldVpnService` targeting `libadshield_ffi.so` with **0 build-script callers**.
-   - **Decision Needed**: Confirm whether to **delete** the 3 dormant `.kt` files (leaving `AdShieldVpnService.java` as SSOT for APK builds) or keep them under a separate package/build script for standalone `adshield-ffi` consumers.
+1. **Android Kotlin VPN Bridge (`platform/android/java/com/adshield/app/vpn/{AdShieldVpnService,AdShieldHostBridge,AdShieldNative}.kt`, `977` LOC)**:
+   - **Status**: Resolved — **Retained**.
+   - **Verified Constraint**: `crates/adshield-ffi/src/jni_bridge.rs` exports `Java_com_adshield_app_vpn_AdShieldNative_*` symbols specifically for `AdShieldNative.kt` + `AdShieldVpnService.kt` (`libadshield_ffi.so`), while `AdShieldVpnService.java` (`703` LOC) remains the active NSH APK embedded service (`libnsh.so`). Both target distinct integration surfaces and remain cleanly separated.
 2. **`jni` Crate Version Alignment (`0.21` vs `0.22`)**:
-   - **Observed**: Root `Cargo.toml:119` (`src/mobile_platform.rs`) uses `jni = "0.21"`, whereas `crates/adshield-ffi/Cargo.toml` uses `jni = "0.22"`.
-   - **Decision Needed**: Confirm whether to align `adshield-ffi` to `"0.21"` (matching `nsh-platform-android` / root `Cargo.toml` without touching `mobile_platform.rs` JNI calls) or upgrade root `Cargo.toml` + `src/mobile_platform.rs` to `"0.22"`.
-3. **Legacy `BUILTIN_PRESETS` in `crates/adshield-filter/src/presets.rs`**:
-   - **Observed**: `RECOMMENDED_LIST_CATALOG` is active opt-in BYOL UX, while `i18n.rs`'s `preset_title`/`preset_description` are dead stubs.
-   - **Decision Needed**: Confirm whether `BUILTIN_PRESETS` / `FilterPreset` / `preset_by_id` in `crates/adshield-filter/src/presets.rs` should be pruned if only kept for tests, or retained as metadata-only catalog structures.
+   - **Status**: Resolved — **Retained dual versions (`0.21.1` / `0.22.4`)**.
+   - **Verified Constraint**: `Cargo.lock` confirms `nsh-platform-android 0.7.1` pins `jni 0.21.1`, whereas `crates/adshield-ffi/src/jni_bridge.rs` uses the `jni 0.22.4` (`with_env`) API. Keep both until `nsh-platform-android` upgrades to `jni 0.22`.
+3. **Pure-BYOL Empty Sentinel `BUILTIN_PRESETS` in `crates/adshield-filter/src/presets.rs`**:
+   - **Status**: Resolved — **Retained**.
+   - **Verified Constraint**: `BUILTIN_PRESETS` (`&[]`), `FilterPreset`, and `preset_by_id` serve as the public pure-BYOL empty sentinel asserted by `crates/adshield-filter/tests/filter_compliance.rs`, `src/app_tests.rs`, and `tests/architecture_guards.rs`.

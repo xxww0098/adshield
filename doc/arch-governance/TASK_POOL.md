@@ -86,9 +86,9 @@
 
 ---
 
-## Deferred / Pending Confirmation Backlog (Tracked in [ADR.md](ADR.md))
+## Resolved Decisions & Future Phase Scope (Tracked in [ADR.md](ADR.md))
 
-- `[ ]` **Pending #1**: Delete or isolate dormant Android Kotlin bridge (`AdShieldVpnService.kt` + `AdShieldHostBridge.kt` + `AdShieldNative.kt`, `977` LOC) vs active `AdShieldVpnService.java` (`703` LOC).
-- `[ ]` **Pending #2**: Align `jni` version (`"0.21"` root vs `"0.22"` `crates/adshield-ffi`).
-- `[ ]` **Pending #3**: Prune or retain `BUILTIN_PRESETS` / `preset_by_id` in `crates/adshield-filter/src/presets.rs`.
+- `[x]` **Pending #1 (Resolved — Retained)**: Retain Android Kotlin bridge (`AdShieldVpnService.kt` + `AdShieldHostBridge.kt` + `AdShieldNative.kt`, `977` LOC) as the standalone `libadshield_ffi.so` client matching `crates/adshield-ffi/src/jni_bridge.rs`, alongside active `AdShieldVpnService.java` (`703` LOC) for NSH APK builds.
+- `[x]` **Pending #2 (Resolved — Retained)**: Keep `jni 0.21.1` (required by `nsh-platform-android 0.7.1`) and `jni 0.22.4` (`crates/adshield-ffi` `with_env` API) until `nsh-platform-android` upgrades to `jni 0.22`.
+- `[x]` **Pending #3 (Resolved — Retained)**: Retain `BUILTIN_PRESETS` / `FilterPreset` / `preset_by_id` in `crates/adshield-filter/src/presets.rs` as the public pure-BYOL empty sentinel asserted by `filter_compliance.rs`, `src/app_tests.rs`, and `tests/architecture_guards.rs`.
 - `[ ]` **Phase 4 Scope**: Wire `platform/macos/NetworkExtension/AdShieldTransparentProxyProvider.swift:314-355` dynamic NE rules via `adshield-netext-ffi` C-ABI.
