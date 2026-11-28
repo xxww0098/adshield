@@ -1543,7 +1543,14 @@ impl AppController {
         drop(fetched);
 
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        self.sync_desktop_proxy_rules();
+        {
+            self.sync_desktop_proxy_rules();
+            if let Some(desc) = self.stage_desktop_snapshot()
+                && let Err(err) = self.control_plane.borrow_mut().reload_snapshot(&desc)
+            {
+                tracing::warn!(error = %err, "Failed reloading control-plane snapshot");
+            }
+        }
     }
 
     /// Compiles active BYOL subscriptions and custom user rules into a full 23-bit
@@ -1573,10 +1580,9 @@ impl AppController {
 
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     fn sync_desktop_proxy_rules(&self) {
-        if let Some(srv) = self.http_proxy_server.borrow().as_ref() {
-            srv.set_rules(self.build_desktop_http_rule_index());
-            srv.set_config(self.build_service_config());
-        }
+        let rules = self.build_desktop_http_rule_index();
+        let cfg = self.build_service_config();
+        self.control_plane.borrow_mut().set_http_rules(rules, &cfg);
     }
 
     pub(super) fn push_safari_rules_sync(&self, engine: &FilterEngine) {

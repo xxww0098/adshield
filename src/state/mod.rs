@@ -1,8 +1,6 @@
 //! Reactive application state, persistent configuration (`nsh_core::storage::Storage`),
 //! and live integration with [`adshield_filter::FilterEngine`] and [`adshield_dns::DnsResolver`].
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::net::SocketAddr;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -15,12 +13,8 @@ use adshield_dns::{
     QueryLogEntry, QueryOutcome, ResolverConfig, TrafficStats, UPSTREAM_PRESETS,
     upstream_preset_by_id,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use adshield_dns::LocalDnsServer;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-use adshield_proto::DEFAULT_SYSTEM_PROXY_PORT;
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-use adshield_proxy::{DesktopProxyServer, HttpRuleIndex};
+use adshield_proxy::HttpRuleIndex;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use adshield_tls::{
     RootCaMaterial, SslExclusionPolicy, TlsMitmEngine, ca::DEFAULT_INTERMEDIATE_CA_TTL,
@@ -758,14 +752,7 @@ pub struct AppController {
     battery_recheck_timer: Rc<RefCell<Option<Spawned<()>>>>,
     last_toast_tick: Rc<Cell<Option<Instant>>>,
     last_status_notif_sig: Rc<RefCell<Option<MobileStatusNotifSignature>>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    local_server: Rc<RefCell<Option<LocalDnsServer>>>,
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    http_proxy_server: Rc<RefCell<Option<DesktopProxyServer>>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    starting_proxy: Rc<Cell<bool>>,
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    system_proxy_seq: Rc<Cell<u64>>,
+    control_plane: Rc<RefCell<Box<dyn crate::control_plane::ControlPlaneBackend>>>,
     #[cfg(not(target_arch = "wasm32"))]
     proxy_watcher_stop: Rc<RefCell<Option<tokio::sync::watch::Sender<bool>>>>,
     toggle_seq: Rc<Cell<u64>>,
@@ -893,6 +880,17 @@ impl AppController {
             "AdShield controller initialized"
         );
 
+        #[cfg(not(target_arch = "wasm32"))]
+        let headless = crate::system_proxy::is_headless_fake();
+        #[cfg(target_arch = "wasm32")]
+        let headless = false;
+        let is_mobile = platform.is_ios || platform.is_android;
+        let control_plane = Rc::new(RefCell::new(crate::control_plane::create_backend(
+            platform.is_desktop,
+            is_mobile,
+            headless,
+        )));
+
         let controller = Self {
             active_tab: signal(AppTab::Protection),
             filter_subtab: signal(FilterSubTab::Subscriptions),
@@ -1016,14 +1014,7 @@ impl AppController {
             battery_recheck_timer: Rc::new(RefCell::new(None)),
             last_toast_tick: Rc::new(Cell::new(None)),
             last_status_notif_sig: Rc::new(RefCell::new(None)),
-            #[cfg(not(target_arch = "wasm32"))]
-            local_server: Rc::new(RefCell::new(None)),
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            http_proxy_server: Rc::new(RefCell::new(None)),
-            #[cfg(not(target_arch = "wasm32"))]
-            starting_proxy: Rc::new(Cell::new(false)),
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            system_proxy_seq: Rc::new(Cell::new(0)),
+            control_plane,
             #[cfg(not(target_arch = "wasm32"))]
             proxy_watcher_stop: Rc::new(RefCell::new(None)),
             toggle_seq: Rc::new(Cell::new(0)),
@@ -1079,13 +1070,10 @@ impl AppController {
             *controller.proxy_watcher_stop.borrow_mut() = Some(stop_tx);
             let mut events_rx = controller.resolver.subscribe_query_events();
             let watch_ctrl = controller.clone();
-            let install_signal_hook = controller.platform.is_desktop;
             drop(spawn(async move {
                 // Install the termination restore hook inside NSH's active Tokio runtime so it
                 // reuses the shared runtime without spawning an extra OS thread or runtime.
-                if install_signal_hook {
-                    crate::system_proxy::install_exit_restore_handler();
-                }
+                watch_ctrl.control_plane.borrow().install_exit_hooks();
                 const FOREGROUND_COALESCE: Duration = Duration::from_millis(120);
                 const BACKGROUND_COALESCE: Duration = Duration::from_secs(2);
                 let mut last_fg_refresh: Option<tokio::time::Instant> = None;
@@ -1187,10 +1175,7 @@ impl AppController {
                 }
             }));
 
-            let is_desktop_cleanup = controller.platform.is_desktop;
-            let server_cleanup = controller.local_server.clone();
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            let http_cleanup = controller.http_proxy_server.clone();
+            let cp_cleanup = controller.control_plane.clone();
             let watcher_cleanup = controller.proxy_watcher_stop.clone();
             let toast_timer_cleanup = controller.toast_timer.clone();
             let toast_exit_cleanup = controller.toast_exit_timer.clone();
@@ -1204,12 +1189,7 @@ impl AppController {
                 if let Some(stop_tx) = watcher_cleanup.borrow_mut().take() {
                     let _ = stop_tx.send(true);
                 }
-                let _ = server_cleanup.borrow_mut().take();
-                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-                let _ = http_cleanup.borrow_mut().take();
-                if is_desktop_cleanup {
-                    crate::system_proxy::restore_system_proxy();
-                }
+                let _ = cp_cleanup.borrow_mut().stop();
             });
 
             if let Some(mut vpn_rx) = crate::mobile_platform::subscribe_android_vpn_state() {
@@ -1348,15 +1328,7 @@ impl AppController {
     /// Returns the preferred data-plane [`adshield_proto::RuntimeTier`] for the current host.
     #[must_use]
     pub fn runtime_tier(&self) -> adshield_proto::RuntimeTier {
-        #[cfg(not(target_arch = "wasm32"))]
-        let headless = crate::system_proxy::is_headless_fake();
-        #[cfg(target_arch = "wasm32")]
-        let headless = false;
-        crate::control_plane::detect_preferred_tier(
-            self.platform.is_desktop,
-            self.is_mobile(),
-            headless,
-        )
+        self.control_plane.borrow().tier()
     }
 
     /// Snapshots the live reactive controller state into the unified [`adshield_proto::ServiceConfig`]

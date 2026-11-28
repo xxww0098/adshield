@@ -178,8 +178,8 @@ impl AppController {
                     std::iter::empty(),
                 ));
             let cfg = self.build_service_config();
-            if let Some(proxy) = self.http_proxy_server.borrow().as_ref() {
-                proxy.set_config(cfg);
+            if let Err(err) = self.control_plane.borrow_mut().apply_config(&cfg) {
+                tracing::warn!(error = %err, "Control-plane backend rejected service config");
             }
         }
     }
@@ -720,65 +720,55 @@ impl AppController {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if self.local_server.borrow().is_some() {
-                let server = self.local_server.borrow_mut().take();
-                self.local_proxy_addr.set(None);
-                self.proxy_error.set(None);
-                if let Some(srv) = server {
-                    drop(self.spawn_root(async move {
-                        srv.stop().await;
-                    }));
-                }
-                if from_shell {
-                    self.show_status_toast(self.lang_untracked().notice_proxy_stopped());
-                }
-                return;
-            }
-
-            if self.starting_proxy.get() {
-                return;
-            }
-            if !self.privacy_consent_accepted.get_untracked() {
+            if self.local_proxy_addr.get_untracked().is_none()
+                && !self.privacy_consent_accepted.get_untracked()
+            {
                 self.pending_consent_action
                     .set(Some(ConsentPendingAction::StartLocalProxy { from_shell }));
                 self.show_privacy_consent_modal.set(true);
                 self.show_main_window();
                 return;
             }
-            self.starting_proxy.set(true);
-            self.proxy_error.set(None);
-            let lang = self.lang_untracked();
-            let progress_id = self.show_progress_toast(lang.toast_starting_proxy());
 
-            let ctrl = self.clone();
-            let resolver = Arc::clone(&self.resolver);
-            drop(self.spawn_root(async move {
-                let result = LocalDnsServer::start(
-                    SocketAddr::from(([127, 0, 0, 1], 0)),
-                    Arc::clone(&resolver),
-                )
-                .await;
-                ctrl.starting_proxy.set(false);
-                match result {
-                    Ok(server) => {
-                        let addr = server.local_addr().to_string();
-                        *ctrl.local_server.borrow_mut() = Some(server);
-                        ctrl.local_proxy_addr.set(Some(addr.clone()));
-                        ctrl.proxy_error.set(None);
-                        let msg = ctrl.lang_untracked().notice_proxy_listening(&addr);
-                        let dur = status_toast_duration_ms(&msg);
-                        ctrl.morph_toast(progress_id, msg, ToastKind::Status, dur, true);
-                    }
-                    Err(err) => {
-                        tracing::error!(error = %err, "Failed to start local UDP DNS proxy");
-                        ctrl.dismiss_toast_by_id(progress_id);
-                        ctrl.proxy_error.set(Some(
-                            ctrl.lang_untracked()
-                                .notice_proxy_start_failed(&err.to_string()),
-                        ));
+            let action = self
+                .control_plane
+                .borrow_mut()
+                .prepare_local_dns_toggle(Arc::clone(&self.resolver));
+            match action {
+                crate::control_plane::LocalDnsToggleAction::Unsupported
+                | crate::control_plane::LocalDnsToggleAction::Busy => {}
+                crate::control_plane::LocalDnsToggleAction::Stopped(stop_fut) => {
+                    self.local_proxy_addr.set(None);
+                    self.proxy_error.set(None);
+                    drop(self.spawn_root(stop_fut));
+                    if from_shell {
+                        self.show_status_toast(self.lang_untracked().notice_proxy_stopped());
                     }
                 }
-            }));
+                crate::control_plane::LocalDnsToggleAction::Starting(start_fut) => {
+                    self.proxy_error.set(None);
+                    let lang = self.lang_untracked();
+                    let progress_id = self.show_progress_toast(lang.toast_starting_proxy());
+                    let ctrl = self.clone();
+                    drop(self.spawn_root(async move {
+                        match start_fut.await {
+                            Ok(addr) => {
+                                ctrl.local_proxy_addr.set(Some(addr.clone()));
+                                ctrl.proxy_error.set(None);
+                                let msg = ctrl.lang_untracked().notice_proxy_listening(&addr);
+                                let dur = status_toast_duration_ms(&msg);
+                                ctrl.morph_toast(progress_id, msg, ToastKind::Status, dur, true);
+                            }
+                            Err(err) => {
+                                ctrl.dismiss_toast_by_id(progress_id);
+                                ctrl.proxy_error.set(Some(
+                                    ctrl.lang_untracked().notice_proxy_start_failed(&err),
+                                ));
+                            }
+                        }
+                    }));
+                }
+            }
         }
     }
 
@@ -791,8 +781,8 @@ impl AppController {
     }
 
     /// Starts or stops AdShield's built-in mixed HTTP/1.1 Keep-Alive, HTTP/2, HTTPS `CONNECT`,
-    /// and SOCKS5 filtering proxy (`adshield-proxy::DesktopProxyServer`), applying or cleanly
-    /// restoring OS system proxy settings on desktop platforms.
+    /// and SOCKS5 filtering proxy (`adshield-proxy::DesktopProxyServer`) via the active
+    /// [`ControlPlaneBackend`](crate::control_plane::ControlPlaneBackend).
     pub fn sync_desktop_system_proxy(&self, enable: bool) {
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         {
@@ -803,178 +793,41 @@ impl AppController {
             if !self.platform.is_desktop {
                 return;
             }
-            let seq = self.system_proxy_seq.get().wrapping_add(1);
-            self.system_proxy_seq.set(seq);
-
             if !enable {
-                let server = self.http_proxy_server.borrow_mut().take();
                 self.system_proxy_addr.set(None);
                 self.system_proxy_active.set(false);
                 self.chained_upstream_proxy.set(None);
                 self.system_proxy_error.set(None);
-                if let Some(srv) = server {
-                    drop(self.spawn_root(async move {
-                        srv.stop().await;
-                    }));
-                }
-                if crate::system_proxy::is_headless_fake() {
-                    crate::system_proxy::restore_system_proxy();
-                } else {
-                    drop(self.spawn_root(async move {
-                        let _ =
-                            tokio::task::spawn_blocking(crate::system_proxy::restore_system_proxy)
-                                .await;
-                    }));
-                }
-                return;
             }
-
-            let ctrl = self.clone();
-            let resolver = Arc::clone(&self.resolver);
-            let tls_engine = Arc::clone(&self.tls_mitm_engine);
-            let service_cfg = self.build_service_config();
-            let http_rules = self.build_desktop_http_rule_index();
-            drop(self.spawn_root(async move {
-                let (port, addr_str, newly_started) =
-                    if let Some(existing) = ctrl.http_proxy_server.borrow().as_ref() {
-                        existing.set_config(service_cfg);
-                        existing.set_rules(http_rules);
-                        let a = existing.local_addr();
-                        (a.port(), a.to_string(), None)
-                    } else {
-                        let start_res = if crate::system_proxy::is_headless_fake() {
-                            DesktopProxyServer::start(
-                                SocketAddr::from(([127, 0, 0, 1], 0)),
-                                Arc::clone(&resolver),
-                                Arc::clone(&tls_engine),
-                                service_cfg,
-                                http_rules,
-                                None,
-                            )
-                            .await
-                        } else {
-                            match DesktopProxyServer::start(
-                                SocketAddr::from(([127, 0, 0, 1], DEFAULT_SYSTEM_PROXY_PORT)),
-                                Arc::clone(&resolver),
-                                Arc::clone(&tls_engine),
-                                service_cfg.clone(),
-                                Arc::clone(&http_rules),
-                                None,
-                            )
-                            .await
-                            {
-                                Ok(srv) => Ok(srv),
-                                Err(_) => {
-                                    DesktopProxyServer::start(
-                                        SocketAddr::from(([127, 0, 0, 1], 0)),
-                                        Arc::clone(&resolver),
-                                        Arc::clone(&tls_engine),
-                                        service_cfg,
-                                        http_rules,
-                                        None,
-                                    )
-                                    .await
-                                }
-                            }
-                        };
-
-                        match start_res {
-                            Ok(srv) => {
-                                let a = srv.local_addr();
-                                (a.port(), a.to_string(), Some(srv))
-                            }
-                            Err(err) => {
-                                tracing::error!(error = %err, "Failed to bind desktop HTTP/SOCKS filter proxy");
-                                if ctrl.system_proxy_seq.get() == seq {
-                                    let lang = ctrl.lang_untracked();
-                                    ctrl.system_proxy_active.set(false);
-                                    ctrl.system_proxy_error.set(Some(
-                                        lang.notice_system_proxy_failed(
-                                            "127.0.0.1",
-                                            &err.to_string(),
-                                        ),
-                                    ));
-                                }
-                                return;
-                            }
+            let sync_fut = self.control_plane.borrow_mut().prepare_proxy_sync(
+                enable,
+                Arc::clone(&self.resolver),
+                Arc::clone(&self.tls_mitm_engine),
+                self.build_service_config(),
+                self.build_desktop_http_rule_index(),
+            );
+            if let Some(fut) = sync_fut {
+                let ctrl = self.clone();
+                drop(self.spawn_root(async move {
+                    match fut.await {
+                        Some(Ok(status)) => {
+                            ctrl.system_proxy_addr.set(status.local_proxy_addr);
+                            ctrl.system_proxy_active.set(status.running);
+                            ctrl.chained_upstream_proxy
+                                .set(status.chained_upstream_proxy);
+                            ctrl.system_proxy_error.set(None);
                         }
-                    };
-
-                if ctrl.system_proxy_seq.get() != seq {
-                    if let Some(srv) = newly_started {
-                        srv.stop().await;
-                    }
-                    return;
-                }
-                if let Some(srv) = newly_started {
-                    *ctrl.http_proxy_server.borrow_mut() = Some(srv);
-                }
-                ctrl.system_proxy_addr.set(Some(addr_str.clone()));
-
-                let setter = ctrl
-                    .http_proxy_server
-                    .borrow()
-                    .as_ref()
-                    .map(DesktopProxyServer::upstream_setter);
-
-                let activation_res = if crate::system_proxy::is_headless_fake() {
-                    crate::system_proxy::enable_system_proxy(port, |up| {
-                        if let Some(set_up) = setter {
-                            set_up(up);
+                        Some(Err((addr_str, err))) => {
+                            ctrl.system_proxy_active.set(false);
+                            ctrl.chained_upstream_proxy.set(None);
+                            let lang = ctrl.lang_untracked();
+                            ctrl.system_proxy_error
+                                .set(Some(lang.notice_system_proxy_failed(&addr_str, &err)));
                         }
-                    })
-                } else {
-                    tokio::task::spawn_blocking(move || {
-                        crate::system_proxy::enable_system_proxy(port, |up| {
-                            if let Some(set_up) = setter {
-                                set_up(up);
-                            }
-                        })
-                    })
-                    .await
-                    .unwrap_or_else(|_| Err("system proxy worker aborted".to_owned()))
-                };
-
-                if ctrl.system_proxy_seq.get() != seq {
-                    if activation_res.is_ok() {
-                        if crate::system_proxy::is_headless_fake() {
-                            crate::system_proxy::restore_system_proxy();
-                        } else {
-                            let _ = tokio::task::spawn_blocking(
-                                crate::system_proxy::restore_system_proxy,
-                            )
-                            .await;
-                        }
+                        None => {}
                     }
-                    return;
-                }
-
-                match activation_res {
-                    Ok(activation) => {
-                        tracing::debug!(
-                            os_configured = activation.os_configured,
-                            has_chained_upstream = activation.chained_upstream.is_some(),
-                            "Desktop system proxy synchronized"
-                        );
-                        ctrl.system_proxy_active.set(activation.os_configured);
-                        ctrl.chained_upstream_proxy.set(
-                            activation
-                                .chained_upstream
-                                .as_ref()
-                                .map(adshield_proto::UpstreamProxy::display_addr),
-                        );
-                        ctrl.system_proxy_error.set(None);
-                    }
-                    Err(err) => {
-                        tracing::warn!(error = %err, "Failed to activate desktop OS system proxy");
-                        ctrl.system_proxy_active.set(false);
-                        ctrl.chained_upstream_proxy.set(None);
-                        let lang = ctrl.lang_untracked();
-                        ctrl.system_proxy_error
-                            .set(Some(lang.notice_system_proxy_failed(&addr_str, &err)));
-                    }
-                }
-            }));
+                }));
+            }
         }
     }
 

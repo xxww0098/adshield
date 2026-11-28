@@ -158,29 +158,6 @@ impl FakeDnsPool {
     }
 }
 
-/// Checks whether the current desktop host exposes a user-space TUN device surface.
-#[must_use]
-pub fn has_desktop_tun_device() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        std::path::Path::new("/dev/net/tun").exists()
-    }
-    #[cfg(target_os = "macos")]
-    {
-        // macOS always ships kernel `utun` sockets (requiring root / NetworkExtension privilege).
-        true
-    }
-    #[cfg(target_os = "windows")]
-    {
-        // Wintun DLL can be loaded dynamically when elevated on Windows.
-        true
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        false
-    }
-}
-
 /// Tier 2 Desktop TUN control-plane backend (`smoltcp` / user-space TUN foundation).
 #[derive(Debug)]
 pub struct DesktopTunBackend {

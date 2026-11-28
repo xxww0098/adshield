@@ -1,9 +1,14 @@
 //! macOS Tier 1 (`NETransparentProxyProvider` System Extension + `SMAppService` Helper)
 //! eligibility probe, `SCDynamicStore` DNS query helper, and control-plane backend adapter.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
+
 use adshield_proto::{ControlError, RuntimeStatus, RuntimeTier, ServiceConfig, SnapshotDescriptor};
 
 use crate::control_plane::ControlPlaneBackend;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::control_plane::{LocalDnsSlot, LocalDnsToggleAction};
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
@@ -61,6 +66,8 @@ pub fn query_macos_system_dns_servers() -> Vec<String> {
 #[derive(Debug)]
 pub struct MacOsNetExtBackend {
     status: RuntimeStatus,
+    #[cfg(not(target_arch = "wasm32"))]
+    local_dns: LocalDnsSlot,
 }
 
 impl Default for MacOsNetExtBackend {
@@ -75,6 +82,8 @@ impl MacOsNetExtBackend {
     pub const fn new() -> Self {
         Self {
             status: RuntimeStatus::idle(RuntimeTier::MacOsNetExt),
+            #[cfg(not(target_arch = "wasm32"))]
+            local_dns: LocalDnsSlot::new(),
         }
     }
 }
@@ -85,7 +94,16 @@ impl ControlPlaneBackend for MacOsNetExtBackend {
     }
 
     fn status(&self) -> RuntimeStatus {
-        self.status.clone()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut st = self.status.clone();
+            st.local_dns_addr = self.local_dns.addr();
+            st
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.status.clone()
+        }
     }
 
     fn apply_config(&mut self, cfg: &ServiceConfig) -> Result<RuntimeStatus, ControlError> {
@@ -112,8 +130,18 @@ impl ControlPlaneBackend for MacOsNetExtBackend {
     }
 
     fn stop(&mut self) -> Result<(), ControlError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.local_dns.stop();
         self.status.running = false;
         self.status.https_mitm_active = false;
         Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_local_dns_toggle(
+        &mut self,
+        resolver: Arc<adshield_dns::DnsResolver>,
+    ) -> LocalDnsToggleAction {
+        self.local_dns.prepare_toggle(resolver)
     }
 }

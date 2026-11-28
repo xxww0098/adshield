@@ -769,6 +769,35 @@ fn enable_macos_system_proxy(
 }
 
 #[cfg(target_os = "macos")]
+fn restore_macos_protocol_proxy(
+    svc: &str,
+    adshield_port: u16,
+    orig: &ProxyEndpoint,
+    current: Option<&ProxyEndpoint>,
+    set_flag: &str,
+    state_flag: &str,
+    label: &str,
+) {
+    // Only restore each protocol if it STILL points to AdShield's port, so manual user
+    // changes made in another app or System Settings while AdShield ran are never overwritten.
+    if current.is_some_and(|c| !c.points_to_local_port(adshield_port)) {
+        return;
+    }
+    if orig.enabled && is_valid_proxy_endpoint(&orig.host, orig.port) {
+        let port = orig.port.to_string();
+        let _ = run_networksetup(&[set_flag, svc, &orig.host, &port]);
+    } else {
+        if orig.enabled {
+            tracing::warn!(
+                protocol = label,
+                "Skipping invalid restored proxy endpoint; turning off"
+            );
+        }
+        let _ = run_networksetup(&[state_flag, svc, "off"]);
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn restore_macos_system_proxy() {
     let backup_path = backup_file_path();
     let backup = active_backup()
@@ -793,55 +822,33 @@ fn restore_macos_system_proxy() {
             continue;
         }
         let current = snapshot_service(svc).ok();
-
-        // Only restore each protocol if it STILL points to AdShield's port, so manual user
-        // changes made in another app or System Settings while AdShield ran are never overwritten.
-        let restore_web = current
-            .as_ref()
-            .is_none_or(|c| c.web.points_to_local_port(backup.adshield_port));
-        if restore_web {
-            if orig.web.enabled && is_valid_proxy_endpoint(&orig.web.host, orig.web.port) {
-                let p = orig.web.port.to_string();
-                let _ = run_networksetup(&["-setwebproxy", svc, &orig.web.host, &p]);
-            } else {
-                if orig.web.enabled {
-                    tracing::warn!("Skipping invalid restored HTTP proxy endpoint; turning off");
-                }
-                let _ = run_networksetup(&["-setwebproxystate", svc, "off"]);
-            }
-        }
-
-        let restore_secure = current
-            .as_ref()
-            .is_none_or(|c| c.secure_web.points_to_local_port(backup.adshield_port));
-        if restore_secure {
-            if orig.secure_web.enabled
-                && is_valid_proxy_endpoint(&orig.secure_web.host, orig.secure_web.port)
-            {
-                let p = orig.secure_web.port.to_string();
-                let _ = run_networksetup(&["-setsecurewebproxy", svc, &orig.secure_web.host, &p]);
-            } else {
-                if orig.secure_web.enabled {
-                    tracing::warn!("Skipping invalid restored HTTPS proxy endpoint; turning off");
-                }
-                let _ = run_networksetup(&["-setsecurewebproxystate", svc, "off"]);
-            }
-        }
-
-        let restore_socks = current
-            .as_ref()
-            .is_none_or(|c| c.socks.points_to_local_port(backup.adshield_port));
-        if restore_socks {
-            if orig.socks.enabled && is_valid_proxy_endpoint(&orig.socks.host, orig.socks.port) {
-                let p = orig.socks.port.to_string();
-                let _ = run_networksetup(&["-setsocksfirewallproxy", svc, &orig.socks.host, &p]);
-            } else {
-                if orig.socks.enabled {
-                    tracing::warn!("Skipping invalid restored SOCKS proxy endpoint; turning off");
-                }
-                let _ = run_networksetup(&["-setsocksfirewallproxystate", svc, "off"]);
-            }
-        }
+        restore_macos_protocol_proxy(
+            svc,
+            backup.adshield_port,
+            &orig.web,
+            current.as_ref().map(|c| &c.web),
+            "-setwebproxy",
+            "-setwebproxystate",
+            "HTTP",
+        );
+        restore_macos_protocol_proxy(
+            svc,
+            backup.adshield_port,
+            &orig.secure_web,
+            current.as_ref().map(|c| &c.secure_web),
+            "-setsecurewebproxy",
+            "-setsecurewebproxystate",
+            "HTTPS",
+        );
+        restore_macos_protocol_proxy(
+            svc,
+            backup.adshield_port,
+            &orig.socks,
+            current.as_ref().map(|c| &c.socks),
+            "-setsocksfirewallproxy",
+            "-setsocksfirewallproxystate",
+            "SOCKS",
+        );
     }
 
     if let Some(ref path) = backup_path {

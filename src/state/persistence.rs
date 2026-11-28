@@ -406,7 +406,7 @@ impl AppController {
     #[must_use]
     pub fn stage_desktop_snapshot(&self) -> Option<adshield_proto::SnapshotDescriptor> {
         let flm = self.flm.as_ref()?;
-        if crate::system_proxy::is_headless_fake() {
+        if cfg!(test) || crate::system_proxy::is_headless_fake() {
             return flm.compile_snapshot_bytes().ok().map(|(_, desc)| desc);
         }
         let db_path = adshield_flm::default_desktop_db_path()?;
