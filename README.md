@@ -4,11 +4,12 @@
   <h1>AdShield</h1>
 
   <p>
-    <strong>Native, On-Device Encrypted DNS &amp; Privacy Firewall + Safari Content Blocker</strong><br />
-    Zero JS VM · Zero Root CA · Pure Rust + <a href="https://nsh.dev">Native Shell (NSH)</a>
+    <strong>Native, On-Device Encrypted DNS &amp; Privacy Firewall + Safari &amp; Browser Companion</strong><br />
+    Zero JS VM · Zero-Cert Default · Pure Rust + <a href="https://nsh.dev">Native Shell (NSH)</a>
   </p>
 
   <p>
+    <a href="https://github.com/xxww0098/adshield/releases"><img src="https://img.shields.io/github/v/release/xxww0098/adshield?color=0A7AFF&label=Release" alt="Latest Release" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache-2.0" /></a>
     <img src="https://img.shields.io/badge/Rust-2024_Edition-DEA584?logo=rust&logoColor=white" alt="Rust Edition 2024" />
     <a href="https://nsh.dev"><img src="https://img.shields.io/badge/UI-Native_Shell_(NSH)_0.7-0A7AFF" alt="Native Shell 0.7" /></a>
@@ -17,7 +18,7 @@
   </p>
 
   <p>
-    <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
+    <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="./CHANGELOG.md">Changelog</a>
   </p>
 
   <p>
@@ -34,22 +35,23 @@
 
 ---
 
-**AdShield** is an open-source, all-platform **encrypted DNS privacy firewall, tracker blocker, and Safari Content Blocker** written in **100% safe-first Rust** on top of **[Native Shell (NSH)](https://nsh.dev)**. It unifies a mobile-memory-disciplined DNS/HTTP filter engine, encrypted DNS-over-HTTPS / DNS-over-TLS resolvers, a zero-certificate desktop filtering proxy, and OS-native system integrations inside a single shared codebase—rendering directly to native platform widgets with **zero JavaScript VM, zero Electron/WebView bloat, and zero cloud telemetry**.
+**AdShield** is an open-source, all-platform **encrypted DNS privacy firewall, tracker blocker, and browser/Safari companion** written in **100% safe-first Rust** on top of **[Native Shell (NSH)](https://nsh.dev)**. It unifies a mobile-memory-disciplined multi-syntax filter engine, encrypted **DoH / DoT / DoQ / DNSCrypt / `sdns://`** DNS resolvers, a zero-certificate-by-default desktop filtering proxy, macOS native `NETransparentProxyProvider` + isolated-world extension companions, and OS-native integrations inside a single workspace—rendering directly to native platform widgets with **zero JavaScript VM, zero Electron/WebView bloat, and zero cloud telemetry**.
 
 ---
 
 ## Highlights
 
 - **True Native UI Across 8 Targets (Zero JS VM)** — Built with `nsh-core` and `nsh-base`, compiling a single Rust UI tree to **iOS (UIKit)**, **Android (Native Views)**, **macOS (AppKit)**, **Windows (Win32)**, **Linux (GTK)**, **Web (WebAssembly)**, **GPUI**, and **Terminal (TUI)**.
-- **Zero-Certificate Desktop Protection & Fail-Closed Proxy Chaining** — Runs a local mixed **HTTP / HTTPS `CONNECT` / SOCKS5 filtering proxy** (`127.0.0.1:17890`) alongside a **Local UDP DNS Proxy** (`127.0.0.1:5353`):
-  - Filters tracker hostnames and plain-HTTP URL paths **without TLS MITM or installing root CA certificates**.
-  - On macOS, automatically snapshots active `networksetup` services into an app-private (`0o600`) backup file, **chains allowed traffic through an existing local HTTP proxy with fail-closed behavior** (never silently bypassing to direct TCP if a configured upstream proxy is unavailable), and restores exact prior OS proxy settings on pause, quit, or crash recovery.
-- **Memory-Disciplined Mobile Privacy Firewalls** — Engineered for mobile OS constraints and privacy compliance:
-  - **iOS**: `NEPacketTunnelProvider` local encrypted DNS firewall with slim rule compilation (`< 15 MiB` extension RAM ceiling, in-memory query logging disabled in the headless tunnel), WebKit-safe 4-tier **Safari Content Blocker** (`SFContentBlockerManager`), and VPN-slot-free `.mobileconfig` encrypted DNS profiles.
-  - **Android**: Non-root `android.net.VpnService` dual-stack IPv4/IPv6 TUN (`10.111.222.1/24`, `fd66::1/126`) with per-app split-tunnel bypass (`addDisallowedApplication`), `VISIBILITY_SECRET` private notifications, and a panic-safe JNI 0.22 bridge.
-- **Multi-Syntax Filter Engine & CNAME Uncloaking** — Compiles standard DNS blocklists (`||domain^`, `@@` exceptions), **`/etc/hosts`**, **wildcards**, **Regex**, and **domain rulesets** (`DOMAIN` / `DOMAIN-SUFFIX` / `DOMAIN-KEYWORD`) into a compact reversed-label domain trie. Supports `$important`, `$badfilter`, `$denyallow`, `$dnstype`, cosmetic CSS (`##`), and full **CNAME chain uncloaking** to catch first-party tracker aliases.
-- **Pure BYOL (Bring Your Own List) + Smart GitHub Mirror Acceleration** — Ships **zero bundled blocklists** inside the binary. Filtering rules are loaded exclusively from user-provided `https://` subscription URLs (automatically fetched and compiled when added), imported local rule files (`local://<filename>`), or custom rules. Public GitHub rule URLs benefit from automatic multi-channel acceleration (`ghfast.top`, `gh-proxy.com`, `ghproxy.net`, `jsDelivr`, user custom `https://` mirror, and direct fallback), while any URL containing query parameters (`?`), credentials (`@`), or `gist.github*` stays strictly **Direct HTTPS**.
-- **Adaptive Design & Compile-Time 5-Locale i18n** — Automatically transitions at `760pt` between a desktop sidebar + 2-column Bento dashboard and a mobile floating capsule dock. Ships Light & Dark themes with 5 Material You accent seeds (`Adaptive`, `Blue`, `Amber`, `Emerald`, `Violet`), Reduce-Motion-aware spring physics, and strongly typed localization (`System`, **English**, **简体中文**, **繁體中文**, **日本語**, **한국어**).
+- **Full Encrypted DNS Protocol Stack** — Pure-Rust `rustls` **DoH (RFC 8484)**, **DoT (RFC 7858)**, **DoQ (RFC 9250)**, **DNSCrypt v2**, custom **`sdns://` DNS Stamps**, and **SVCB/HTTPS record filtering**, backed by 10 dual-stack encrypted upstream presets, TTL caching, and full **CNAME chain uncloaking**.
+- **Zero-Certificate Desktop Default + macOS Native Companion Architecture** — Routes runtime lifecycles through a unified `ControlPlaneBackend`:
+  - **Layer 1 (Default, Zero Root CA)**: Local mixed **HTTP / HTTPS `CONNECT` / SOCKS5 filtering proxy** (`127.0.0.1:17890`, powered by `adshield-proxy`) alongside a **Local UDP DNS Proxy** (`127.0.0.1:5353`). Filters tracker hostnames and plain-HTTP URL paths without touching the system trust store, chains existing local HTTP proxies fail-closed on macOS, and snapshots/restores `networksetup` state cleanly across pause, quit, or crash recovery.
+  - **macOS Tier 1 & Browser Companions**: Ships a Swift `NETransparentProxyProvider` (`adshield-netext-ffi` with flow gating and HTTP/3 support), a zero-setuid `SMAppService.daemon` helper (`adshield-macos-helper`), isolated-world Browser & Safari Web Extension companions (`adshield-nm`), and explicit **opt-in Layer 2 HTTPS filtering** (`adshield-tls`, strictly gated behind an in-app setup wizard and never enabled silently).
+- **Memory-Disciplined Mobile Privacy Firewalls** — Engineered for strict mobile OS constraints and App Store / Play Store privacy compliance:
+  - **iOS & iPadOS**: `NEPacketTunnelProvider` local encrypted DNS firewall (`< 15 MiB` extension RAM ceiling, in-RAM query logging disabled in the headless tunnel), WebKit-safe 4-tier **Safari Content Blocker** (`SFContentBlockerManager`), and VPN-slot-free `.mobileconfig` encrypted DNS profiles.
+  - **Android**: Embedded non-root `AdShieldVpnService` packaged directly into per-ABI APKs (`arm64-v8a`, `armeabi-v7a`) with dual-stack IPv4/IPv6 TUN (`10.111.222.1/24`, `fd66::1/126`), per-app split-tunnel bypass, `VISIBILITY_SECRET` private notifications, conditional Android predictive-back navigation, soft-keyboard safe-area insets, and an in-process panic-safe JNI bridge.
+- **Multi-Syntax Filter Engine, Zero-Copy Snapshots & Differential FLM** — Compiles standard DNS blocklists (`||domain^`, `@@` exceptions), **`/etc/hosts`**, **wildcards**, **Regex**, and **domain rulesets** (`DOMAIN` / `DOMAIN-SUFFIX` / `DOMAIN-KEYWORD`) into a compact reversed-label domain trie with `$important`, `$badfilter`, `$denyallow`, `$dnstype`, `$removeparam`, cosmetic CSS (`##`), mmap binary snapshots (`snapshot.rs`), and a differential Filter List Manager (`adshield-flm`).
+- **Pure BYOL (Bring Your Own List) + Smart GitHub Mirror Acceleration** — Ships **zero bundled blocklists** inside the binary. Load rules exclusively from user-provided `https://` URLs (including `abp:subscribe`), local rule files (`local://<filename>`), or custom rules. Public GitHub URLs race multi-channel mirrors (`ghfast.top`, `gh-proxy.com`, `ghproxy.net`, `jsDelivr`, custom `https://` mirror, and direct fallback), while URLs containing `?`, `@`, or `gist.github*` stay strictly **Direct HTTPS**.
+- **Adaptive SSOT Design System & 5-Locale Compile-Time i18n** — Single-source-of-truth `src/ui/theme.rs` with Light & Dark themes, 5 Material You accent seeds (`Adaptive`, `Blue`, `Amber`, `Emerald`, `Violet`), live telemetry wave sparkline, one-tap Rule Inspector Allow/Block overrides with Undo, Reduce-Motion-aware spring/medallion animations, and modularized compile-time localization (`System`, **English**, **简体中文**, **繁體中文**, **日本語**, **한국어**).
 
 ---
 
@@ -57,11 +59,11 @@
 
 | Platform | Native Renderer | System Interception & OS Integration |
 | :--- | :--- | :--- |
-| **iOS & iPadOS** | Native UIKit | `NEPacketTunnelProvider` local encrypted DNS firewall (15 MiB budget) · Safari Content Blocker JSON (`SFContentBlockerManager`) · `.mobileconfig` DoH/DoT profile · Privacy Manifest (`PrivacyInfo.xcprivacy`) · Share Sheet · `adshield://` deep links |
-| **Android** | Native Android Views | Non-root `VpnService` IPv4/IPv6 local DNS TUN · Per-app split-tunnel bypass · `VISIBILITY_SECRET` foreground notification · Panic-safe JNI 0.22 Rust bridge · Share Sheet & local rule import |
-| **macOS** | Native AppKit | Crash-safe OS System Proxy (`127.0.0.1:17890`) with fail-closed local upstream proxy chaining · Local UDP DNS (`127.0.0.1:5353`) · Menu Bar Tray & App Menu · Global Hotkey (`⌘⇧A`) · Launch at Login (`SMAppService`) · Privacy-redacted Unified Logging (`os_log`) |
-| **Windows** | Native Win32 | Local HTTP/HTTPS/SOCKS5 Proxy (`127.0.0.1:17890`) · Local UDP DNS (`127.0.0.1:5353`) · System Tray & App Menu · Global Hotkey (`Ctrl+Shift+A`) · Launch at Login · Native File Dialogs |
-| **Linux** | Native GTK (`AppImage` / `Flatpak`) | Local HTTP/HTTPS/SOCKS5 Proxy (`127.0.0.1:17890`) · Local UDP DNS (`127.0.0.1:5353`) · System Tray & App Menu · Global Hotkey (`Ctrl+Shift+A`) · XDG Autostart · `resolvectl` DNS helper |
+| **iOS & iPadOS** | Native UIKit | `NEPacketTunnelProvider` local encrypted DNS firewall (15 MiB budget) · Safari Content Blocker JSON (`SFContentBlockerManager`) · `.mobileconfig` DoH/DoT profile · `PrivacyInfo.xcprivacy` · Share Sheet · `adshield://`, `abp:`, `sdns://` deep links |
+| **Android** | Native Android Views | Embedded non-root `AdShieldVpnService` IPv4/IPv6 local DNS TUN (per-ABI `arm64-v8a` & `armeabi-v7a` APKs) · Per-app split-tunnel bypass · `VISIBILITY_SECRET` foreground notification · Predictive back & keyboard-aware dock · Panic-safe JNI Rust bridge |
+| **macOS** | Native AppKit | Zero-cert OS System Proxy (`127.0.0.1:17890`) with fail-closed local proxy chaining · Local UDP DNS (`:5353`) · Tier 1 `NETransparentProxyProvider` + `SMAppService.daemon` helper (`adshield-macos-helper`) · Browser & Safari Web Extension assistants (`adshield-nm`) · Menu Bar Tray, `⌘⇧A` hotkey & redacted `os_log` |
+| **Windows** | Native Win32 | Local HTTP/HTTPS/SOCKS5 Proxy (`127.0.0.1:17890`) · Local UDP DNS (`:5353`) · Native installer (`setup.exe`) + portable `.zip` · System Tray & App Menu · Global Hotkey (`Ctrl+Shift+A`) · Launch at Login · Native File Dialogs |
+| **Linux** | Native GTK (`AppImage` / `Flatpak`) | Local HTTP/HTTPS/SOCKS5 Proxy (`127.0.0.1:17890`) · Local UDP DNS (`:5353`) · System Tray & App Menu · Global Hotkey (`Ctrl+Shift+A`) · XDG Autostart · `resolvectl` DNS helper |
 | **Web (WASM)** | `wasm32-unknown-unknown` | In-browser Rust filter trie compiler · Live Rule Inspector · Remote HTTPS subscription sync · Safari JSON / `.mobileconfig` rule exporters |
 | **GPUI & TUI** | NSH GPUI / Terminal | Runs the exact same Rust application state and layout on NSH's GPU-accelerated desktop host and terminal TUI runner |
 
@@ -72,38 +74,40 @@
 ```mermaid
 flowchart LR
     subgraph Clients["Device & Browser Traffic"]
-        Mobile["iOS PacketTunnel / Android VpnService (IPv4 & IPv6 DNS TUN)"]
-        DesktopProxy["Desktop HTTP · HTTPS CONNECT · SOCKS5 (:17890)"]
+        Mobile["iOS PacketTunnel / Android AdShieldVpnService\n(IPv4 & IPv6 DNS TUN)"]
+        DesktopProxy["Desktop HTTP · HTTPS CONNECT · SOCKS5 (:17890)\n/ macOS NETransparentProxyProvider"]
         DesktopDns["Desktop Local UDP DNS (:5353)"]
-        Safari["iOS / macOS Safari WebKit"]
+        Extensions["Safari Content Blocker & Browser Assistants (adshield-nm)"]
     end
 
     subgraph Core["AdShield Rust Core (On-Device)"]
-        Engine["adshield-filter\nReversed-Label Trie · Regex · Path & Cosmetic Rules"]
-        Resolver["adshield-dns\nRFC 1035 Codec · TTL Cache · CNAME Uncloaking"]
-        Logs["Optional Ephemeral In-RAM Activity Log"]
+        Engine["adshield-filter + adshield-flm\nReversed-Label Trie · Full Rules · Mmap Snapshots"]
+        Resolver["adshield-dns\nRFC 1035 · SVCB/HTTPS · TTL Cache · CNAME Uncloaking"]
+        Proxy["adshield-proxy + opt-in adshield-tls\nZero-Cert Default · Fail-Closed Chaining · Stealth"]
+        Logs["Optional Ephemeral In-RAM Activity Log & Telemetry Wave"]
     end
 
     subgraph Upstreams["Encrypted & Chained Upstreams"]
-        DoH["Encrypted DoH / DoT Resolvers\n(Cloudflare · Quad9 · AliDNS)"]
+        DoH["DoH · DoT · DoQ · DNSCrypt · sdns://\n(10 Curated Presets + Custom Stamps)"]
         Chain["Optional Chained Local HTTP Proxy\n(Fail-Closed Forwarding)"]
     end
 
     Mobile --> Resolver
     DesktopDns --> Resolver
-    DesktopProxy --> Engine
+    DesktopProxy --> Proxy
+    Proxy <--> Engine
     Resolver <--> Engine
-    Safari -. "4-Tier Content Blocker JSON" .-> Engine
+    Extensions -. "4-Tier Safari JSON / Native Messaging" .-> Engine
     Resolver -- "Allowed Miss" --> DoH
     DoH -- "Inspect CNAME Chain" --> Engine
-    DesktopProxy -- "Allowed Stream" --> Chain
+    Proxy -- "Allowed Stream" --> Chain
     Resolver --> Logs
-    DesktopProxy --> Logs
+    Proxy --> Logs
 ```
 
-1. **Pre-Flight Rule Evaluation**: Incoming local TUN DNS packets, local UDP `:5353` queries, and `:17890` proxy hostnames/paths are matched in microseconds against `adshield-filter`'s reversed-label domain trie. Filtered queries never leave the device (`0.0.0.0` / `::`, `NXDOMAIN`, `REFUSED`, or proxy `403` / SOCKS5 `0x02`).
-2. **Encrypted Resolution & CNAME Uncloaking**: Allowed DNS cache misses are forwarded over pure-Rust `rustls` **DoH (RFC 8484)** or **DoT (RFC 7858)** with dual-stack IPv4/IPv6 bootstrap IPs. Upstream responses have their entire `CNAME` chain re-evaluated against the filter trie so first-party tracking aliases (e.g., `metrics.example -> tracker.thirdparty.test`) are uncloaked and filtered before reaching the caller.
-3. **WebKit-Safe Rule Compilation**: For Safari, AdShield compiles active user HTTPS subscriptions, imported local rule files, and custom rules into strictly ordered 4-tier WebKit Content Blocker JSON (normal blocks -> allowlists & `$denyallow` -> `$important` blocks -> `$important` allowlists) or `.mobileconfig` encrypted DNS profiles—never silently truncating allowlists even under tight rule caps.
+1. **Pre-Flight Rule Evaluation**: Incoming mobile TUN DNS packets, desktop `:5353` DNS queries, and `:17890` / `NETransparentProxyProvider` flows are matched in microseconds against `adshield-filter`'s reversed-label trie and mmap snapshots. Filtered requests never leave the device (`0.0.0.0` / `::`, `NXDOMAIN`, `REFUSED`, or proxy `403` / SOCKS5 `0x02`).
+2. **Encrypted Resolution, SVCB Filtering & CNAME Uncloaking**: Allowed DNS cache misses are forwarded over pure-Rust **DoH (RFC 8484)**, **DoT (RFC 7858)**, **DoQ (RFC 9250)**, or **DNSCrypt v2** (configurable via built-in presets or `sdns://` DNS Stamps) with dual-stack bootstrap IPs. Upstream responses have their full `CNAME` chain and `SVCB`/`HTTPS` records inspected before reaching the caller.
+3. **WebKit-Safe Rule Compilation & Isolated-World Extensions**: For Safari, AdShield compiles active BYOL subscriptions, imported local rule files, and custom rules into strictly ordered 4-tier WebKit Content Blocker JSON or `.mobileconfig` encrypted DNS profiles. On desktop, isolated-world Browser & Safari assistants communicate via `adshield-nm` without injecting page-level tokens.
 
 ---
 
@@ -111,19 +115,27 @@ flowchart LR
 
 AdShield ships **zero built-in blocklist rules**. Encrypted DNS forwarding works immediately with 0 filter rules, and you stay in complete control of which filtering rules run on your device:
 
-- **HTTPS URL Subscriptions (BYOL)**: Paste any trusted `https://` rule list URL in **Filters -> Lists** (display name is optional and auto-derived from the URL). AdShield validates the response against HTML captive portals, error JSON, and size limits (`<= 8 MiB`), then compiles and applies rules immediately.
-- **Smart GitHub Mirror Acceleration**: Public GitHub raw/blob URLs automatically race and rank fast acceleration channels (`ghfast.top`, `gh-proxy.com`, `ghproxy.net`, `jsDelivr`, optional user custom `https://` mirror, plus direct fallback), configurable in **Settings -> Advanced** (`Smart` / `jsDelivr` / `GHProxy` / `Custom` / `Direct`). URLs with query parameters (`?`), embedded credentials (`@`), or `gist.github*` always bypass third-party mirrors and fetch via **Direct HTTPS** only.
-- **Local Rule Files & Custom Rules**: Import `.txt` / `.list` / `.hosts` files locally (persisting only basename `local://<filename>`) or write custom domain, wildcard, `/etc/hosts`, cosmetic CSS (`##`), and allowlist (`@@`) rules directly in-app.
+- **HTTPS URL Subscriptions (BYOL)**: Paste any trusted `https://` rule list URL in **Filters -> Lists** (or trigger via `abp:subscribe`). AdShield validates the response against HTML captive portals, error JSON, and size limits (`<= 8 MiB`), supports differential updates via `adshield-flm`, and compiles rules immediately.
+- **Smart GitHub Mirror Acceleration**: Public GitHub raw/blob URLs automatically race and rank acceleration channels (`ghfast.top`, `gh-proxy.com`, `ghproxy.net`, `jsDelivr`, optional user custom `https://` mirror, plus direct fallback), configurable in **Settings -> Advanced** (`Smart` / `jsDelivr` / `GHProxy` / `Custom` / `Direct`). URLs with `?`, `@`, or `gist.github*` always fetch via **Direct HTTPS** only.
+- **Local Rule Files & Custom Rules**: Import `.txt` / `.list` / `.hosts` files locally (persisting only basename `local://<filename>`) or write custom domain, wildcard, `/etc/hosts`, `$removeparam`, cosmetic CSS (`##`), and allowlist (`@@`) rules—or apply one-tap Allow/Block overrides directly from the **Rule Inspector** and **Activity** views with Undo support.
 
 <details>
-<summary><strong>Encrypted DNS Upstreams</strong> (click to expand)</summary>
+<summary><strong>Encrypted DNS Upstreams</strong> (10 presets + custom <code>sdns://</code> DNS Stamps — click to expand)</summary>
 
 | Preset ID | Provider | Protocol | Endpoint | Dual-Stack Bootstrap |
 | :--- | :--- | :--- | :--- | :--- |
 | `cloudflare-doh` | **Cloudflare DoH** *(Default)* | DNS-over-HTTPS | `https://cloudflare-dns.com/dns-query` | `1.1.1.1` / `2606:4700:4700::1111` |
+| `cloudflare-security-doh` | **Cloudflare Security DoH** | DNS-over-HTTPS | `https://security.cloudflare-dns.com/dns-query` | `1.1.1.2` / `2606:4700:4700::1112` |
 | `quad9-doh` | **Quad9 Security DoH** | DNS-over-HTTPS | `https://dns.quad9.net/dns-query` | `9.9.9.9` / `2620:fe::fe` |
+| `google-doh` | **Google Public DoH** | DNS-over-HTTPS | `https://dns.google/dns-query` | `8.8.8.8` / `2001:4860:4860::8888` |
+| `mullvad-doh` | **Mullvad Privacy DoH** | DNS-over-HTTPS | `https://dns.mullvad.net/dns-query` | `194.242.2.2` / `2a07:e340::2` |
 | `cloudflare-dot` | **Cloudflare DoT** | DNS-over-TLS | `tls://cloudflare-dns.com:853` | `1.1.1.1` / `2606:4700:4700::1111` |
-| `alidns-doh` | **AliDNS DoH** *(Optional)* | DNS-over-HTTPS | `https://dns.alidns.com/dns-query` | `223.5.5.5` / `2400:3200::1` |
+| `quad9-dot` | **Quad9 Security DoT** | DNS-over-TLS | `tls://dns.quad9.net:853` | `9.9.9.9` / `2620:fe::fe` |
+| `alidns-doh` | **AliDNS DoH (CN)** *(Optional)* | DNS-over-HTTPS | `https://dns.alidns.com/dns-query` | `223.5.5.5` / `2400:3200::1` |
+| `dnspod-doh` | **DNSPod DoH (CN)** *(Optional)* | DNS-over-HTTPS | `https://doh.pub/dns-query` | `1.12.12.12` |
+| `alidns-dot` | **AliDNS DoT (CN)** *(Optional)* | DNS-over-TLS | `tls://dns.alidns.com:853` | `223.5.5.5` / `2400:3200::1` |
+
+You can also paste or open any **`sdns://`** DNS Stamp (DoH, DoT, DoQ, or DNSCrypt v2) to override presets with custom encrypted resolvers.
 
 </details>
 
@@ -133,42 +145,63 @@ AdShield ships **zero built-in blocklist rules**. Encrypted DNS forwarding works
 
 ```text
 adshield/
-├── Cargo.toml                        # Workspace manifest & root NSH app (`adshield`, Rust 2024)
-├── nsh.json                          # NSH app manifest (icons, capabilities, iOS App Groups, Android permissions)
-├── LICENSE / NOTICE / THIRD_PARTY_LICENSES.md # Apache-2.0 license, attribution notices & Rust dependency inventory
+├── Cargo.toml                        # Workspace manifest (10 crates + root NSH app `adshield`, Rust 2024)
+├── nsh.json                          # NSH app manifest (icons, schemes `adshield`/`abp`/`sdns`, iOS & Android config)
+├── CHANGELOG.md                      # Versioned release notes (auto-extracted by Release CI)
+├── LICENSE / NOTICE / THIRD_PARTY_LICENSES.md # Apache-2.0 license, attributions & dependency inventory
 ├── dev.sh                            # Single-instance hot-reload dev runner (`./dev.sh` / `./dev.sh stop`)
 ├── App.test.tsx                      # Headless NSH E2E test suite across iOS, Android, Desktop & Web viewports
-├── assets/                           # Multi-platform vector SVG sources & 1024px icons (macOS, iOS, Android Adaptive, Tray)
+├── tests/architecture_guards.rs      # Enforceable architecture governance & module boundary guards
+├── assets/                           # Multi-platform vector SVG sources & 1024px icons (macOS, iOS, Android, Tray)
 ├── src/
-│   ├── lib.rs                        # Root NSH component (`App`), responsive shell & unit tests
-│   ├── main.rs                       # Native desktop entrypoint (`1040×720` adaptive window)
-│   ├── state.rs                      # Reactive `AppController`, storage persistence, sync, exporters & live proxies
-│   ├── system_proxy.rs               # Crash-safe OS system proxy manager, local upstream chaining & headless test fake
+│   ├── lib.rs                        # Root NSH component (`App`), predictive-back, keyboard insets & overlay shells
+│   ├── main.rs                       # Native desktop entrypoint (`--features desktop-bin`)
+│   ├── app_tests.rs                  # Comprehensive state, deep-link, motion, inspector & privacy regression tests
+│   ├── control_plane/                # Unified `ControlPlaneBackend` lifecycle abstraction:
+│   │   ├── mod.rs                    # Trait & shared `LocalDnsSlot`
+│   │   ├── desktop_proxy.rs          # Zero-privilege desktop system proxy + local DNS backend
+│   │   ├── desktop_tun.rs            # Desktop TUN / Fake-DNS CIDR mapping backend
+│   │   ├── macos_netext.rs           # macOS Tier 1 `NETransparentProxyProvider` & helper bridge
+│   │   └── headless_fake.rs          # Deterministic isolated backend for unit & headless E2E tests
+│   ├── state/                        # Modular reactive `AppController` (`mod`, `protection`, `filters`,
+│   │                                 # `activity_feedback`, `settings`, `persistence`)
+│   ├── mobile_platform/              # Mobile native bridges (`mod.rs`, `android/{mod,vpn,system_ui}.rs`)
+│   ├── i18n/                         # Compile-time 5-locale i18n (`mod`, `protection`, `filters`, `activity`,
+│   │                                 # `settings`, `desktop`, `modals_mobile`, `notices`)
+│   ├── system_proxy.rs               # Crash-safe OS system proxy manager & fail-closed upstream chaining
 │   ├── desktop_shell.rs              # System Tray, Native App Menu, Global Hotkey, Launch at Login & deep links
-│   ├── mobile_platform.rs            # Android/iOS native bridge helpers & local DNS VPN lifecycle
-│   ├── i18n.rs                       # Compile-time-checked reactive i18n (`System`, `en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`)
 │   ├── logging.rs / os_log.c         # Privacy-hardened `tracing` pipeline (opt-in disk logs + redacted `os_log`)
 │   └── ui/                           # Adaptive native UI modules:
-│       ├── theme.rs / icons.rs       # Light/Dark palettes, 5 Material You accent seeds & custom vector glyphs
-│       ├── motion.rs / feedback.rs   # Spring physics (`reduce_motion` aware), confirmation modals & floating Toasts
+│       ├── theme.rs / icons.rs       # Design system SSOT: Light/Dark palettes, 5 accent seeds & vector glyphs
+│       ├── motion.rs / feedback.rs   # Spring/medallion physics (`reduce_motion` aware), modal scrims & Toasts
 │       ├── nav.rs                    # Wide vertical sidebar (>= 760pt) + compact floating capsule dock (< 760pt)
-│       ├── protection.rs             # Shield hero, live telemetry deck, Block Mode & Rule Diagnostics
-│       ├── filters.rs                # Elevated HTTPS URL sources (BYOL), local imports, Custom Rules & Exporters
+│       ├── protection.rs             # Shield hero, telemetry wave sparkline, Block Mode & Rule Inspector
+│       ├── filters.rs                # BYOL HTTPS sources, local imports, Custom Rules & Safari/`.mobileconfig` export
 │       ├── activity.rs               # Optional ephemeral DNS/Proxy query stream with one-tap Allow / Block overrides
-│       └── settings.rs               # Privacy consent/controls, Language, Appearance, Upstreams & GitHub mirror selector
+│       └── settings/                 # Modular settings (`mod`, `general`, `dns`, `desktop`, `mobile_privacy`)
 ├── crates/
-│   ├── adshield-filter/              # Zero-IO multi-syntax filter engine (`trie`, `rule`, `engine`, `presets`
-│   │                                 # validation/schema with 0 bundled rules, `mirror` Smart GitHub acceleration, `export`)
-│   ├── adshield-dns/                 # RFC 1035 wire codec, IPv4/IPv6 TUN packet builder, DoH/DoT upstreams,
-│   │                                 # TTL cache, bounded `log_store`, `LocalDnsServer` & `HttpFilterProxy`
-│   └── adshield-ffi/                 # Panic-safe C-ABI (`include/adshield_ffi.h`) & Android JNI 0.22 bridge
+│   ├── adshield-proto/               # Shared service config, runtime status, feature flags & IPC wire types
+│   ├── adshield-filter/              # Zero-IO multi-syntax filter engine (`trie`, `rule`, `full_rule`,
+│   │                                 # `network_rule`, mmap `snapshot`, `mirror` acceleration, `export`)
+│   ├── adshield-flm/                 # Filter List Manager with differential updates (`diff.rs`)
+│   ├── adshield-dns/                 # RFC 1035 codec, IPv4/IPv6 TUN packets, DoH/DoT/DoQ/DNSCrypt/`sdns://`,
+│   │                                 # SVCB/HTTPS filtering, TTL cache, CNAME uncloaking & `LocalDnsServer`
+│   ├── adshield-tls/                 # Opt-in Layer 2 TLS acceptor, local CA, verifier & QUIC Initial parser
+│   ├── adshield-proxy/               # Desktop HTTP / HTTPS `CONNECT` / SOCKS5 proxy, stealth, scriptlets,
+│   │                                 # `$removeparam`, DoH interception, anti-DPI & opt-in TLS pipeline
+│   ├── adshield-ffi/                 # Panic-safe C-ABI (`include/adshield_ffi.h`) & mobile JNI bridge
+│   ├── adshield-macos-helper/        # Zero-setuid `SMAppService.daemon` privileged helper (CA store, proc/IPC)
+│   ├── adshield-netext-ffi/          # macOS Network Extension C-ABI, flow gate, H3 MITM & snapshot container
+│   └── adshield-nm/                  # Native Messaging stdio host & manifest generator for browser assistants
 ├── platform/
 │   ├── ios/                          # Swift `NEPacketTunnelProvider`, Safari Content Blocker, `Info.plist`,
 │   │                                 # `PrivacyInfo.xcprivacy` manifests & NSH Host Bridge
-│   └── android/                      # Java/Kotlin `AdShieldVpnService` (local TUN + per-app bypass), manifest & JNI wrapper
+│   ├── android/                      # Java/Kotlin `AdShieldVpnService` (local TUN + per-app bypass), stubs & manifest
+│   └── macos/                        # `AppBridge`, `NetworkExtension`, `SafariExtension`, `BrowserExtension` & `LaunchDaemons`
 └── scripts/
     ├── build-all.sh                  # Unified build & packaging script across all 11 targets
     ├── build-android-vpn-jar.sh      # Compiles `AdShieldVpnService.java` into `adshield-vpn.jar`
+    ├── package-macos-full.sh         # Inside-out signed macOS Tier 1 bundle (App + SysExt + SMAppService helper)
     ├── build-mobile.sh               # Convenience wrapper forwarding to `build-all.sh`
     └── generate-icons.py             # Deterministic vector & supersampled PNG icon generator
 ```
@@ -203,16 +236,20 @@ cargo run --features desktop-bin
 ### Run Verification & Test Suites
 
 ```sh
-# 1. Run all Rust unit, DNS wire, IPv4/IPv6 TUN, HTTP/SOCKS5 proxy, filter compliance & FFI tests
+# 1. Run all Rust unit, DNS/DoQ/DNSCrypt, proxy, TLS, NetExt, FFI, and architecture guard tests
 cargo test --workspace --all-features
 
 # 2. Verify WebAssembly (`wasm32-unknown-unknown`) browser compatibility
-cargo check --target wasm32-unknown-unknown -p adshield --lib
+RUSTFLAGS="-D warnings" cargo check --target wasm32-unknown-unknown -p adshield --lib
 
-# 3. Lint the entire workspace with Clippy warnings treated as errors
+# 3. Verify slim mobile & FFI isolation
+cargo check -p adshield-filter --no-default-features
+cargo check -p adshield-ffi
+
+# 4. Lint the entire workspace with Clippy warnings treated as errors
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-# 4. Type-check Rust + TypeScript E2E harness and run headless multi-platform UI tests
+# 5. Type-check Rust + TypeScript E2E harness and run headless multi-platform UI tests
 nsh check
 nsh test
 ```
@@ -226,7 +263,8 @@ Use [`scripts/build-all.sh`](./scripts/build-all.sh) to build and package native
 ```sh
 # Desktop Bundles
 ./scripts/build-all.sh macos           # macOS AppKit (.app)
-./scripts/build-all.sh windows         # Windows Win32 executable / installer
+./scripts/package-macos-full.sh        # Signed macOS Tier 1 bundle (App + SysExt + helper)
+./scripts/build-all.sh windows         # Windows Win32 executable / setup.exe installer
 ./scripts/build-all.sh linux           # Linux GTK binary / package
 ./scripts/build-all.sh linux-appimage  # Linux AppImage
 ./scripts/build-all.sh linux-flatpak   # Linux Flatpak
@@ -237,7 +275,7 @@ Use [`scripts/build-all.sh`](./scripts/build-all.sh) to build and package native
 # Mobile Apps
 ./scripts/build-all.sh ios-sim         # iOS Simulator app + Rust FFI staticlib (macOS + Xcode)
 ./scripts/build-all.sh ios             # iOS XCFramework + signed .ipa (Apple Developer signing)
-./scripts/build-all.sh android         # Android JNI (.so) + APK (Android SDK/NDK + cargo-ndk)
+./scripts/build-all.sh android         # Android JNI (.so) + embedded AdShieldVpnService APK
 
 # Alternative NSH Hosts
 ./scripts/build-all.sh gpui            # GPU-accelerated GPUI desktop host
@@ -246,24 +284,25 @@ Use [`scripts/build-all.sh`](./scripts/build-all.sh) to build and package native
 
 ### Platform Deployment Notes
 
-- **macOS / Windows / Linux**: AdShield starts its zero-certificate local filtering proxy (`127.0.0.1:17890`) and local UDP DNS proxy (`127.0.0.1:5353`) after user consent. On macOS, enabling **System Proxy** configures active network services automatically and chains any pre-existing local HTTP proxy fail-closed; on Windows and Linux, copyable one-line DNS/proxy setup commands are available in **Settings**.
+- **macOS / Windows / Linux**: AdShield starts its zero-certificate Layer 1 local filtering proxy (`127.0.0.1:17890`) and local UDP DNS proxy (`127.0.0.1:5353`) after user consent. On macOS, enabling **System Proxy** configures active network services automatically and chains any pre-existing local HTTP proxy fail-closed; signed macOS releases can additionally bundle the Tier 1 `NETransparentProxyProvider` and `SMAppService.daemon` helper via [`scripts/package-macos-full.sh`](./scripts/package-macos-full.sh). On Windows and Linux, copyable one-line DNS/proxy setup commands are available in **Settings**.
 - **iOS (`NEPacketTunnelProvider` & Safari Content Blocker)**: Building the Packet Tunnel Extension for physical iOS devices requires an Apple Developer account with the `Network Extensions` (`packet-tunnel-provider`) entitlement. All app and extension targets ship Apple `PrivacyInfo.xcprivacy` manifests and exclude App Group config/rules from iCloud backups (`isExcludedFromBackup = true`) using `NSFileProtectionCompleteUntilFirstUserAuthentication`. You can also export an **iOS Encrypted DNS Profile (`.mobileconfig`)** + **Safari JSON** from **Filters -> Export**.
-- **Android**: Uses standard non-root `android.net.VpnService` with `android:allowBackup="false"` and `VISIBILITY_SECRET` notifications; Android prompts once on first activation to authorize the local loopback DNS VPN tunnel.
+- **Android**: Embeds non-root `AdShieldVpnService` (`adshield-vpn.jar`) directly inside per-ABI APKs (`arm64-v8a`, `armeabi-v7a`) with `android:allowBackup="false"` and `VISIBILITY_SECRET` notifications; Android prompts once on first activation to authorize the local loopback DNS VPN tunnel.
 - **Diagnostics & Logs**: Release builds do **not** write persistent disk log files by default (opt-in only via `ADSHIELD_FILE_LOG=1`, written with `0o600` permissions) and redact Apple Unified Logging (`%{private}s`). You can wipe all local logs, DNS cache, and mobile VPN state at any time from **Settings**.
 
 ---
 
 ## Keyboard Shortcuts & Deep Links
 
-All state-mutating `adshield://` deep links require explicit in-app user confirmation before taking effect.
+All state-mutating `adshield://`, `abp:`, and `sdns://` deep links require explicit in-app user confirmation before taking effect.
 
-| Action | Desktop Shortcut | Deep Link (`adshield://`) |
+| Action | Desktop Shortcut | Deep Link (`adshield://` · `abp:` · `sdns://`) |
 | :--- | :--- | :--- |
 | Toggle Protection | `Cmd/Ctrl + Shift + P` (in-app) · `Cmd/Ctrl + Shift + A` (global) | `adshield://toggle` (`pause` / `resume`, confirmed in-app) |
 | Refresh Filter Lists | `Cmd/Ctrl + R` | — |
 | Switch Views | `Cmd/Ctrl + 1..4` (Protection · Filters · Activity · Settings) | `adshield://filters` · `activity` · `settings` |
 | Inspect Domain Verdict | — | `adshield://check?domain=tracker.example` |
-| Subscribe to HTTPS Filter List | — | `adshield://add-list?name=MyList&url=https://...` (confirmed in-app) |
+| Subscribe to HTTPS Filter List | — | `adshield://add-list?name=MyList&url=https://...` or `abp:subscribe?location=https://...&title=MyList` (confirmed in-app) |
+| Apply Encrypted DNS Stamp | — | `sdns://...` (validated & confirmed in-app) |
 
 ---
 
@@ -271,12 +310,12 @@ All state-mutating `adshield://` deep links require explicit in-app user confirm
 
 - **Zero Telemetry, Zero Cloud Accounts, Zero Unexpected Startup Traffic**: Every DNS packet, HTTP/SOCKS5 proxy connection, custom rule, and optional activity log stays strictly on-device. Mobile and App Store builds contain no external binary auto-updater or startup phone-home checks.
 - **Explicit Pre-VPN Consent & Ephemeral Query Logs**: Before enabling local VPN or system proxy protection, AdShield presents a clear on-device data-handling disclosure. The Activity query log is strictly in-RAM, user-toggleable, never written to disk, and disabled inside headless mobile tunnel extensions.
-- **No TLS MITM or Root Certificates**: Desktop proxy filtering inspects only connection hostnames (`CONNECT` / SNI target / SOCKS5 domain) and unencrypted HTTP paths—never breaking TLS pinning or weakening system trust stores.
+- **Zero-Certificate Default (Opt-In Layer 2 Only)**: By default (Layer 1), AdShield inspects only connection hostnames (`CONNECT` / SNI target / SOCKS5 domain) and unencrypted HTTP paths without installing any root certificate. Optional Layer 2 HTTPS filtering (`adshield-tls`) is strictly opt-in behind an explicit user wizard and never activates silently.
 - **Encrypted Upstreams & Hardened Parsers**:
   - Pure-Rust TLS (`rustls` + `webpki-roots`) with zero OpenSSL C surface, defaulting to global encrypted DoH (`cloudflare-doh`).
   - Remote subscriptions require `https://` strictly, keep query/token/Gist URLs Direct HTTPS only, redact mirror logs to host-only, and reject HTML captive portals, JSON error bodies, invalid WebKit CSS selectors, and oversized payloads (`> 8 MiB`).
   - RFC 1035 DNS parser defends against compression-pointer loops, `> 255`-octet label amplification, RDATA bounds overflow, and UDP transaction-ID spoofing.
-  - C-ABI and JNI entrypoints catch Rust panics at the FFI boundary (`ADSHIELD_ERR_PANIC`) and support atomic directory reloads so malformed rules never disrupt an active mobile tunnel.
+  - C-ABI and JNI entrypoints catch Rust panics at the FFI boundary (`ADSHIELD_ERR_PANIC`) and support atomic directory/snapshot reloads so malformed rules never disrupt an active tunnel.
 
 ---
 
@@ -285,13 +324,13 @@ All state-mutating `adshield://` deep links require explicit in-app user confirm
 Contributions, bug reports, filter-compatibility test cases, and translations are welcome!
 
 1. Fork the repository and create a feature branch (`git checkout -b feat/amazing-improvement`).
-2. Keep code formatted and warning-free:
+2. Keep code formatted, warning-free, and compliant with [`tests/architecture_guards.rs`](./tests/architecture_guards.rs):
    ```sh
    cargo fmt --all -- --check
    cargo clippy --workspace --all-targets --all-features -- -D warnings
    cargo test --workspace --all-features
    ```
-3. If modifying UI components or localization (`src/i18n.rs`), ensure all 5 locales compile cleanly and run `./dev.sh` or `nsh test` to verify both wide desktop (`>= 760pt`) and compact mobile (`< 760pt`) layouts.
+3. If modifying UI components or localization (`src/i18n/`), ensure all 5 locales compile cleanly and run `./dev.sh` or `nsh test` to verify both wide desktop (`>= 760pt`) and compact mobile (`< 760pt`) layouts.
 4. Open a Pull Request with a clear summary of the motivation and verification steps.
 
 ---
@@ -299,7 +338,7 @@ Contributions, bug reports, filter-compatibility test cases, and translations ar
 ## Acknowledgements
 
 - **[Native Shell (NSH)](https://nsh.dev)** for the pure-Rust multi-platform native UI & system integration runtime.
-- Open-source Rust crate authors whose permissive libraries power AdShield's DNS, TLS, and native shell layers (see [`NOTICE`](./NOTICE) and [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)).
+- Open-source Rust crate authors whose permissive libraries power AdShield's DNS, TLS, proxy, and native shell layers (see [`NOTICE`](./NOTICE) and [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)).
 
 ---
 

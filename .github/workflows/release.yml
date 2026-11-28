@@ -401,9 +401,13 @@ jobs:
           else
             LINKS+=(--link "android=https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}")
           fi
-          if [ "${#ARCHIVES[@]}" -gt 0 ]; then
+          if [ "${#ARCHIVES[@]}" -gt 0 ] && grep -q '"updater"' nsh.json; then
             nsh update-manifest --entry . "${LINKS[@]}" --out release-assets "${ARCHIVES[@]}"
+          else
+            printf '{"version":"%s","tag":"%s","html_url":"https://github.com/%s/releases/tag/%s"}\n' \
+              "$VERSION" "$TAG" "$GITHUB_REPOSITORY" "$TAG" > release-assets/latest.json
           fi
+          rm -f release-assets/SHA256SUMS.txt
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           ls -lh release-assets/
           if [ -f release-assets/latest.json ]; then
