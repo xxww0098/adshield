@@ -482,7 +482,7 @@ impl OutboundDialer {
         }
         if let Some(self_port) = self.policy.self_listen_port
             && p.port == self_port
-            && is_loopback_name(&p.host)
+            && is_loopback_host(&p.host)
         {
             return None;
         }
@@ -513,7 +513,7 @@ impl OutboundDialer {
         }
 
         // Direct dial with SSRF protection (Ch 17.3): resolve target first and inspect every candidate IP.
-        if !self.policy.allow_loopback_targets && is_loopback_name(target_host) {
+        if !self.policy.allow_loopback_targets && is_loopback_host(target_host) {
             return Err(ProxyError::SsrfBlocked(format!(
                 "refusing direct proxy dial to loopback host `{target_host}`"
             )));
@@ -806,10 +806,4 @@ fn configure_tcp_socket(stream: &TcpStream, keepalive: &TcpKeepaliveConfig) {
             .with_interval(Duration::from_secs(u64::from(keepalive.timeout_secs.max(5))));
         let _ = SockRef::from(stream).set_tcp_keepalive(&ka);
     }
-}
-
-/// Returns `true` if `host` refers to localhost or a loopback IP literal.
-#[must_use]
-pub fn is_loopback_name(host: &str) -> bool {
-    is_loopback_host(host)
 }

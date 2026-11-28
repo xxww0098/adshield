@@ -43,9 +43,8 @@ impl Stopwatch {
 
 use adshield_filter::{
     BlockReason, Decision, DnsRecordType, FilterEngine, domain_matches_suffix, normalize_domain,
-    wildcard_matches,
 };
-use adshield_proto::{ServiceConfig, is_local_or_private_host};
+use adshield_proto::{ServiceConfig, is_local_or_private_host, wildcard_star_matches};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -1139,7 +1138,7 @@ fn matches_fallback_domain(domain: &str, patterns: &[String]) -> bool {
                 return true;
             }
         } else if pat.contains('*') {
-            if wildcard_matches(&pat, domain) {
+            if wildcard_star_matches(&pat, domain) {
                 return true;
             }
         } else if domain == pat {

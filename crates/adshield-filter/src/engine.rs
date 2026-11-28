@@ -1,5 +1,6 @@
 //! Immutable, thread-safe DNS & domain filtering engine built from parsed rules.
 
+use adshield_proto::wildcard_star_matches;
 use regex::{Regex, RegexBuilder};
 use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,7 @@ use crate::{
     rule::{
         CanonicalRuleKey, CosmeticRule, DnsRecordType, HttpPathRule, MatcherPattern,
         ParseLineResult, ParsedRule, RuleKind, RuleModifiers, RuleOrigin, domain_matches_suffix,
-        normalize_domain, parse_rule_line, suffix_wildcard_matches, wildcard_matches,
+        normalize_domain, parse_rule_line, suffix_wildcard_matches,
     },
     trie::DomainTrie,
 };
@@ -320,7 +321,7 @@ impl PatternRule {
         }
         match &self.pattern {
             CompiledPattern::Keyword(kw) => normalized_domain.contains(kw.as_ref()),
-            CompiledPattern::Wildcard(glob) => wildcard_matches(glob, normalized_domain),
+            CompiledPattern::Wildcard(glob) => wildcard_star_matches(glob, normalized_domain),
             CompiledPattern::SuffixWildcard(glob) => {
                 suffix_wildcard_matches(glob, normalized_domain)
             }
@@ -451,12 +452,12 @@ impl HttpPathMatcher {
                 if pattern.contains('*') {
                     if *end_separator {
                         let glob = format!("*{pattern}");
-                        if wildcard_matches(&glob, path_and_query) {
+                        if wildcard_star_matches(&glob, path_and_query) {
                             return true;
                         }
                         for (idx, byte) in path_and_query.bytes().enumerate() {
                             if is_url_separator(byte)
-                                && wildcard_matches(&glob, &path_and_query[..idx])
+                                && wildcard_star_matches(&glob, &path_and_query[..idx])
                             {
                                 return true;
                             }
@@ -464,7 +465,7 @@ impl HttpPathMatcher {
                         false
                     } else {
                         let glob = format!("*{pattern}*");
-                        wildcard_matches(&glob, path_and_query)
+                        wildcard_star_matches(&glob, path_and_query)
                     }
                 } else if *end_separator {
                     path_and_query
@@ -511,18 +512,18 @@ fn is_url_separator(byte: u8) -> bool {
 fn path_pattern_matches(pattern: &str, target: &str, end_separator: bool) -> bool {
     if pattern.contains('*') {
         if end_separator {
-            if wildcard_matches(pattern, target) {
+            if wildcard_star_matches(pattern, target) {
                 return true;
             }
             for (idx, byte) in target.bytes().enumerate() {
-                if is_url_separator(byte) && wildcard_matches(pattern, &target[..idx]) {
+                if is_url_separator(byte) && wildcard_star_matches(pattern, &target[..idx]) {
                     return true;
                 }
             }
             false
         } else {
             let glob = format!("{pattern}*");
-            wildcard_matches(&glob, target)
+            wildcard_star_matches(&glob, target)
         }
     } else if let Some(rest) = target.strip_prefix(pattern) {
         if end_separator {

@@ -47,7 +47,7 @@ pub use crate::{
     },
     peel::{
         InboundProxyKind, OutboundDialPolicy, OutboundDialer, PeeledConnection, PrefixedStream,
-        is_loopback_name, parse_authority_host_port, peel_inbound_stream,
+        parse_authority_host_port, peel_inbound_stream,
     },
     pipeline::{PipelineContext, serve_client_stream},
     rules_index::{

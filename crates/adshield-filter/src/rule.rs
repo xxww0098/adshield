@@ -911,25 +911,56 @@ fn build_wildcard_or_keyword_rule(
     }])
 }
 
-/// Splits `pattern$modifiers` while preserving `$` anchors inside `/regex/` rules.
-fn split_pattern_and_modifiers(input: &str) -> (&str, Option<&str>) {
-    if let Some(after_open) = input.strip_prefix('/') {
-        // Find the closing `/` of the regex; modifiers may only follow it.
-        if let Some(closing_slash) = after_open.rfind('/') {
-            let end_idx = closing_slash + 1;
-            let rest = &input[end_idx + 1..];
-            if let Some(mods) = rest.strip_prefix('$') {
-                return (&input[..=end_idx], Some(mods));
+/// Splits `pattern$modifiers` while preserving `$` anchors inside `/regex/` rules
+/// and ignoring escaped `\$` / `\/`.
+#[cfg_attr(not(feature = "full-http"), allow(dead_code))]
+pub(crate) fn split_pattern_and_modifiers_unescaped(
+    body: &str,
+    allow_empty_pattern: bool,
+) -> (&str, Option<&str>) {
+    if body.starts_with('/') {
+        let bytes = body.as_bytes();
+        let mut i = 1;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i += 2;
+                continue;
             }
-            return (input, None);
+            if bytes[i] == b'/' {
+                let rest = &body[i + 1..];
+                if let Some(mods) = rest.strip_prefix('$') {
+                    return (&body[..=i], Some(mods));
+                }
+                return (body, None);
+            }
+            i += 1;
         }
-        return (input, None);
+        return (body, None);
     }
 
-    match input.rsplit_once('$') {
-        Some((pattern, mods)) if !pattern.is_empty() && !mods.is_empty() => (pattern, Some(mods)),
-        _ => (input, None),
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'$' {
+            let pattern = &body[..i];
+            let mods = &body[i + 1..];
+            if allow_empty_pattern || (!pattern.is_empty() && !mods.is_empty()) {
+                return (pattern, Some(mods));
+            }
+            return (body, None);
+        }
+        i += 1;
     }
+    (body, None)
+}
+
+/// Splits `pattern$modifiers` while preserving `$` anchors inside `/regex/` rules.
+fn split_pattern_and_modifiers(input: &str) -> (&str, Option<&str>) {
+    split_pattern_and_modifiers_unescaped(input, false)
 }
 
 enum ModifierParseResult {
@@ -1016,21 +1047,15 @@ fn parse_modifiers(raw_mods: &str) -> ModifierParseResult {
     ModifierParseResult::Dns(mods)
 }
 
-/// Evaluates an ASCII glob pattern containing `*` wildcards against `domain`.
-#[must_use]
-pub fn wildcard_matches(pattern: &str, domain: &str) -> bool {
-    wildcard_star_matches(pattern, domain)
-}
-
 /// Evaluates an anchored domain-boundary wildcard (`||ads*.example.com^`) against `domain`,
 /// matching `domain` itself or any dot-separated subdomain suffix without matching mid-label.
 #[must_use]
 pub fn suffix_wildcard_matches(pattern: &str, domain: &str) -> bool {
-    if wildcard_matches(pattern, domain) {
+    if wildcard_star_matches(pattern, domain) {
         return true;
     }
     for (idx, byte) in domain.bytes().enumerate() {
-        if byte == b'.' && wildcard_matches(pattern, &domain[idx + 1..]) {
+        if byte == b'.' && wildcard_star_matches(pattern, &domain[idx + 1..]) {
             return true;
         }
     }

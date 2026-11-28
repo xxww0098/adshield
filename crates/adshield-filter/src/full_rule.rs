@@ -7,7 +7,7 @@ use adshield_proto::{ResourceTypeFlags, RuleTypeFlags};
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 
-use crate::rule::normalize_domain;
+use crate::rule::{normalize_domain, split_pattern_and_modifiers_unescaped};
 
 /// A `$network` IP/CIDR + optional port + optional `$app` rule evaluated at connection level.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -468,39 +468,7 @@ fn push_valued_type(
 
 /// Splits pattern and `$modifiers` while preserving regex literals like `/foo$/` and `$replace=/a/b/`.
 fn split_pattern_and_modifiers_full(body: &str) -> (&str, Option<&str>) {
-    if body.starts_with('/') {
-        // Regex pattern: find the closing unescaped `/` and check if `$` follows.
-        let bytes = body.as_bytes();
-        let mut i = 1;
-        while i < bytes.len() {
-            if bytes[i] == b'\\' {
-                i += 2;
-                continue;
-            }
-            if bytes[i] == b'/' {
-                let rest = &body[i + 1..];
-                if let Some(mods) = rest.strip_prefix('$') {
-                    return (&body[..=i], Some(mods));
-                }
-                return (body, None);
-            }
-            i += 1;
-        }
-        return (body, None);
-    }
-
-    // For non-regex rules, the first unescaped `$` (not preceded by `\`) starts the modifier list.
-    // Note: `$replace=/.../` may contain `$` inside its value, so scanning from left to right works
-    // cleanly for standard AdGuard/Adblock URL rules.
-    let bytes = body.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'$' && (i == 0 || bytes[i - 1] != b'\\') {
-            return (&body[..i], Some(&body[i + 1..]));
-        }
-        i += 1;
-    }
-    (body, None)
+    split_pattern_and_modifiers_unescaped(body, true)
 }
 
 /// Splits comma-separated modifiers while ignoring commas inside `$replace=/.../`, `$csp=...`,

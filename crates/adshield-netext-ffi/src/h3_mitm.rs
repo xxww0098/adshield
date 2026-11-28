@@ -312,13 +312,13 @@ pub async fn run_h3_mitm_session(
                     extract_doh_wire_query(&parts.method, &parts.uri, &parts.headers, &req_body)
             {
                 let doh_resp = resolve_intercepted_doh(&resolver, &doh_q).await;
-                let resp = Response::builder()
+                if let Ok(resp) = Response::builder()
                     .status(doh_resp.status)
                     .header(header::CONTENT_TYPE, "application/dns-message")
                     .header(header::CACHE_CONTROL, doh_resp.cache_control)
                     .body(())
-                    .unwrap();
-                if stream.send_response(resp).await.is_ok() {
+                    && stream.send_response(resp).await.is_ok()
+                {
                     let _ = stream.send_data(Bytes::from(doh_resp.wire_response)).await;
                     let _ = stream.finish().await;
                 }
@@ -376,14 +376,9 @@ pub async fn run_h3_mitm_session(
 
             let up_req = Request::from_parts(parts, ());
             let Ok(mut up_stream) = up_sender.send_request(up_req).await else {
-                let _ = stream
-                    .send_response(
-                        Response::builder()
-                            .status(StatusCode::BAD_GATEWAY)
-                            .body(())
-                            .unwrap(),
-                    )
-                    .await;
+                if let Ok(resp) = Response::builder().status(StatusCode::BAD_GATEWAY).body(()) {
+                    let _ = stream.send_response(resp).await;
+                }
                 let _ = stream.finish().await;
                 return;
             };
