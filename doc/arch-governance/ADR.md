@@ -1,0 +1,128 @@
+# Architectural Decision Records (ADR) & Canonical Standards
+
+> **Scope**: `adshield-arch-refactor` (branch `refactor/arch-de-entropy`)  
+> **Principles**: SSOT · Canonical Implementation · Deep Modules · High Cohesion / Low Coupling · Locality of Change · Deletion over Accumulation · Enforceable Architecture.
+
+---
+
+## ADR-001: Single Canonical Desktop Proxy (`adshield-proxy`) — Delete `adshield-dns::http_proxy`
+
+- **Status**: Accepted (Wave 2 execution)
+- **Context**:
+  - `crates/adshield-dns/src/http_proxy.rs` (`1,143` LOC) defines `HttpFilterProxy` (single-request plain HTTP + `Connection: close`) and `UpstreamProxy` / `DEFAULT_SYSTEM_PROXY_PORT`.
+  - `HttpFilterProxy::start` has **zero production callers**; `src/state/` already migrated to `adshield_proxy::DesktopProxyServer` (`crates/adshield-proxy/src/lib.rs`).
+  - `crates/adshield-dns/src/lib.rs:9,54-56` still compiles `http_proxy` on all non-WASM targets, leaking dead proxy code into mobile `adshield-ffi` builds.
+- **Decision**:
+  1. Promote `OutboundProxyConfig` (in `adshield-proto`) or move `UpstreamProxy` + `DEFAULT_SYSTEM_PROXY_PORT` to a single canonical home (`adshield-proto` / `adshield-proxy` + `system_proxy`), eliminating cross-crate leakage into `adshield-dns`.
+  2. **Delete** `crates/adshield-dns/src/http_proxy.rs` and its re-exports in `crates/adshield-dns/src/lib.rs`.
+- **Consequences**: Removes >1,100 LOC of dead parallel proxy code and shrinks mobile `adshield-dns` / `adshield-ffi` compile surfaces.
+
+---
+
+## ADR-002: `ControlPlaneBackend` as the Canonical Runtime Lifecycle Boundary
+
+- **Status**: Accepted (Wave 3 execution)
+- **Context**:
+  - `src/control_plane/` defines `ControlPlaneBackend` and 4 implementations (`DesktopProxyBackend`, `DesktopTunBackend`, `MacOsNetExtBackend`, `HeadlessControlPlaneFake`), plus `detect_preferred_tier`.
+  - Currently `AppController` (`src/state/protection.rs`, `src/state/filters.rs`) completely bypasses `ControlPlaneBackend`, directly managing `http_proxy_server`, `local_server`, `tls_mitm_engine`, and `system_proxy`, while `ControlPlaneBackend` implementations are unused sync status stubs.
+  - Note: NSH UI (`AppController`) runs on the reactive UI thread with `spawn(...)` async tasks, so blocking `#[async_trait]` across UI signals is unnecessary; the trait seam must support non-blocking command/apply semantics cleanly while preserving `Registry::fake("system_proxy", ...)` for `App.test.tsx`.
+- **Decision**:
+  1. Make `ControlPlaneBackend` (wrapped in an interior handle inside `AppController`) own the live runtime lifecycle for `DesktopSystemProxy` (`DesktopProxyServer` + `LocalDnsServer` + `system_proxy` activation/restore), `MacOsNetExt` (XPC / container staging), `DesktopTun`, and `HeadlessFake`.
+  2. Route `AppController` start/stop/reconfigure/reload_snapshot calls (`protection.rs`, `filters.rs`, `persistence::stage_desktop_snapshot`) exclusively through the active `ControlPlaneBackend`, removing parallel lifecycle state from `AppController`.
+- **Consequences**: Eliminates split-brain state between `AppController` fields and `ControlPlaneBackend`, wires `stage_desktop_snapshot` into active flow, and prepares Tier 1 macOS SysExt switching cleanly.
+
+---
+
+## ADR-003: Configuration & Enum SSOT (`adshield-proto` <-> `adshield-dns`)
+
+- **Status**: Accepted (Wave 2 execution)
+- **Context**:
+  - `BlockMode` (`adshield-dns/src/wire.rs:31-46`) duplicates `DnsBlockModeConfig` (`adshield-proto/src/config.rs:111-120`), requiring manual mapping in `src/state/mod.rs:1407-1415`.
+  - `ResolverConfig` (`adshield-dns/src/resolver.rs:92-128`) duplicates ~12 fields of `DnsServiceConfig` (`adshield-proto/src/config.rs:125-156`). As a result, `crates/adshield-netext-ffi/src/c_abi.rs:90-103,164-176` manually copies fields and **silently omits** `adblock_block_mode` / `hosts_block_mode`.
+  - `UpstreamProtocol` (`adshield-dns/src/upstream.rs`) and `IosDnsProtocol` (`adshield-filter/src/export.rs`) represent overlapping DNS transport metadata.
+- **Decision**:
+  1. Standardize conversion between `adshield_proto::{DnsBlockModeConfig, DnsServiceConfig, ServiceConfig}` and `adshield_dns::{BlockMode, ResolverConfig}` in a single canonical helper (`From` / `apply_service_config`), respecting `adshield-dns`'s optional dependency on `adshield-proto` (either `adshield-dns` depends on lightweight `adshield-proto` or provides a single feature-gated/trait conversion). *Note*: `adshield-proto` has zero heavy deps (`serde`, `thiserror`), so depending on `adshield-proto` from `adshield-dns` preserves WASM and mobile `<15 MiB` budgets cleanly!
+  2. Update `c_abi.rs` and `src/state/` to use the canonical conversion so `adblock_block_mode` / `hosts_block_mode` and future fields cannot drift.
+- **Consequences**: Fixes a real config propagation bug in macOS NetExt and removes manual field-by-field mapping boilerplate.
+
+---
+
+## ADR-004: Workspace Dependency & Feature Graph Hygiene
+
+- **Status**: Accepted (Wave 2 execution)
+- **Context**:
+  - `jni` has version skew (`"0.21"` in root `Cargo.toml:119` vs `"0.22"` in `crates/adshield-ffi/Cargo.toml`).
+  - `base64`, `bytes`, `http`, `quinn`, `ring`, `zeroize` are un-workspaced; `adshield-proxy` and `adshield-netext-ffi` use `{ path = ... }` instead of `.workspace = true`; `adshield-dns/Cargo.toml` declares `tokio` twice.
+- **Decision**:
+  1. Pin `base64`, `bytes`, `http`, `quinn`, `ring`, `zeroize` (and canonical `jni` once confirmed) in `[workspace.dependencies]` in root `Cargo.toml`.
+  2. Convert all internal crate path dependencies to `<crate>.workspace = true`.
+  3. Collapse duplicate `tokio` declarations and remove `http_proxy` from `adshield-dns`.
+- **Consequences**: Eliminates duplicate crate compilation and version drift across workspace members.
+
+---
+
+## ADR-005: `src/state/` Domain Cohesion & `helpers.rs` Dissolution
+
+- **Status**: Accepted (Wave 3 execution)
+- **Context**:
+  - `src/state/helpers.rs` (`928` LOC) is a non-cohesive grab-bag spanning persistence, DNS stamp formatting, subscription fetching, rule compilation, export text, toast timing, and GitHub updater semver logic.
+  - `src/state/` also repeats `sdns` parsing (`mod.rs`, `settings.rs`, `protection.rs`), GitHub mirror candidate loops (`filters.rs` 3x + `helpers.rs` 5x), and `vpn.status` transition handlers (`mod.rs` 2x).
+  - `src/state/persistence.rs:4` has an un-gated `use std::collections::HashSet;` warning on `wasm32`.
+- **Decision**:
+  1. Dissolve `src/state/helpers.rs`: relocate each function into the owning domain module (`persistence.rs`, `settings.rs`, `filters.rs`, `protection.rs`, `activity_feedback.rs`, `mod.rs`), deleting `helpers.rs` completely.
+  2. Extract single shared helpers for `sdns://` validation/application, GitHub Smart Mirror candidate execution, and `vpn.status` transition handling.
+  3. Fix `persistence.rs:4` `cfg` gate for zero `wasm32` warnings (`RUSTFLAGS="-D warnings"`).
+
+---
+
+## ADR-006: `src/ui/` Design System SSOT, Logic Isolation & `src/i18n/` Modularization
+
+- **Status**: Accepted (Wave 4 execution)
+- **Context**:
+  - `src/ui/*` (`8,923` LOC) contains duplicated modal scaffolds (`feedback.rs` 4x), pill/chip builders (`settings.rs` 4x, `protection.rs` 1x), toggle rows (`settings.rs`), inline scrims/colors/radii/typography, 4 dead symbols, a real color-swap bug (`settings.rs:2088-2110` `badge(fg, bg)`), and domain logic leaks (`RECOMMENDED_LIST_CATALOG`, `local://`, rule syntax classification, notification permission branching).
+  - `src/i18n.rs` (`6,037` LOC) holds 405 methods in one file including 19 dead methods and 2 obsolete `preset_*` no-op stubs.
+- **Decision**:
+  1. Expand `src/ui/theme.rs` as strict Design System SSOT (`Palette::MODAL_SCRIM`, `Palette::ON_NEUTRAL`, `Radius`, `Type`, `modal_shell`, `pill_choice_button`, `toggle_row`, `action_button_busy`) and remove Tailwind magic strings (`theme.rs:635`) and dead UI helpers.
+  2. Move URL-scheme, rule-type, catalog-filtering, and notification-permission logic out of `src/ui/*` into `src/state/*`.
+  3. Fix `updates_card` swapped `badge` arguments (`settings.rs:2088-2110`) and localize `"ON"`/`"OFF"` (`settings.rs:1514-1518`).
+  4. Convert `src/i18n.rs` into `src/i18n/{mod,protection,filters,activity,settings,notices,modals_mobile,desktop}.rs` using split `impl Lang` blocks (zero runtime overhead, 100% compile-time exhaustiveness), deleting the 19 unused methods and 2 `preset_*` stubs.
+  5. **Hard Constraint**: Preserve 100% of `App.test.tsx` element IDs, accessibility labels, visible copy, navigation tabs, consent gates, and pure-BYOL behavior.
+
+---
+
+## ADR-007: Shared Network, Host, Glob & Cache-Stem Utility Canonicalization
+
+- **Status**: Accepted (Wave 2–3 execution)
+- **Context**:
+  - `is_loopback_*` is implemented 3 times (`http_proxy.rs:852`, `peel.rs:832`, `system_proxy.rs:399`) plus ad-hoc `.ip().is_loopback()` checks; `is_private_or_link_local` vs `is_local_or_private_host` diverge on `[]`/`.localhost`.
+  - `parse_authority_host_port` is implemented 4 times (`http_proxy.rs`, `upstream.rs`, `stamp.rs`, `peel.rs`).
+  - Glob/wildcard matching is duplicated 4 times (`adshield-filter/rule.rs`, `adshield-proxy/rules_index.rs`, `adshield-tls/ca.rs`, `adshield-netext-ffi/flow_gate.rs` — exact copy of `ca.rs`).
+  - Hex encoding is duplicated 3 times (`ca.rs`, `ca_store.rs`, `snapshot.rs`).
+  - `safe_subscription_cache_stem` is duplicated in `persistence.rs:14` and `mobile_platform.rs:521`.
+- **Decision**: Consolidate each family into a single canonical utility in the lowest shared crate (`adshield-proto` for lightweight net/host/hex/glob helpers if zero-dep, or `adshield-filter`/`adshield-proxy` according to crate DAG) and delete all duplicates.
+
+---
+
+## ADR-008: Hot-Path Performance & Safety Hygiene
+
+- **Status**: Accepted (Wave 2 execution)
+- **Context**:
+  - `crates/adshield-proxy/src/filters.rs:1240` compiles `regex::Regex::new` inside per-request `apply_remove_params_to_uri`.
+  - `crates/adshield-netext-ffi/src/h3_mitm.rs:320,384` uses `.unwrap()` in non-test production code.
+- **Decision**:
+  1. Cache/precompile regexes in `adshield-proxy` (e.g., `OnceLock`/compiled `HttpRuleIndex` or bounded cache) so zero regex compilation occurs per HTTP request.
+  2. Replace `.unwrap()` in `h3_mitm.rs:320,384` with explicit error propagation (`H3MitmError`).
+
+---
+
+## Pending Confirmation Items (Do Not Delete Without Confirmation)
+
+1. **Android Dormant Kotlin VPN Bridge vs Active Java Bridge** (`platform/android/` + `crates/adshield-ffi`):
+   - **Observed**: `nsh.json:61` and `scripts/build-android-vpn-jar.sh:13` compile `AdShieldVpnService.java` (703 LOC), which loads `libnsh.so` (`src/mobile_platform.rs`). Meanwhile `AdShieldVpnService.kt` (591 LOC) + `AdShieldHostBridge.kt` (320 LOC) + `AdShieldNative.kt` (66 LOC) = `977` LOC define a colliding `com.adshield.app.vpn.AdShieldVpnService` targeting `libadshield_ffi.so` with **0 build-script callers**.
+   - **Decision Needed**: Confirm whether to **delete** the 3 dormant `.kt` files (leaving `AdShieldVpnService.java` as SSOT for APK builds) or keep them under a separate package/build script for standalone `adshield-ffi` consumers.
+2. **`jni` Crate Version Alignment (`0.21` vs `0.22`)**:
+   - **Observed**: Root `Cargo.toml:119` (`src/mobile_platform.rs`) uses `jni = "0.21"`, whereas `crates/adshield-ffi/Cargo.toml` uses `jni = "0.22"`.
+   - **Decision Needed**: Confirm whether to align `adshield-ffi` to `"0.21"` (matching `nsh-platform-android` / root `Cargo.toml` without touching `mobile_platform.rs` JNI calls) or upgrade root `Cargo.toml` + `src/mobile_platform.rs` to `"0.22"`.
+3. **Legacy `BUILTIN_PRESETS` in `crates/adshield-filter/src/presets.rs`**:
+   - **Observed**: `RECOMMENDED_LIST_CATALOG` is active opt-in BYOL UX, while `i18n.rs`'s `preset_title`/`preset_description` are dead stubs.
+   - **Decision Needed**: Confirm whether `BUILTIN_PRESETS` / `FilterPreset` / `preset_by_id` in `crates/adshield-filter/src/presets.rs` should be pruned if only kept for tests, or retained as metadata-only catalog structures.
