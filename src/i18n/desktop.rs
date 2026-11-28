@@ -137,10 +137,10 @@ impl Lang {
     pub const fn tray_open_activity(self) -> &'static str {
         match self {
             Self::En => "Open Activity Log",
-            Self::ZhHans => "打开查询日志",
-            Self::ZhHant => "開啟查詢日誌",
-            Self::Ja => "クエリログを開く",
-            Self::Ko => "쿼리 기록 열기",
+            Self::ZhHans => "打开活动日志",
+            Self::ZhHant => "開啟活動日誌",
+            Self::Ja => "アクティビティログを開く",
+            Self::Ko => "활동 기록 열기",
         }
     }
 }

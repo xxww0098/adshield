@@ -41,19 +41,19 @@ impl Lang {
     pub const fn advanced_settings_subtitle(self) -> &'static str {
         match self {
             Self::En => {
-                "Upstream DNS, engine options, GitHub acceleration & local proxy (defaults work out of the box)"
+                "Upstream DNS, filtering engine, GitHub acceleration & local proxy (optional)"
             }
             Self::ZhHans => {
-                "上游 DNS、拦截引擎选项、GitHub 加速与本地代理（默认已优化，一般无需修改）"
+                "上游 DNS、过滤引擎、GitHub 加速与本地代理（默认已优化，按需调整）"
             }
             Self::ZhHant => {
-                "上游 DNS、封鎖引擎選項、GitHub 加速與本機代理（預設已最佳化，一般無需修改）"
+                "上游 DNS、過濾引擎、GitHub 加速與本機代理（預設已最佳化，按需調整）"
             }
             Self::Ja => {
-                "アップストリーム DNS・エンジン・GitHub 加速・ローカルプロキシ（通常は変更不要）"
+                "アップストリーム DNS・エンジン・GitHub 加速・ローカルプロキシ（任意）"
             }
             Self::Ko => {
-                "업스트림 DNS, 엔진 옵션, GitHub 가속 및 로컬 프록시 (기본값으로 바로 사용 가능)"
+                "업스트림 DNS, 필터링 엔진, GitHub 가속 및 로컬 프록시 (선택 사항)"
             }
         }
     }
@@ -272,6 +272,17 @@ impl Lang {
     }
 
     #[must_use]
+    pub const fn btn_copied(self) -> &'static str {
+        match self {
+            Self::En => "Copied",
+            Self::ZhHans => "已复制",
+            Self::ZhHant => "已複製",
+            Self::Ja => "コピー済み",
+            Self::Ko => "복사됨",
+        }
+    }
+
+    #[must_use]
     pub const fn upstream_dns_title(self) -> &'static str {
         match self {
             Self::En => "Encrypted upstream DNS",
@@ -356,11 +367,11 @@ impl Lang {
     #[must_use]
     pub const fn ios_memory_ceiling_suffix(self) -> &'static str {
         match self {
-            Self::En => "KiB / 15,360 KiB iOS VPN limit",
+            Self::En => "KiB / 15,360 KiB iOS extension limit",
             Self::ZhHans => "KiB / 15,360 KiB iOS 扩展上限",
             Self::ZhHant => "KiB / 15,360 KiB iOS 擴充上限",
-            Self::Ja => "KiB / 15,360 KiB iOS 上限",
-            Self::Ko => "KiB / 15,360 KiB iOS 한도",
+            Self::Ja => "KiB / 15,360 KiB iOS 拡張上限",
+            Self::Ko => "KiB / 15,360 KiB iOS 확장 한도",
         }
     }
 
@@ -443,8 +454,8 @@ impl Lang {
     pub const fn android_bypass_title(self) -> &'static str {
         match self {
             Self::En => "Excluded apps",
-            Self::ZhHans => "应用白名单（跳过拦截）",
-            Self::ZhHant => "應用程式白名單（略過封鎖）",
+            Self::ZhHans => "排除应用",
+            Self::ZhHant => "排除應用程式",
             Self::Ja => "除外アプリ",
             Self::Ko => "제외 앱",
         }
@@ -454,17 +465,17 @@ impl Lang {
     pub const fn android_bypass_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "Apps added here bypass the local DNS privacy tunnel (helpful for banking or special apps)."
+                "Traffic from apps listed here bypasses local DNS filtering (useful for banking or carrier apps)."
             }
-            Self::ZhHans => "加入这里的应用将绕过本地 DNS 隐私隧道（适用于银行或其它特殊应用）。",
+            Self::ZhHans => "加入此列表的应用将绕过本地 DNS 过滤（适用于银行或部分特定应用）。",
             Self::ZhHant => {
-                "加入這裡的應用程式將繞過本機 DNS 隱私通道（適用於銀行或其他特殊應用）。"
+                "加入此清單的應用程式將略過本機 DNS 過濾（適用於銀行或特定應用程式）。"
             }
             Self::Ja => {
-                "登録したアプリはローカル DNS プライバシートンネルを経由しません（銀行アプリなど向け）。"
+                "登録したアプリはローカル DNS 保護を経由しません（銀行アプリなどに便利です）。"
             }
             Self::Ko => {
-                "여기에 추가된 앱은 로컬 DNS 개인정보 터널을 거치지 않습니다(금융 또는 특수 앱용)."
+                "여기에 추가된 앱은 로컬 DNS 필터링을 거치지 않습니다(금융 또는 특수 앱용)."
             }
         }
     }
@@ -473,10 +484,10 @@ impl Lang {
     pub const fn android_bypass_empty(self) -> &'static str {
         match self {
             Self::En => "No excluded apps. All Android apps route through AdShield.",
-            Self::ZhHans => "暂无绕过应用，所有 Android 应用流量均经过 AdShield 过滤。",
-            Self::ZhHant => "尚無繞過應用，所有 Android 應用流量皆經由 AdShield 過濾。",
+            Self::ZhHans => "暂无排除应用，所有 Android 应用均经过 AdShield 过滤。",
+            Self::ZhHant => "尚無排除應用程式，所有 Android 應用皆經由 AdShield 過濾。",
             Self::Ja => "除外アプリはありません。すべての Android アプリが AdShield を経由します。",
-            Self::Ko => "예외 앱이 없습니다. 모든 Android 앱이 AdShield를 통해 필터링됩니다.",
+            Self::Ko => "제외 앱이 없습니다. 모든 Android 앱이 AdShield를 통해 필터링됩니다.",
         }
     }
 
@@ -488,6 +499,17 @@ impl Lang {
             Self::ZhHant => "輸入套件名稱（如 com.example.bank）",
             Self::Ja => "パッケージ名（例: com.example.bank）",
             Self::Ko => "패키지 ID (예: com.example.bank)",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_add(self) -> &'static str {
+        match self {
+            Self::En => "Add",
+            Self::ZhHans => "添加",
+            Self::ZhHant => "新增",
+            Self::Ja => "追加",
+            Self::Ko => "추가",
         }
     }
 
@@ -691,11 +713,11 @@ impl Lang {
     #[must_use]
     pub const fn desktop_https_toggle_title(self) -> &'static str {
         match self {
-            Self::En => "Local HTTPS Filtering (Layer 2 CA)",
-            Self::ZhHans => "本地 HTTPS 过滤（第二层专属 CA）",
-            Self::ZhHant => "本機 HTTPS 過濾（第二層專屬 CA）",
-            Self::Ja => "ローカル HTTPS フィルタリング（レイヤー2 CA）",
-            Self::Ko => "로컬 HTTPS 필터링 (2단계 개인 CA)",
+            Self::En => "HTTPS Content Filtering",
+            Self::ZhHans => "HTTPS 内容过滤",
+            Self::ZhHant => "HTTPS 內容過濾",
+            Self::Ja => "HTTPS コンテンツフィルタリング",
+            Self::Ko => "HTTPS 콘텐츠 필터링",
         }
     }
 
@@ -703,19 +725,19 @@ impl Lang {
     pub const fn desktop_https_toggle_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "Off by default (Layer 1 zero-CA). Enables cosmetic CSS, scriptlets, URL path rules, and Stealth Mode over HTTPS."
+                "Off by default (zero-CA DNS mode). Decrypts HTTPS locally to enable cosmetic rules, URL path filtering, scriptlets, and Stealth Mode."
             }
             Self::ZhHans => {
-                "默认关闭（第一层零证书模式）。开启后支持 HTTPS 页面元素隐藏、脚本注入、路径拦截与隐身模式。"
+                "默认关闭（零证书 DNS 模式）。开启后在本地解密 HTTPS，支持元素隐藏、路径过滤、脚本注入与隐身模式。"
             }
             Self::ZhHant => {
-                "預設關閉（第一層零憑證模式）。開啟後支援 HTTPS 頁面元素隱藏、腳本注入、路徑攔截與隱身模式。"
+                "預設關閉（零憑證 DNS 模式）。開啟後於本機解密 HTTPS，支援元素隱藏、路徑過濾、腳本注入與隱身模式。"
             }
             Self::Ja => {
-                "既定オフ（ゼロ CA）。有効化すると HTTPS 上で CSS 非表示・スクリプトレット・パス規則が動作します。"
+                "既定オフ（ゼロ CA モード）。有効にするとローカルで HTTPS を復号し、要素非表示・パス遮断・スクリプトレット・ステルスモードが動作します。"
             }
             Self::Ko => {
-                "기본 꺼짐(제로 CA). 켜면 HTTPS에서 요소 숨김, 스크립틀릿, 경로 규칙 및 스텔스 모드가 동작합니다."
+                "기본 꺼짐(제로 CA 모드). 켜면 로컬에서 HTTPS를 복호화해 요소 숨김, 경로 필터링, 스크립틀릿 및 스텔스 모드가 동작합니다."
             }
         }
     }
@@ -734,10 +756,10 @@ impl Lang {
     #[must_use]
     pub const fn desktop_https_h3_desc(self) -> &'static str {
         match self {
-            Self::En => "When off, AdShield strips Alt-Svc / HTTPS h3 ALPN so browsers cleanly use HTTP/2.",
-            Self::ZhHans => "关闭时自动剥离 Alt-Svc 与 HTTPS h3 标记，使浏览器无缝回退至 HTTP/2 过滤。",
-            Self::ZhHant => "關閉時自動剝離 Alt-Svc 與 HTTPS h3 標記，使瀏覽器無縫回退至 HTTP/2 過濾。",
-            Self::Ja => "オフ時は Alt-Svc / h3 ALPN を除去し HTTP/2 へ安全にフォールバックします。",
+            Self::En => "When off, AdShield strips Alt-Svc / h3 ALPN so browsers fall back cleanly to HTTP/2.",
+            Self::ZhHans => "关闭时自动移除 Alt-Svc 与 h3 协商标记，让浏览器平稳回退到 HTTP/2 过滤。",
+            Self::ZhHant => "關閉時自動移除 Alt-Svc 與 h3 協商標記，讓瀏覽器平穩回退至 HTTP/2 過濾。",
+            Self::Ja => "オフ時は Alt-Svc / h3 ALPN を除去し、ブラウザを安全に HTTP/2 へフォールバックします。",
             Self::Ko => "끄면 Alt-Svc / h3 ALPN을 제거하여 브라우저가 안전하게 HTTP/2로 전환됩니다.",
         }
     }
@@ -745,33 +767,33 @@ impl Lang {
     #[must_use]
     pub const fn desktop_https_ech_title(self) -> &'static str {
         match self {
-            Self::En => "Strip ECH from local HTTPS DNS answers",
-            Self::ZhHans => "向本机剥离 HTTPS 记录中的 ECH 参数",
-            Self::ZhHant => "向本機剝離 HTTPS 記錄中的 ECH 參數",
-            Self::Ja => "ローカル HTTPS DNS 応答から ECH を除去",
-            Self::Ko => "로컬 HTTPS DNS 응답에서 ECH 제거",
+            Self::En => "Strip ECH from local DNS answers",
+            Self::ZhHans => "向本机移除 DNS 中的 ECH 参数",
+            Self::ZhHant => "向本機移除 DNS 中的 ECH 參數",
+            Self::Ja => "ローカル DNS 応答から ECH を除去",
+            Self::Ko => "로컬 DNS 응답에서 ECH 제거",
         }
     }
 
     #[must_use]
     pub const fn desktop_https_ech_desc(self) -> &'static str {
         match self {
-            Self::En => "Keeps SNI visible to the local MITM engine while preserving upstream ECH privacy.",
-            Self::ZhHans => "确保本地引擎可见 SNI，同时在上游出站侧继续使用缓存 ECH 保护隐私。",
-            Self::ZhHant => "確保本機引擎可見 SNI，同時於上游出站側繼續使用快取 ECH 保護隱私。",
-            Self::Ja => "ローカル側で SNI を認識しつつ、上流接続ではキャッシュ済み ECH 保護を維持します。",
-            Self::Ko => "로컬에서 SNI를 확인하면서 업스트림 연결에서는 ECH 보호를 유지합니다.",
+            Self::En => "Lets local HTTPS filtering read the domain name (SNI) while keeping upstream connections encrypted.",
+            Self::ZhHans => "让本机 HTTPS 过滤可识别目标域名（SNI），同时在上游连接中保留 ECH 隐私保护。",
+            Self::ZhHant => "讓本機 HTTPS 過濾可辨識目標網域（SNI），同時於上游連線中保留 ECH 隱私保護。",
+            Self::Ja => "ローカル側で接続先ドメイン（SNI）を判定しつつ、上流通信では ECH 保護を維持します。",
+            Self::Ko => "로컬 필터링이 도메인(SNI)을 확인할 수 있게 하면서 업스트림 연결에서는 ECH 보호를 유지합니다.",
         }
     }
 
     #[must_use]
     pub const fn desktop_ssl_exclusions_title(self) -> &'static str {
         match self {
-            Self::En => "SSL Compatibility Exclusions (transparent & editable)",
-            Self::ZhHans => "SSL 兼容性排除列表（完全透明可编辑）",
-            Self::ZhHant => "SSL 相容性排除清單（完全透明可編輯）",
-            Self::Ja => "SSL 互換性除外リスト（編集可能）",
-            Self::Ko => "SSL 호환성 제외 목록 (편집 가능)",
+            Self::En => "SSL exclusions",
+            Self::ZhHans => "SSL 排除列表",
+            Self::ZhHant => "SSL 排除清單",
+            Self::Ja => "SSL 除外リスト",
+            Self::Ko => "SSL 제외 목록",
         }
     }
 
@@ -943,7 +965,7 @@ impl Lang {
     #[must_use]
     pub const fn desktop_doh_intercept_title(self) -> &'static str {
         match self {
-            Self::En => "Intercept browser-built-in DoH",
+            Self::En => "Intercept browser DNS-over-HTTPS (DoH)",
             Self::ZhHans => "拦截浏览器内置 DoH 请求",
             Self::ZhHant => "攔截瀏覽器內建 DoH 請求",
             Self::Ja => "ブラウザ内蔵 DoH をインターセプト",
@@ -954,11 +976,11 @@ impl Lang {
     #[must_use]
     pub const fn desktop_doh_intercept_desc(self) -> &'static str {
         match self {
-            Self::En => "Answers application/dns-message POST/GET queries in-process via AdShield DNS.",
-            Self::ZhHans => "在本地进程内直接接管浏览器发送的 DoH 报文，防止绕过规则。",
-            Self::ZhHant => "於本機程序內直接接管瀏覽器傳送的 DoH 封包，防止繞過規則。",
-            Self::Ja => "ブラウザの DoH クエリを AdShield DNS でプロセス内処理します。",
-            Self::Ko => "브라우저의 DoH 쿼리를 AdShield DNS에서 인프로세스로 처리합니다.",
+            Self::En => "Routes browser-built-in DoH requests through AdShield DNS so your filter rules still apply.",
+            Self::ZhHans => "在本地接管浏览器内置 DoH 查询，防止绕过当前过滤规则。",
+            Self::ZhHant => "於本機接管瀏覽器內建 DoH 查詢，防止繞過目前過濾規則。",
+            Self::Ja => "ブラウザ内蔵 DoH クエリを AdShield DNS で処理し、ルール回避を防ぎます。",
+            Self::Ko => "브라우저 내장 DoH 쿼리를 AdShield DNS로 처리해 필터 우회를 방지합니다.",
         }
     }
 
@@ -966,8 +988,8 @@ impl Lang {
     pub const fn desktop_sequoia_relay_title(self) -> &'static str {
         match self {
             Self::En => "macOS Sequoia Private Relay compatibility",
-            Self::ZhHans => "macOS Sequoia 专用代理兼容性开关",
-            Self::ZhHant => "macOS Sequoia 私密轉送相容性開關",
+            Self::ZhHans => "macOS Sequoia iCloud 专用代理兼容",
+            Self::ZhHant => "macOS Sequoia iCloud 私密轉送相容性",
             Self::Ja => "macOS Sequoia プライベートリレー互換対策",
             Self::Ko => "macOS Sequoia 비공개 릴레이 호환성",
         }
@@ -976,11 +998,11 @@ impl Lang {
     #[must_use]
     pub const fn desktop_sequoia_relay_desc(self) -> &'static str {
         match self {
-            Self::En => "Returns NXDOMAIN for mask.icloud.com canaries so Safari uses local DNS filtering.",
-            Self::ZhHans => "对 mask.icloud.com 探测域名返回 NXDOMAIN，避免 Safari 绕过本机透明过滤。",
-            Self::ZhHant => "對 mask.icloud.com 探測網域回傳 NXDOMAIN，避免 Safari 繞過本機透明過濾。",
-            Self::Ja => "mask.icloud.com に NXDOMAIN を返し Safari のローカルフィルタ回避を防ぎます。",
-            Self::Ko => "mask.icloud.com에 NXDOMAIN을 반환하여 Safari의 로컬 필터 우회를 방지합니다.",
+            Self::En => "Blocks Safari's mask.icloud.com probe with NXDOMAIN so local DNS filtering stays active.",
+            Self::ZhHans => "对 mask.icloud.com 探测返回 NXDOMAIN，避免 Safari 绕过本机 DNS 过滤。",
+            Self::ZhHant => "對 mask.icloud.com 探測回傳 NXDOMAIN，避免 Safari 繞過本機 DNS 過濾。",
+            Self::Ja => "mask.icloud.com への確認に NXDOMAIN を返し、Safari がローカル保護を迂回するのを防ぎます。",
+            Self::Ko => "mask.icloud.com 확인 요청에 NXDOMAIN을 반환해 Safari의 로컬 필터 우회를 방지합니다.",
         }
     }
 
@@ -1042,22 +1064,22 @@ impl Lang {
     #[must_use]
     pub const fn desktop_har_title(self) -> &'static str {
         match self {
-            Self::En => "Opt-in HAR traffic recording (0600 local file)",
-            Self::ZhHans => "手动开启 HAR 流量抓包诊断（仅 0600 本地文件）",
-            Self::ZhHant => "手動開啟 HAR 流量擷取診斷（僅 0600 本機檔案）",
-            Self::Ja => "オプトイン HAR 記録（0600 ローカルファイル）",
-            Self::Ko => "선택형 HAR 트래픽 기록 (0600 로컬 파일)",
+            Self::En => "Save HTTP diagnostic log (HAR)",
+            Self::ZhHans => "保存 HTTP 诊断抓包（HAR）",
+            Self::ZhHant => "儲存 HTTP 診斷擷取（HAR）",
+            Self::Ja => "HTTP 診断ログ（HAR）を保存",
+            Self::Ko => "HTTP 진단 로그(HAR) 저장",
         }
     }
 
     #[must_use]
     pub const fn desktop_har_desc(self) -> &'static str {
         match self {
-            Self::En => "Strictly off by default. Records decrypted HTTP metadata locally only while explicitly enabled.",
-            Self::ZhHans => "默认严格关闭，仅在排查网页规则问题时按需开启，绝不上传。",
-            Self::ZhHant => "預設嚴格關閉，僅於排查網頁規則問題時按需開啟，絕不上傳。",
-            Self::Ja => "既定オフ。手動で有効にした間のみローカルへ診断用 HAR を記録します。",
-            Self::Ko => "기본 꺼짐. 명시적으로 켠 동안에만 진단용 HAR을 로컬에 기록합니다.",
+            Self::En => "Off by default. Temporarily writes decrypted HTTP metadata to a private local file (0600) while enabled.",
+            Self::ZhHans => "默认关闭。开启期间仅将解密后的 HTTP 元数据写入本地私有文件（0600 权限），绝不上传。",
+            Self::ZhHant => "預設關閉。開啟期間僅將解密後的 HTTP 中繼資料寫入本機私有檔案（0600 權限），絕不上傳。",
+            Self::Ja => "既定オフ。有効な間のみ復号済み HTTP メタデータをローカル専用ファイル（0600）に記録します。",
+            Self::Ko => "기본 꺼짐. 켠 동안에만 복호화된 HTTP 메타데이터를 로컬 전용 파일(0600)에 기록합니다.",
         }
     }
 
@@ -1087,19 +1109,19 @@ impl Lang {
     pub const fn desktop_apps_tier1_hint(self) -> &'static str {
         match self {
             Self::En => {
-                "Per-application allowlist applies in macOS System Extension (Tier 1) mode; local system proxy mode filters all apps using system proxy settings."
+                "Per-app selection applies in macOS System Extension mode. In local proxy mode, all apps using the system proxy are filtered."
             }
             Self::ZhHans => {
-                "提示：按应用筛选名单在 macOS 系统扩展（Tier 1）模式下生效；当前本地系统代理模式默认接管遵循系统代理的应用。"
+                "按应用筛选仅在 macOS 系统扩展模式下生效；当前本地系统代理模式会过滤所有走系统代理的应用。"
             }
             Self::ZhHant => {
-                "提示：依應用程式篩選清單於 macOS 系統延伸功能（Tier 1）模式生效；目前本機系統代理模式預設接管遵循系統代理的應用。"
+                "依應用程式篩選僅於 macOS 系統延伸功能模式生效；目前本機系統代理模式會過濾所有使用系統代理的應用。"
             }
             Self::Ja => {
-                "アプリ別フィルタは macOS システム拡張（Tier 1）モードで有効になります。"
+                "アプリ別選択は macOS システム拡張モードで有効です。ローカルプロキシモードではシステムプロキシ経由の通信が対象になります。"
             }
             Self::Ko => {
-                "앱별 필터 목록은 macOS 시스템 확장(Tier 1) 모드에서 적용됩니다."
+                "앱별 선택은 macOS 시스템 확장 모드에서 적용됩니다. 로컬 프록시 모드에서는 시스템 프록시를 사용하는 모든 앱이 필터링됩니다."
             }
         }
     }

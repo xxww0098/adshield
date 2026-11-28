@@ -71,9 +71,9 @@ pub use self::activity_feedback::{is_newer_semver, parse_github_release_version}
 pub use self::activity_feedback::{format_query_log_detail, has_packaged_updater};
 use self::activity_feedback::status_toast_duration_ms;
 pub use self::filters::{
-    build_local_import_metadata, classify_custom_rule, derive_subscription_name_from_url,
-    display_url_without_query, domain_matches_important_rule, format_user_rule_input,
-    validate_custom_subscription_url,
+    build_local_import_metadata, can_quick_override_domain, classify_custom_rule,
+    derive_subscription_name_from_url, display_url_without_query, domain_matches_important_rule,
+    format_user_rule_input, validate_custom_subscription_url,
 };
 use self::filters::{build_subscription_rows, compile_engine};
 pub use self::persistence::parse_persisted_state;
@@ -197,6 +197,77 @@ pub enum CustomRuleKind {
     Cosmetic,
     Allow,
     Block,
+}
+
+/// Number of rolling telemetry samples rendered in the Protection Shield Activity wave canvas.
+pub const TELEMETRY_WAVE_BUCKETS: usize = 20;
+
+/// One rolling traffic bucket (blocked vs. allowed DNS queries) for the telemetry wave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TelemetryBucket {
+    pub blocked: u64,
+    pub allowed: u64,
+}
+
+impl TelemetryBucket {
+    /// Total DNS queries captured in this bucket.
+    #[must_use]
+    pub const fn total(self) -> u64 {
+        self.blocked + self.allowed
+    }
+}
+
+/// Fixed-capacity rolling time-series ring buffer for the Protection telemetry canvas.
+/// Holds only anonymous aggregate query counts (zero domain names).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TelemetryWaveHistory {
+    pub buckets: [TelemetryBucket; TELEMETRY_WAVE_BUCKETS],
+    pub rev: u64,
+}
+
+impl Default for TelemetryWaveHistory {
+    fn default() -> Self {
+        Self {
+            buckets: [TelemetryBucket::default(); TELEMETRY_WAVE_BUCKETS],
+            rev: 0,
+        }
+    }
+}
+
+impl TelemetryWaveHistory {
+    /// Records a positive traffic delta either by shifting a new rightmost bucket or
+    /// accumulating into the active rightmost bucket, and bumps `rev`.
+    pub fn record_delta(&mut self, blocked: u64, allowed: u64, start_new_bucket: bool) {
+        if blocked == 0 && allowed == 0 {
+            return;
+        }
+        if start_new_bucket {
+            self.buckets.copy_within(1.., 0);
+            self.buckets[TELEMETRY_WAVE_BUCKETS - 1] = TelemetryBucket { blocked, allowed };
+        } else {
+            let last = &mut self.buckets[TELEMETRY_WAVE_BUCKETS - 1];
+            last.blocked += blocked;
+            last.allowed += allowed;
+        }
+        self.rev = self.rev.wrapping_add(1);
+    }
+
+    /// Returns `true` when at least one bucket contains traffic.
+    #[must_use]
+    pub fn has_activity(&self) -> bool {
+        self.buckets.iter().any(|b| b.total() > 0)
+    }
+
+    /// Peak single-series bucket value (minimum `1` to prevent division by zero).
+    #[must_use]
+    pub fn peak(&self) -> u64 {
+        self.buckets
+            .iter()
+            .map(|b| b.blocked.max(b.allowed))
+            .max()
+            .unwrap_or(1)
+            .max(1)
+    }
 }
 
 /// Tri-state permission/readiness indicator for mobile status notifications.
@@ -451,6 +522,9 @@ pub struct PersistedState {
     /// Whether the user has reviewed and explicitly accepted the on-device privacy & data-handling disclosure.
     #[serde(default)]
     pub privacy_consent_accepted: bool,
+    /// Whether the user has completed or skipped the first-run Getting Started checklist on Home.
+    #[serde(default)]
+    pub onboarding_dismissed: bool,
     /// Blocking wire synthesis mode.
     pub block_mode: BlockMode,
     /// Selected upstream preset ID.
@@ -582,6 +656,7 @@ impl Default for PersistedState {
         Self {
             protection_enabled: false,
             privacy_consent_accepted: false,
+            onboarding_dismissed: false,
             block_mode: BlockMode::NullIp,
             upstream_id: UPSTREAM_PRESETS[0].id.to_owned(),
             cname_uncloaking: true,
@@ -702,6 +777,7 @@ pub struct AppController {
     // Core persisted & reactive protection settings
     pub protection_enabled: Signal<bool>,
     pub privacy_consent_accepted: Signal<bool>,
+    pub onboarding_dismissed: Signal<bool>,
     pub show_privacy_consent_modal: Signal<bool>,
     pub show_open_source_notices_modal: Signal<bool>,
     pub pending_deep_link: Signal<Option<PendingDeepLink>>,
@@ -754,6 +830,7 @@ pub struct AppController {
     // Live telemetry & engine snapshots
     pub engine_stats: Signal<EngineStats>,
     pub traffic_stats: Signal<TrafficStats>,
+    pub telemetry_wave: Signal<TelemetryWaveHistory>,
     pub cache_stats: Signal<CacheStats>,
     pub logs: Signal<Vec<QueryLogEntry>>,
     pub top_blocked: Signal<Vec<DomainHitCount>>,
@@ -782,6 +859,8 @@ pub struct AppController {
     toast_exit_timer: Rc<RefCell<Option<Spawned<()>>>>,
     battery_recheck_timer: Rc<RefCell<Option<Spawned<()>>>>,
     last_toast_tick: Rc<Cell<Option<Instant>>>,
+    last_wave_traffic: Rc<Cell<TrafficStats>>,
+    last_wave_bucket_at: Rc<Cell<Option<Instant>>>,
     last_status_notif_sig: Rc<RefCell<Option<MobileStatusNotifSignature>>>,
     control_plane: Rc<RefCell<Box<dyn crate::control_plane::ControlPlaneBackend>>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -965,6 +1044,7 @@ impl AppController {
 
             protection_enabled: signal(initial_protection_enabled),
             privacy_consent_accepted: signal(persisted.privacy_consent_accepted),
+            onboarding_dismissed: signal(persisted.onboarding_dismissed),
             show_privacy_consent_modal: signal(false),
             show_open_source_notices_modal: signal(false),
             pending_deep_link: signal(None),
@@ -1017,6 +1097,7 @@ impl AppController {
 
             engine_stats: signal(engine_stats_val),
             traffic_stats: signal(resolver.traffic_stats()),
+            telemetry_wave: signal(TelemetryWaveHistory::default()),
             cache_stats: signal(resolver.cache_stats()),
             logs: signal(Vec::new()),
             top_blocked: signal(Vec::new()),
@@ -1044,6 +1125,8 @@ impl AppController {
             toast_exit_timer: Rc::new(RefCell::new(None)),
             battery_recheck_timer: Rc::new(RefCell::new(None)),
             last_toast_tick: Rc::new(Cell::new(None)),
+            last_wave_traffic: Rc::new(Cell::new(TrafficStats::default())),
+            last_wave_bucket_at: Rc::new(Cell::new(None)),
             last_status_notif_sig: Rc::new(RefCell::new(None)),
             control_plane,
             #[cfg(not(target_arch = "wasm32"))]

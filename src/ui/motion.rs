@@ -6,23 +6,26 @@
 //! foreground-gated live indicators, and intentional `reduce_motion()` alternatives that
 //! strip spatial travel while keeping state confirmations legible.
 
-use std::cell::Cell;
+use std::{array, cell::Cell};
 
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition, platform::Lifecycle, prelude::*};
 
-use crate::ui::theme::is_wide_layout;
+use crate::{
+    state::{TELEMETRY_WAVE_BUCKETS, TelemetryWaveHistory},
+    ui::theme::is_wide_layout,
+};
 
 /// Confident exponential deceleration for arrivals and state morphs (`cubic-bezier(0.16, 1, 0.3, 1)`).
 pub const EASE_OUT_EXPO: Easing = Easing::Bezier(0.16, 1.0, 0.3, 1.0);
 
 /// Immediate touch & pointer control feedback duration (snappy mobile press, hover, focus ring).
-pub const DURATION_FEEDBACK_MS: f32 = 110.0;
+pub const DURATION_FEEDBACK_MS: f32 = 90.0;
 
 /// Routine state change duration (colors, connected-segment corner morph, badge swaps).
-pub const DURATION_STATE_MS: f32 = 200.0;
+pub const DURATION_STATE_MS: f32 = 160.0;
 
 /// Fast exit / unwind duration (exits faster than entrances).
-pub const DURATION_EXIT_MS: f32 = 140.0;
+pub const DURATION_EXIT_MS: f32 = 120.0;
 
 /// Calm opacity-only confirmation duration used when OS Reduce Motion is enabled.
 pub const DURATION_REDUCED_MS: f32 = 120.0;
@@ -31,6 +34,9 @@ pub const DURATION_REDUCED_MS: f32 = 120.0;
 /// Because the scallop has 10-fold rotational symmetry, resting at `36°` when active
 /// matches `0°` visually on boot while rotating one crisp lobe forward/back on toggle.
 pub const SCALLOP_LOCK_DEGREES: f32 = 36.0;
+
+/// One lobe pitch of the 8-lobe scalloped brand medallion (`360° / 8 = 45°`).
+pub const MEDALLION_LOCK_DEGREES: f32 = 45.0;
 
 /// Tactile damped spring for the focal 10-lobe shield engagement (~340 ms settle, crisp lock).
 #[must_use]
@@ -111,6 +117,8 @@ pub struct HeroShieldMotion {
     /// Tracks whether the toggle originated from a direct touch/pointer press so arming
     /// springs smoothly out of the compressed press without a double-dip hitch.
     pressed_down: Signal<bool>,
+    /// Tracks desktop/web pointer hover poise without moving the outer hit target.
+    hovered: Signal<bool>,
 }
 
 impl HeroShieldMotion {
@@ -126,6 +134,7 @@ impl HeroShieldMotion {
             halo_scale: animated_value(0.90),
             halo_opacity: animated_value(0.0),
             pressed_down: signal(false),
+            hovered: signal(false),
         };
 
         let last_enabled = Cell::new(initial);
@@ -195,6 +204,24 @@ impl HeroShieldMotion {
         motion
     }
 
+    /// Poises the inner scalloped seal on desktop/web pointer enter without moving the hit target.
+    pub fn hover_enter(&self) {
+        self.hovered.set(true);
+        if reduce_motion() || self.pressed_down.get_untracked() {
+            return;
+        }
+        let _ = self.scallop_scale.spring(1.045, control_spring());
+    }
+
+    /// Settles the inner scalloped seal back to `1.0` when the pointer leaves.
+    pub fn hover_leave(&self) {
+        self.hovered.set(false);
+        if reduce_motion() || self.pressed_down.get_untracked() {
+            return;
+        }
+        let _ = self.scallop_scale.spring(1.0, control_spring());
+    }
+
     /// Compresses the inner scalloped seal on pointer/touch down without moving the hit target.
     pub fn press_down(&self) {
         self.pressed_down.set(true);
@@ -204,13 +231,18 @@ impl HeroShieldMotion {
         let _ = self.scallop_scale.timing(0.91, 80.0, Easing::EaseOut);
     }
 
-    /// Releases the inner scalloped seal back to `1.0` smoothly if no toggle replaced it.
+    /// Releases the inner scalloped seal smoothly if no toggle replaced it.
     pub fn press_up(&self) {
         if reduce_motion() {
             self.scallop_scale.set(1.0);
             return;
         }
-        let _ = self.scallop_scale.spring(1.0, control_spring());
+        let target = if self.hovered.get_untracked() {
+            1.045
+        } else {
+            1.0
+        };
+        let _ = self.scallop_scale.spring(target, control_spring());
     }
 
     fn settle_reduced_static(&self, active: bool) {
@@ -226,6 +258,36 @@ impl HeroShieldMotion {
         self.halo_scale.set(0.90);
         self.halo_opacity.set(0.0);
     }
+}
+
+/// Mechanical 45° lock rotation for the 8-lobe scalloped brand medallion in the sidebar,
+/// echoing the 10-lobe hero seal across all tabs. Static under Reduce Motion.
+#[must_use]
+pub fn scallop_medallion_rotate(active: Signal<bool>) -> AnimatedValue {
+    let initial = if active.get_untracked() {
+        MEDALLION_LOCK_DEGREES
+    } else {
+        0.0
+    };
+    let rotate = animated_value(initial);
+    let previous = Cell::new(active.get_untracked());
+
+    effect(move || {
+        let now = active.get();
+        if previous.replace(now) == now {
+            return;
+        }
+        let target = if now { MEDALLION_LOCK_DEGREES } else { 0.0 };
+        if reduce_motion() {
+            rotate.set(target);
+        } else if now {
+            let _ = rotate.spring(target, control_spring());
+        } else {
+            let _ = rotate.timing(0.0, 200.0, EASE_OUT_EXPO);
+        }
+    });
+
+    rotate
 }
 
 /// Calm foreground-only breathing opacity for the tiny live status indicator dot.
@@ -364,11 +426,11 @@ pub fn directional_tab_motion<T: PartialEq + Copy + 'static>(
             } else {
                 -1.0
             };
-            opacity.set(0.35);
-            translate_x.set(dir * travel_x);
+            opacity.set(0.5);
+            translate_x.set(dir * travel_x.min(10.0));
             let _ = Animation::parallel([
-                Animation::timing(&opacity, 1.0, Timing::new(180.0, EASE_OUT_EXPO)),
-                Animation::timing(&translate_x, 0.0, Timing::new(210.0, EASE_OUT_EXPO)),
+                Animation::timing(&opacity, 1.0, Timing::new(135.0, EASE_OUT_EXPO)),
+                Animation::timing(&translate_x, 0.0, Timing::new(150.0, EASE_OUT_EXPO)),
             ])
             .start();
         }
@@ -413,21 +475,21 @@ pub fn adaptive_nav_motion<T: PartialEq + Copy + 'static>(
         } else {
             -1.0
         };
-        opacity.set(0.35);
+        opacity.set(0.5);
         if is_wide_layout() {
             translate_x.set(0.0);
-            translate_y.set(dir * 8.0);
+            translate_y.set(dir * 6.0);
             let _ = Animation::parallel([
-                Animation::timing(&opacity, 1.0, Timing::new(165.0, EASE_OUT_EXPO)),
-                Animation::timing(&translate_y, 0.0, Timing::new(190.0, EASE_OUT_EXPO)),
+                Animation::timing(&opacity, 1.0, Timing::new(130.0, EASE_OUT_EXPO)),
+                Animation::timing(&translate_y, 0.0, Timing::new(150.0, EASE_OUT_EXPO)),
             ])
             .start();
         } else {
             translate_y.set(0.0);
-            translate_x.set(dir * 18.0);
+            translate_x.set(dir * 10.0);
             let _ = Animation::parallel([
-                Animation::timing(&opacity, 1.0, Timing::new(180.0, EASE_OUT_EXPO)),
-                Animation::timing(&translate_x, 0.0, Timing::new(210.0, EASE_OUT_EXPO)),
+                Animation::timing(&opacity, 1.0, Timing::new(135.0, EASE_OUT_EXPO)),
+                Animation::timing(&translate_x, 0.0, Timing::new(150.0, EASE_OUT_EXPO)),
             ])
             .start();
         }
@@ -539,4 +601,234 @@ pub fn animated_ratio(ratio_fn: impl Fn() -> f32 + 'static) -> AnimatedValue {
     });
 
     ratio
+}
+
+/// Foreground-gated concentric sonar ring + live block-intercept shockwave
+/// rendered behind the 10-lobe scalloped hero toggle seal.
+#[derive(Clone, Copy)]
+pub struct HeroFieldMotion {
+    /// Ambient sonar ring radius (`32 -> 56 pt`) while protection is active.
+    pub ambient_radius: AnimatedValue,
+    /// Ambient sonar ring opacity (`0.0 -> 0.16 -> 0.0`).
+    pub ambient_alpha: AnimatedValue,
+    /// Reactive shockwave ring radius (`34 -> 62 pt`) on new blocked queries.
+    pub intercept_radius: AnimatedValue,
+    /// Reactive shockwave ring opacity (`0.36 -> 0.0`).
+    pub intercept_alpha: AnimatedValue,
+}
+
+impl HeroFieldMotion {
+    /// Wires foreground-only ambient sonar and reactive intercept pulses.
+    #[must_use]
+    pub fn new(active: Signal<bool>, blocked_queries: impl Fn() -> u64 + 'static) -> Self {
+        let ambient_radius = animated_value(32.0);
+        let ambient_alpha = animated_value(0.0);
+        let intercept_radius = animated_value(34.0);
+        let intercept_alpha = animated_value(0.0);
+
+        let r_anim = Animation::keyframes(
+            &ambient_radius,
+            [
+                Keyframe::at(0.0, 32.0),
+                Keyframe::at(0.72, 56.0),
+                Keyframe::at(1.0, 56.0),
+            ],
+            KeyframeTiming::new(2600.0)
+                .easing(EASE_OUT_EXPO)
+                .infinite()
+                .frame_rate(24.0),
+        );
+        let a_anim = Animation::keyframes(
+            &ambient_alpha,
+            [
+                Keyframe::at(0.0, 0.0),
+                Keyframe::at(0.18, 0.16),
+                Keyframe::at(0.72, 0.0),
+                Keyframe::at(1.0, 0.0),
+            ],
+            KeyframeTiming::new(2600.0)
+                .easing(Easing::EaseOut)
+                .infinite()
+                .frame_rate(24.0),
+        );
+
+        let r_loop = r_anim.clone();
+        let a_loop = a_anim.clone();
+        effect(move || {
+            let win_visible = nsh_core::element::desktop::window_state()
+                .is_none_or(|s| s.visible && !s.minimized);
+            let run =
+                active.get() && !reduce_motion() && lifecycle() == Lifecycle::Active && win_visible;
+            if run {
+                let _ = r_loop.start();
+                let _ = a_loop.start();
+            } else {
+                r_loop.stop();
+                a_loop.stop();
+                ambient_radius.set(32.0);
+                ambient_alpha.set(0.0);
+            }
+        });
+
+        let prev_blocked = Cell::new(untracked(&blocked_queries));
+        effect(move || {
+            let next = blocked_queries();
+            let prev = prev_blocked.replace(next);
+            let win_visible = nsh_core::element::desktop::window_state()
+                .is_none_or(|s| s.visible && !s.minimized);
+            if next > prev
+                && active.get_untracked()
+                && !reduce_motion()
+                && lifecycle() == Lifecycle::Active
+                && win_visible
+            {
+                intercept_radius.stop();
+                intercept_alpha.stop();
+                intercept_radius.set(34.0);
+                intercept_alpha.set(0.36);
+                let _ = Animation::parallel([
+                    Animation::timing(
+                        &intercept_radius,
+                        62.0,
+                        Timing::new(420.0, EASE_OUT_EXPO),
+                    ),
+                    Animation::timing(&intercept_alpha, 0.0, Timing::new(420.0, EASE_OUT_EXPO)),
+                ])
+                .start();
+            }
+        });
+
+        cleanup(move || {
+            r_anim.stop();
+            a_anim.stop();
+            intercept_radius.stop();
+            intercept_alpha.stop();
+        });
+
+        Self {
+            ambient_radius,
+            ambient_alpha,
+            intercept_radius,
+            intercept_alpha,
+        }
+    }
+}
+
+/// UI-thread animated coordinates and interactive scrub reticle for the telemetry wave canvas.
+#[derive(Clone, Copy)]
+pub struct TelemetryWaveMotion {
+    /// Animated Y coordinate (in canvas points) for each blocked bucket.
+    pub blocked_y: [AnimatedValue; TELEMETRY_WAVE_BUCKETS],
+    /// Animated Y coordinate (in canvas points) for each allowed bucket.
+    pub allowed_y: [AnimatedValue; TELEMETRY_WAVE_BUCKETS],
+    /// Horizontal scrub reticle X coordinate (in canvas points).
+    pub scrub_x: AnimatedValue,
+    /// Scrub reticle opacity (`0.0` hidden, `1.0` active).
+    pub scrub_alpha: AnimatedValue,
+    /// Currently scrubbed bucket index (`None` when pointer is idle).
+    pub active_scrub_idx: Signal<Option<usize>>,
+    top_pad: f32,
+    usable_h: f32,
+}
+
+impl TelemetryWaveMotion {
+    /// Creates and binds per-bucket UI-thread wave animations to `wave`.
+    #[must_use]
+    pub fn new(wave: Signal<TelemetryWaveHistory>, top_pad: f32, usable_h: f32) -> Self {
+        let baseline = top_pad + usable_h;
+        let blocked_y = array::from_fn(|_| animated_value(baseline));
+        let allowed_y = array::from_fn(|_| animated_value(baseline));
+        let scrub_x = animated_value(0.0);
+        let scrub_alpha = animated_value(0.0);
+        let active_scrub_idx = signal(None);
+
+        let last_rev = Cell::new(u64::MAX);
+        effect(move || {
+            let history = wave.get();
+            if last_rev.replace(history.rev) == history.rev {
+                return;
+            }
+            let scale = history.peak().max(3) as f32;
+            let reduced = reduce_motion();
+
+            for (i, bucket) in history.buckets.iter().enumerate() {
+                let target_b = baseline - (bucket.blocked as f32 / scale) * usable_h;
+                let target_a = baseline - (bucket.allowed as f32 / scale) * usable_h;
+                if reduced {
+                    blocked_y[i].stop();
+                    allowed_y[i].stop();
+                    blocked_y[i].set(target_b);
+                    allowed_y[i].set(target_a);
+                } else {
+                    let _ = blocked_y[i].timing(target_b, 260.0, EASE_OUT_EXPO);
+                    let _ = allowed_y[i].timing(target_a, 260.0, EASE_OUT_EXPO);
+                }
+            }
+        });
+
+        Self {
+            blocked_y,
+            allowed_y,
+            scrub_x,
+            scrub_alpha,
+            active_scrub_idx,
+            top_pad,
+            usable_h,
+        }
+    }
+
+    /// Computes bucket X coordinate for `idx` inside a canvas of width `width` and side padding `pad_x`.
+    #[must_use]
+    pub fn bucket_x(idx: usize, width: f32, pad_x: f32) -> f32 {
+        let plot_w = (width - pad_x * 2.0).max(1.0);
+        let step = plot_w / (TELEMETRY_WAVE_BUCKETS.saturating_sub(1).max(1) as f32);
+        pad_x + (idx as f32) * step
+    }
+
+    /// Snaps the interactive scrub reticle to the nearest bucket under `pointer_x`.
+    pub fn scrub_at(&self, pointer_x: f32, width: f32, pad_x: f32) {
+        if width <= pad_x * 2.0 + 4.0 {
+            return;
+        }
+        let plot_w = (width - pad_x * 2.0).max(1.0);
+        let t = ((pointer_x - pad_x) / plot_w).clamp(0.0, 1.0);
+        let idx = ((t * (TELEMETRY_WAVE_BUCKETS - 1) as f32).round() as usize)
+            .min(TELEMETRY_WAVE_BUCKETS - 1);
+        let target_x = Self::bucket_x(idx, width, pad_x);
+        let was_active = self.active_scrub_idx.get_untracked().is_some();
+        if self.active_scrub_idx.get_untracked() != Some(idx) {
+            self.active_scrub_idx.set(Some(idx));
+        }
+
+        if reduce_motion() || !was_active {
+            self.scrub_x.stop();
+            self.scrub_x.set(target_x);
+        } else {
+            let _ = self.scrub_x.timing(target_x, 90.0, EASE_OUT_EXPO);
+        }
+
+        if reduce_motion() {
+            self.scrub_alpha.set(1.0);
+        } else if !was_active {
+            let _ = self.scrub_alpha.timing(1.0, 110.0, EASE_OUT_EXPO);
+        }
+    }
+
+    /// Hides the scrub reticle cleanly when the pointer leaves or touch lifts.
+    pub fn clear_scrub(&self) {
+        if self.active_scrub_idx.get_untracked().is_some() {
+            self.active_scrub_idx.set(None);
+        }
+        if reduce_motion() {
+            self.scrub_alpha.set(0.0);
+        } else {
+            let _ = self.scrub_alpha.timing(0.0, 140.0, Easing::EaseOut);
+        }
+    }
+
+    /// Canvas baseline Y coordinate (`top_pad + usable_h`).
+    #[must_use]
+    pub const fn baseline_y(&self) -> f32 {
+        self.top_pad + self.usable_h
+    }
 }

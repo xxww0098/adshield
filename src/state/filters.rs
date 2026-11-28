@@ -555,6 +555,12 @@ pub fn classify_custom_rule(raw: &str) -> CustomRuleKind {
     }
 }
 
+/// Returns `true` when `domain` can be normalized for one-tap custom Allow/Block overrides.
+#[must_use]
+pub fn can_quick_override_domain(domain: &str) -> bool {
+    normalize_domain(domain).is_some()
+}
+
 /// Normalizes and validates user input from the Custom Rules text field into a valid rule string.
 #[must_use]
 pub fn format_user_rule_input(raw: &str, mode: CustomRuleMode) -> Option<String> {
@@ -1230,6 +1236,7 @@ impl AppController {
         rules.insert(0, rule.clone());
         self.user_rules.set(rules);
         self.recompile_and_persist();
+        self.sync_last_inspection_after_rule_change(&norm);
         haptic(Haptic::Notification(if allow {
             HapticNotification::Success
         } else {
@@ -1251,6 +1258,46 @@ impl AppController {
                 removed_rules,
             },
         );
+    }
+
+    /// Quietly refreshes `last_inspection` when an Allow/Block override (or its Undo) affects
+    /// the currently inspected domain, without recording duplicate DNS log entries.
+    pub(super) fn sync_last_inspection_after_rule_change(&self, normalized_domain: &str) {
+        let Some(prev) = self.last_inspection.get_untracked() else {
+            return;
+        };
+        if normalize_domain(&prev.domain).as_deref() != Some(normalized_domain) {
+            return;
+        }
+        let (outcome, matched_rule, list_id) = if self.protection_enabled.get_untracked() {
+            match self
+                .resolver
+                .engine()
+                .evaluate(normalized_domain, prev.record_type)
+            {
+                Decision::Blocked { matched_rule } => (
+                    QueryOutcome::Blocked,
+                    Some(matched_rule.raw),
+                    Some(matched_rule.list_id),
+                ),
+                Decision::Allowed { matched_rule } => (
+                    QueryOutcome::Allowed,
+                    matched_rule.as_ref().map(|r| r.raw.clone()),
+                    matched_rule.map(|r| r.list_id),
+                ),
+            }
+        } else {
+            (QueryOutcome::Allowed, None, None)
+        };
+
+        self.last_inspection.set(Some(DomainInspection {
+            domain: prev.domain,
+            record_type: prev.record_type,
+            outcome,
+            matched_rule,
+            list_id,
+            latency_us: prev.latency_us,
+        }));
     }
 
     /// Deletes a single user custom rule by exact text and offers Undo.

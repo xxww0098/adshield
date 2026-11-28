@@ -34,7 +34,7 @@ use crate::{
     state::{AppController, AppTab},
     ui::{
         activity::activity_screen,
-        feedback::feedback_overlay,
+        feedback::{modal_overlay, toast_overlay},
         filters::filters_screen,
         motion::adaptive_nav_motion,
         nav::{bottom_nav, desktop_sidebar, top_header},
@@ -152,21 +152,59 @@ pub fn App() -> impl IntoElement {
         }
 
         let active_tab = content_ctrl.active_tab;
+        let show_diag = content_ctrl.show_diagnostics;
+        let show_adv = content_ctrl.show_advanced_settings;
+        let back_ctrl = content_ctrl.clone();
         let sidebar_ctrl = content_ctrl.clone();
         let header_ctrl = content_ctrl.clone();
         let overlay_ctrl = content_ctrl.clone();
+        let modal_ctrl = content_ctrl.clone();
         let dock_ctrl = content_ctrl.clone();
         let protection_ctrl = content_ctrl.clone();
         let filters_ctrl = content_ctrl.clone();
         let activity_ctrl = content_ctrl.clone();
         let settings_ctrl = content_ctrl.clone();
         let (tab_op, tab_tx, tab_ty) = adaptive_nav_motion(active_tab, AppTab::index);
+        let is_mobile_os = content_ctrl.is_mobile();
+        let keyboard_visible = move || is_mobile_os && keyboard_height().0 > 20.0;
+        let has_in_app_back = move || {
+            !is_desktop
+                && (active_tab.get() != AppTab::Protection
+                    || show_diag.get()
+                    || show_adv.get())
+        };
 
         view()
+            .relative()
             .flex_1()
             .flex_row()
             .bg(Palette::CANVAS)
             .text_color(Palette::TEXT_PRIMARY)
+            // Conditional Android predictive-back listener: only mounted when inside a sub-view
+            // or expanded disclosure so root Protection preserves native predictive back-to-home.
+            .child(when(has_in_app_back, move || {
+                let c = back_ctrl.clone();
+                on_back_press(move || {
+                    if c.active_tab.get_untracked() == AppTab::Settings
+                        && c.show_advanced_settings.get_untracked()
+                    {
+                        c.show_advanced_settings.set(false);
+                        true
+                    } else if c.active_tab.get_untracked() == AppTab::Protection
+                        && c.show_diagnostics.get_untracked()
+                    {
+                        c.show_diagnostics.set(false);
+                        true
+                    } else if c.active_tab.get_untracked() != AppTab::Protection {
+                        c.active_tab.set(AppTab::Protection);
+                        c.refresh_telemetry();
+                        true
+                    } else {
+                        false
+                    }
+                });
+                view().size_0()
+            }))
             // Desktop / Tablet left navigation sidebar on wide viewports (>= 760pt).
             .child(when(is_wide_layout, move || {
                 desktop_sidebar(sidebar_ctrl.clone())
@@ -178,8 +216,18 @@ pub fn App() -> impl IntoElement {
                     .min_w(px(0.0))
                     .pt_safe_area()
                     .pr_safe_area()
-                    .style_when(is_wide_layout, |s| s.pb_safe_area())
                     .style_when(move || !is_wide_layout(), |s| s.pl_safe_area())
+                    .style_with(move |s| {
+                        let kb = keyboard_height().0;
+                        let sb = safe_area().bottom.0;
+                        if is_wide_layout() {
+                            s.pb(px(sb.max(kb)))
+                        } else if kb > 20.0 {
+                            s.pb(px(kb))
+                        } else {
+                            s
+                        }
+                    })
                     .child(top_header(header_ctrl.clone()))
                     .child(
                         view()
@@ -205,15 +253,17 @@ pub fn App() -> impl IntoElement {
                                 move || settings_screen(settings_ctrl.clone()),
                             )),
                     )
-                    // Global floating Toast + Privacy Consent & Deep-Link confirmation modals.
-                    .child(feedback_overlay(overlay_ctrl.clone()))
+                    // Floating Toast anchored over the active content pane below top_header.
+                    .child(toast_overlay(overlay_ctrl.clone()))
                     // Mobile pill NavigationDock anchored cleanly below the scroll viewport
-                    // on compact screens (< 760pt) so it never covers or blocks taps on page content.
+                    // on compact screens (< 760pt) and hidden while the soft keyboard is open.
                     .child(when(
-                        move || !is_wide_layout(),
+                        move || !is_wide_layout() && !keyboard_visible(),
                         move || bottom_nav(dock_ctrl.clone()),
                     )),
             )
+            // Root-level blocking modal scrims (dim and guard both sidebar and content on wide viewports).
+            .child(modal_overlay(modal_ctrl))
     };
 
     let mut window_attrs = WindowAttributes::default();

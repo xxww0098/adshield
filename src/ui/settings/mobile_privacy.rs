@@ -8,8 +8,9 @@ use crate::{
     ui::{
         icons::{ICON_APPS, ICON_BELL, ICON_LOCK, ICON_SHIELD},
         theme::{
-            Palette, Radius, Type, action_button, badge, card, card_header, divider,
-            inline_field_error, text_input, toggle_row, tone_tile,
+            FONT_MONO, Leading, PROSE_MAX_WIDTH, Palette, Radius, Type, action_button, badge, card,
+            card_header, divider, inline_field_error, input_action_row, text_input, toggle_row,
+            tone_tile,
         },
     },
 };
@@ -218,6 +219,8 @@ pub(super) fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
                                     language.get().resolve().fmt_android_private_dns_desc(&host)
                                 })
                                 .text_size(px(Type::CAPTION))
+                                .line_height(px(Leading::CAPTION))
+                                .text_pretty()
                                 .text_color(Palette::TEXT_SECONDARY),
                             ),
                     )
@@ -235,7 +238,10 @@ pub(super) fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
         .child(
             tone_tile().px_3().py_2().child(
                 text(move || language.get().resolve().mobile_oem_keepalive_tip(is_ios))
+                    .max_w(px(PROSE_MAX_WIDTH))
                     .text_size(px(Type::CAPTION))
+                    .line_height(px(Leading::CAPTION))
+                    .text_pretty()
                     .text_color(Palette::TEXT_SECONDARY),
             ),
         )
@@ -255,31 +261,30 @@ pub(super) fn android_bypass_card(ctrl: AppController) -> impl IntoElement {
         }))
         .child(
             text(move || language.get().resolve().android_bypass_desc())
+                .max_w(px(PROSE_MAX_WIDTH))
                 .text_size(px(Type::CAPTION))
+                .line_height(px(Leading::CAPTION))
+                .text_pretty()
                 .text_color(Palette::TEXT_MUTED),
         )
         .child(
             view()
                 .gap_1()
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .items_center()
-                        .child(text_input(
-                            ctrl.new_bypass_app,
-                            move || language.get().resolve().bypass_pkg_placeholder().to_owned(),
-                            "Bypass App Package Input",
-                            move |_: &str| submit_ctrl.add_bypassed_app_from_input(),
-                        ))
-                        .child(action_button(
-                            move || SharedString::from(language.get().resolve().btn_add_app()),
-                            "Add Bypassed App",
-                            false,
-                            accent,
-                            move || add_ctrl.add_bypassed_app_from_input(),
-                        )),
-                )
+                .child(input_action_row(
+                    text_input(
+                        ctrl.new_bypass_app,
+                        move || language.get().resolve().bypass_pkg_placeholder().to_owned(),
+                        "Bypass App Package Input",
+                        move |_: &str| submit_ctrl.add_bypassed_app_from_input(),
+                    ),
+                    action_button(
+                        move || SharedString::from(language.get().resolve().btn_add_app()),
+                        "Add Bypassed App",
+                        false,
+                        accent,
+                        move || add_ctrl.add_bypassed_app_from_input(),
+                    ),
+                ))
                 .child(inline_field_error(ctrl.bypass_input_error)),
         )
         .child(when(
@@ -288,6 +293,9 @@ pub(super) fn android_bypass_card(ctrl: AppController) -> impl IntoElement {
                 tone_tile().items_center().py_3().child(
                     text(move || language.get().resolve().android_bypass_empty())
                         .text_size(px(Type::LABEL))
+                        .line_height(px(Leading::LABEL))
+                        .text_center()
+                        .text_pretty()
                         .text_color(Palette::TEXT_MUTED),
                 )
             },
@@ -312,7 +320,9 @@ pub(super) fn android_bypass_card(ctrl: AppController) -> impl IntoElement {
                         view().flex_1().min_w(px(0.0)).child(
                             text(move || pkg_sig.get())
                                 .truncate()
+                                .font_family(FONT_MONO)
                                 .text_size(px(Type::BODY))
+                                .line_height(px(Leading::BODY))
                                 .text_color(Palette::TEXT_PRIMARY),
                         ),
                     )
@@ -340,7 +350,10 @@ pub(super) fn ios_integration_card(ctrl: AppController) -> impl IntoElement {
         }))
         .child(
             text(move || language.get().resolve().ios_quick_setup_desc())
+                .max_w(px(PROSE_MAX_WIDTH))
                 .text_size(px(Type::LABEL))
+                .line_height(px(Leading::LABEL))
+                .text_pretty()
                 .text_color(Palette::TEXT_MUTED),
         )
         .child(
@@ -377,6 +390,7 @@ pub(super) fn privacy_legal_card(ctrl: AppController) -> impl IntoElement {
     let review_ctrl = ctrl.clone();
     let logging_ctrl = ctrl.clone();
     let clear_ctrl = ctrl.clone();
+    let reset_ctrl = ctrl.clone();
     let notices_ctrl = ctrl.clone();
     let consent_accepted = ctrl.privacy_consent_accepted;
     let logging_enabled = ctrl.query_logging_enabled;
@@ -439,7 +453,10 @@ pub(super) fn privacy_legal_card(ctrl: AppController) -> impl IntoElement {
                 .child(
                     view().flex_1().min_w(px(180.0)).child(
                         text(move || language.get().resolve().privacy_summary_desc())
+                            .max_w(px(PROSE_MAX_WIDTH))
                             .text_size(px(Type::LABEL))
+                            .line_height(px(Leading::LABEL))
+                            .text_pretty()
                             .text_color(Palette::TEXT_SECONDARY),
                     ),
                 )
@@ -472,42 +489,51 @@ pub(super) fn privacy_legal_card(ctrl: AppController) -> impl IntoElement {
             move || clear_ctrl.request_clear_all_local_data(),
         ))
         .child(divider())
+        .child(danger_action_row(
+            move || SharedString::from(language.get().resolve().restore_defaults_title()),
+            move || SharedString::from(language.get().resolve().restore_defaults_desc()),
+            move || SharedString::from(language.get().resolve().btn_reset_defaults()),
+            "Reset All Settings",
+            accent,
+            move || reset_ctrl.request_reset_defaults(),
+        ))
+        .child(divider())
         .child(
-            tone_tile().gap_2().child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w(px(180.0))
-                            .gap_1()
-                            .child(
-                                text(move || language.get().resolve().licenses_title())
-                                    .text_size(px(Type::LABEL))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(Palette::TEXT_PRIMARY),
-                            )
-                            .child(
-                                text(move || language.get().resolve().licenses_desc())
-                                    .text_size(px(Type::CAPTION))
-                                    .text_color(Palette::TEXT_MUTED),
-                            ),
-                    )
-                    .child(action_button(
-                        move || {
-                            SharedString::from(
-                                language.get().resolve().btn_view_open_source_notices(),
-                            )
-                        },
-                        "View Open-Source Notices",
-                        false,
-                        accent,
-                        move || notices_ctrl.open_open_source_notices(),
-                    )),
-            ),
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(180.0))
+                        .gap_1()
+                        .child(
+                            text(move || language.get().resolve().licenses_title())
+                                .text_size(px(Type::LABEL))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::TEXT_PRIMARY),
+                        )
+                        .child(
+                            text(move || language.get().resolve().licenses_desc())
+                                .text_size(px(Type::CAPTION))
+                                .line_height(px(Leading::CAPTION))
+                                .text_pretty()
+                                .text_color(Palette::TEXT_MUTED),
+                        ),
+                )
+                .child(action_button(
+                    move || {
+                        SharedString::from(
+                            language.get().resolve().btn_view_open_source_notices(),
+                        )
+                    },
+                    "View Open-Source Notices",
+                    false,
+                    accent,
+                    move || notices_ctrl.open_open_source_notices(),
+                )),
         )
 }

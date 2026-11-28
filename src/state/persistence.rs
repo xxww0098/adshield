@@ -251,6 +251,7 @@ impl AppController {
         let snapshot = PersistedState {
             protection_enabled: self.protection_enabled.get_untracked(),
             privacy_consent_accepted: self.privacy_consent_accepted.get_untracked(),
+            onboarding_dismissed: self.onboarding_dismissed.get_untracked(),
             block_mode: self.block_mode.get_untracked(),
             upstream_id: self.upstream_id.get_untracked(),
             cname_uncloaking: self.cname_uncloaking.get_untracked(),

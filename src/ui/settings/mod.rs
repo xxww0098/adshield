@@ -15,11 +15,8 @@ use nsh_core::prelude::*;
     not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
 ))]
 use general::updates_card;
-use general::{appearance_and_theme_card, language_card, reset_card};
-use desktop::{
-    desktop_advanced_dns_and_apps_card, desktop_https_mitm_card, desktop_integration_card,
-    desktop_stealth_antidpi_card,
-};
+use general::appearance_and_language_card;
+use desktop::{desktop_advanced_protection_card, desktop_integration_card};
 use dns::{
     engine_options_card, github_acceleration_card, memory_proxy_and_cache_card, upstream_dns_card,
 };
@@ -33,8 +30,8 @@ use crate::{
         icons::ICON_SLIDERS,
         motion::reveal_on_mount,
         theme::{
-            PAGE_MAX_WIDTH, Palette, Space, Type, danger_action_button, disclosure_button,
-            page_scroll_body, section_heading,
+            Leading, PAGE_MAX_WIDTH, Palette, Space, Type, danger_action_button, disclosure_button,
+            is_bento_layout, page_scroll_body, section_heading,
         },
     },
 };
@@ -50,66 +47,139 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
     let is_ios = ctrl.platform.os == nsh_core::platform::Os::Ios;
     let is_android = ctrl.platform.os == nsh_core::platform::Os::Android;
     let has_device_section = is_desktop || is_ios || is_android;
-    let appearance_ctrl = ctrl.clone();
-    let language_ctrl = ctrl.clone();
+    let appearance_lang_ctrl = ctrl.clone();
     let dns_ctrl = ctrl.clone();
     let mirror_ctrl = ctrl.clone();
     let desktop_ctrl = ctrl.clone();
     let mobile_bg_ctrl = ctrl.clone();
     let ios_ctrl = ctrl.clone();
     let android_ctrl = ctrl.clone();
-    let privacy_ctrl = ctrl.clone();
+    let privacy_ctrl = ctrl;
     #[cfg(all(
         feature = "desktop-updater",
         not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
     ))]
-    let updates_ctrl = ctrl.clone();
+    let updates_ctrl = privacy_ctrl.clone();
+
+    let appearance_section = move |c: AppController| {
+        view()
+            .gap(px(Space::ITEM))
+            .child(section_heading(move || {
+                SharedString::from(language.get().resolve().settings_section_appearance())
+            }))
+            .child(appearance_and_language_card(c))
+    };
+
+    let device_section = move |desk: AppController,
+                               mob_bg: AppController,
+                               ios: AppController,
+                               and: AppController| {
+        when(
+            move || has_device_section,
+            move || {
+                let d = desk.clone();
+                let m = mob_bg.clone();
+                let i = ios.clone();
+                let a = and.clone();
+                view()
+                    .gap(px(Space::ITEM))
+                    .child(section_heading(move || {
+                        SharedString::from(language.get().resolve().settings_section_platform())
+                    }))
+                    .child(
+                        view()
+                            .gap(px(Space::CARD))
+                            .child(when(is_desktop, move || {
+                                desktop_integration_card(d.clone())
+                            }))
+                            .child(when(is_ios || is_android, move || {
+                                mobile_background_card(m.clone())
+                            }))
+                            .child(when(is_ios, move || ios_integration_card(i.clone())))
+                            .child(when(is_android, move || android_bypass_card(a.clone()))),
+                    )
+            },
+        )
+    };
+
+    let privacy_section = move |c: AppController| {
+        view()
+            .gap(px(Space::ITEM))
+            .child(section_heading(move || {
+                SharedString::from(language.get().resolve().settings_section_privacy_legal())
+            }))
+            .child(privacy_legal_card(c))
+    };
+
+    let b_appearance = appearance_section;
+    let b_device = device_section;
+    let b_privacy = privacy_section;
+    let b_appearance_ctrl = appearance_lang_ctrl.clone();
+    let b_desktop_ctrl = desktop_ctrl.clone();
+    let b_mobile_bg_ctrl = mobile_bg_ctrl.clone();
+    let b_ios_ctrl = ios_ctrl.clone();
+    let b_android_ctrl = android_ctrl.clone();
+    let b_privacy_ctrl = privacy_ctrl.clone();
+    let b_privacy_ctrl2 = privacy_ctrl.clone();
 
     scroll().flex_1().child(page_scroll_body(
         PAGE_MAX_WIDTH,
         view()
             .gap(px(Space::SECTION))
-            // Section 1: Appearance & Language
-            .child(
-                view()
-                    .gap(px(Space::ITEM))
-                    .child(section_heading(move || {
-                        SharedString::from(language.get().resolve().settings_section_appearance())
-                    }))
-                    .child(
-                        view()
-                            .gap(px(Space::SECTION))
-                            .child(appearance_and_theme_card(appearance_ctrl))
-                            .child(language_card(language_ctrl)),
-                    ),
-            )
-            // Section 2: Current Device only (never clutters iOS/Desktop with Android controls or vice versa)
+            // Compact / Intermediate (< 900pt): single column stack.
             .child(when(
-                move || has_device_section,
+                move || !is_bento_layout(),
                 move || {
-                    let desk = desktop_ctrl.clone();
-                    let mob_bg = mobile_bg_ctrl.clone();
-                    let ios = ios_ctrl.clone();
-                    let and = android_ctrl.clone();
                     view()
-                        .gap(px(Space::ITEM))
-                        .child(section_heading(move || {
-                            SharedString::from(language.get().resolve().settings_section_platform())
-                        }))
-                        .child(
-                            view()
-                                .gap(px(Space::SECTION))
-                                .child(when(is_desktop, move || {
-                                    desktop_integration_card(desk.clone())
-                                }))
-                                .child(when(is_ios || is_android, move || {
-                                    mobile_background_card(mob_bg.clone())
-                                }))
-                                .child(when(is_ios, move || ios_integration_card(ios.clone())))
-                                .child(when(is_android, move || android_bypass_card(and.clone()))),
-                        )
+                        .gap(px(Space::SECTION))
+                        .child(appearance_section(appearance_lang_ctrl.clone()))
+                        .child(device_section(
+                            desktop_ctrl.clone(),
+                            mobile_bg_ctrl.clone(),
+                            ios_ctrl.clone(),
+                            android_ctrl.clone(),
+                        ))
                 },
             ))
+            // Tablet / Desktop Bento (>= 900pt): balanced 2-column top overview.
+            .child(when(is_bento_layout, move || {
+                let p_web = b_privacy_ctrl.clone();
+                let d_ctrl = b_desktop_ctrl.clone();
+                let m_ctrl = b_mobile_bg_ctrl.clone();
+                let i_ctrl = b_ios_ctrl.clone();
+                let a_ctrl = b_android_ctrl.clone();
+                let dev_fn = b_device;
+                view()
+                    .flex_row()
+                    .items_start()
+                    .gap(px(Space::SECTION))
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(b_appearance(b_appearance_ctrl.clone())),
+                    )
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(when(
+                                move || has_device_section,
+                                move || {
+                                    dev_fn(
+                                        d_ctrl.clone(),
+                                        m_ctrl.clone(),
+                                        i_ctrl.clone(),
+                                        a_ctrl.clone(),
+                                    )
+                                },
+                            ))
+                            .child(when(
+                                move || !has_device_section,
+                                move || b_privacy(p_web.clone()),
+                            )),
+                    )
+            }))
             // Section 3: Collapsible Advanced Settings (Upstream DNS, Engine Options, GitHub Mirror, Local Proxy)
             .child(
                 view()
@@ -136,43 +206,74 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
                     .child(when(
                         move || show_advanced.get(),
                         move || {
-                            let dns = dns_ctrl.clone();
-                            let mirror = mirror_ctrl.clone();
-                            let https_desk = dns_ctrl.clone();
-                            let stealth_desk = dns_ctrl.clone();
-                            let adv_dns_desk = dns_ctrl.clone();
+                            let dns_single = dns_ctrl.clone();
+                            let mirror_single = mirror_ctrl.clone();
+                            let dns_bento = dns_ctrl.clone();
+                            let mirror_bento = mirror_ctrl.clone();
+                            let adv_desk = dns_ctrl.clone();
                             let (op, ty) = reveal_on_mount(8.0, 200.0);
                             view()
                                 .gap(px(Space::SECTION))
                                 .bind_opacity(&op)
                                 .bind_translate_y(&ty)
-                                .child(upstream_dns_card(dns.clone()))
-                                .child(engine_options_card(dns.clone()))
-                                .child(memory_proxy_and_cache_card(dns))
-                                .child(github_acceleration_card(mirror))
-                                .child(when(is_desktop, move || {
+                                .child(when(
+                                    move || !is_bento_layout(),
+                                    move || {
+                                        view()
+                                            .gap(px(Space::SECTION))
+                                            .child(upstream_dns_card(dns_single.clone()))
+                                            .child(engine_options_card(dns_single.clone()))
+                                            .child(memory_proxy_and_cache_card(dns_single.clone()))
+                                            .child(github_acceleration_card(mirror_single.clone()))
+                                    },
+                                ))
+                                .child(when(is_bento_layout, move || {
                                     view()
                                         .gap(px(Space::SECTION))
-                                        .child(desktop_https_mitm_card(https_desk.clone()))
-                                        .child(desktop_stealth_antidpi_card(stealth_desk.clone()))
-                                        .child(desktop_advanced_dns_and_apps_card(
-                                            adv_dns_desk.clone(),
-                                        ))
+                                        .child(
+                                            view()
+                                                .flex_row()
+                                                .items_stretch()
+                                                .gap(px(Space::SECTION))
+                                                .child(
+                                                    upstream_dns_card(dns_bento.clone())
+                                                        .flex_1()
+                                                        .min_w(px(0.0)),
+                                                )
+                                                .child(
+                                                    engine_options_card(dns_bento.clone())
+                                                        .flex_1()
+                                                        .min_w(px(0.0)),
+                                                ),
+                                        )
+                                        .child(
+                                            view()
+                                                .flex_row()
+                                                .items_stretch()
+                                                .gap(px(Space::SECTION))
+                                                .child(
+                                                    memory_proxy_and_cache_card(dns_bento.clone())
+                                                        .flex_1()
+                                                        .min_w(px(0.0)),
+                                                )
+                                                .child(
+                                                    github_acceleration_card(mirror_bento.clone())
+                                                        .flex_1()
+                                                        .min_w(px(0.0)),
+                                                ),
+                                        )
+                                }))
+                                .child(when(is_desktop, move || {
+                                    desktop_advanced_protection_card(adv_desk.clone())
                                 }))
                         },
                     )),
             )
-            // Section 4: Privacy, In-Memory Logging, Local Data Erasure & Open-Source Licenses
-            .child(
-                view()
-                    .gap(px(Space::ITEM))
-                    .child(section_heading(move || {
-                        SharedString::from(
-                            language.get().resolve().settings_section_privacy_legal(),
-                        )
-                    }))
-                    .child(privacy_legal_card(privacy_ctrl)),
-            )
+            // Section 4: Privacy, In-Memory Logging, Local Data Erasure, Reset & Open-Source Licenses
+            .child(when(
+                move || !is_bento_layout() || has_device_section,
+                move || b_privacy(b_privacy_ctrl2.clone()),
+            ))
             .child({
                 #[cfg(all(
                     feature = "desktop-updater",
@@ -190,8 +291,7 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
                 {
                     view()
                 }
-            })
-            .child(reset_card(ctrl)),
+            }),
     ))
 }
 
@@ -218,12 +318,15 @@ pub(super) fn danger_action_row(
                 .child(
                     text(title)
                         .text_size(px(Type::SUBHEAD))
+                        .line_height(px(Leading::SUBHEAD))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(Palette::TEXT_PRIMARY),
                 )
                 .child(
                     text(subtitle)
                         .text_size(px(Type::CAPTION))
+                        .line_height(px(Leading::CAPTION))
+                        .text_pretty()
                         .text_color(Palette::TEXT_MUTED),
                 ),
         )

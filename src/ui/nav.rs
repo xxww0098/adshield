@@ -17,9 +17,12 @@ use crate::{
         },
         motion::{
             DURATION_FEEDBACK_MS, DURATION_STATE_MS, active_icon_pop, directional_tab_motion,
-            icon_flip_on_change, live_dot_opacity,
+            icon_flip_on_change, live_dot_opacity, scallop_medallion_rotate,
         },
-        theme::{PAGE_MAX_WIDTH, Palette, Radius, Type, is_wide_layout},
+        theme::{
+            Leading, PAGE_MAX_WIDTH, Palette, Radius, Tracking, Type, format_count, gutter_px,
+            is_compact_height, is_ultra_narrow, is_wide_layout, sidebar_width,
+        },
     },
 };
 
@@ -53,25 +56,32 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
     let accent = ctrl.accent;
     let language = ctrl.language;
     let is_macos = ctrl.platform.os == nsh_core::platform::Os::MacOs;
+    let is_desktop = ctrl.platform.is_desktop;
+    let engine_stats = ctrl.engine_stats;
+    let status_ctrl = ctrl.clone();
 
     let live_dot_op = live_dot_opacity(enabled);
+    let medallion_rot = scallop_medallion_rotate(enabled);
 
     view()
-        .w(px(208.0))
+        .w(move || px(sidebar_width()))
         .flex_shrink_0()
         .bg(Palette::SIDEBAR)
         .border_r_1()
         .border_color(Palette::BORDER)
         .pt_safe_area_plus(px(12.0))
         .pb_safe_area_plus(px(12.0))
+        .style_when(is_compact_height, |s| {
+            s.pt_safe_area_plus(px(8.0)).pb_safe_area_plus(px(8.0))
+        })
         .pl_safe_area_plus(px(12.0))
         .pr_3()
         .justify_between()
-        .gap_3()
+        .gap(move || px(if is_compact_height() { 8.0 } else { 12.0 }))
         .child(
             scroll().flex_1().child(
                 view()
-                    .gap_4()
+                    .gap(move || px(if is_compact_height() { 10.0 } else { 16.0 }))
                     .child(
                         // Brand header with scalloped medallion.
                         view()
@@ -89,13 +99,23 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                                     .items_center()
                                     .justify_center()
                                     .child(
-                                        svg_inline(SCALLOP_8_BG)
+                                        view()
                                             .absolute()
                                             .w(px(30.0))
                                             .h(px(30.0))
-                                            .text_color(move || accent.get().tokens().primary)
-                                            .transition_colors()
-                                            .duration(DURATION_STATE_MS),
+                                            .items_center()
+                                            .justify_center()
+                                            .bind_rotate(&medallion_rot)
+                                            .child(
+                                                svg_inline(SCALLOP_8_BG)
+                                                    .w(px(30.0))
+                                                    .h(px(30.0))
+                                                    .text_color(move || {
+                                                        accent.get().tokens().primary
+                                                    })
+                                                    .transition_colors()
+                                                    .duration(DURATION_STATE_MS),
+                                            ),
                                     )
                                     .child(glyph(BRAND_SHIELD, 17.0, move || {
                                         accent.get().tokens().on_primary
@@ -103,7 +123,8 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                             )
                             .child(
                                 text("AdShield")
-                                    .text_size(px(17.0))
+                                    .text_size(px(Type::BRAND))
+                                    .letter_spacing(px(Tracking::HERO))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(Palette::TEXT_PRIMARY),
                             ),
@@ -141,7 +162,7 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                                         .cursor_pointer()
                                         .flex_row()
                                         .items_center()
-                                        .min_h(px(40.0))
+                                        .min_h(px(42.0))
                                         .gap_2()
                                         .px_2()
                                         .py_2()
@@ -226,15 +247,29 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
             ),
         )
         .child(
-            // Bottom compact sidebar status card (avoids duplicating dashboard rule/block counters).
-            view()
+            // Bottom compact clickable sidebar status summary linking straight to Protection.
+            button()
+                .accessibility_label(Some("Open Protection Status".into()))
+                .on_press(move || {
+                    status_ctrl.active_tab.set(AppTab::Protection);
+                    status_ctrl.refresh_telemetry();
+                    haptic(Haptic::Selection);
+                })
+                .cursor_pointer()
                 .rounded(px(Radius::TILE))
                 .border_curve(BorderCurve::Continuous)
                 .bg(Palette::CARD)
-                .border_1()
-                .border_color(Palette::CARD_RING)
                 .p_3()
                 .gap_1()
+                .transition()
+                .duration(DURATION_FEEDBACK_MS)
+                .ease_bezier(0.16, 1.0, 0.3, 1.0)
+                .hover(|s| s.bg(Palette::CARD_HOVER))
+                .active(|s| s.scale(0.97).opacity(0.86))
+                .focus_visible(move |s| {
+                    s.ring(px(2.0))
+                        .ring_color(move || accent.get().tokens().primary)
+                })
                 .child(
                     view()
                         .flex_row()
@@ -259,14 +294,29 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                         .child(
                             text(move || language.get().resolve().sidebar_status(enabled.get()))
                                 .text_size(px(Type::LABEL))
+                                .line_height(px(Leading::LABEL))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(Palette::TEXT_PRIMARY),
                         ),
                 )
                 .child(
-                    text(move || language.get().resolve().sidebar_hotkey(is_macos))
-                        .text_size(px(Type::CAPTION))
-                        .text_color(Palette::TEXT_MUTED),
+                    text(move || {
+                        let lang = language.get().resolve();
+                        if is_desktop {
+                            lang.sidebar_hotkey(is_macos).to_owned()
+                        } else {
+                            format!(
+                                "{} {}",
+                                format_count(engine_stats.get().total_dns_rules()),
+                                lang.active_rules_label()
+                            )
+                        }
+                    })
+                    .truncate()
+                    .text_size(px(Type::CAPTION))
+                    .line_height(px(Leading::CAPTION))
+                    .tabular_nums()
+                    .text_color(Palette::TEXT_MUTED),
                 ),
         )
 }
@@ -285,9 +335,9 @@ pub fn top_header(ctrl: AppController) -> impl IntoElement {
     view()
         .w_full()
         .items_center()
-        .px(move || if is_wide_layout() { px(24.0) } else { px(16.0) })
-        .pt_3()
-        .pb_2()
+        .px(move || px(gutter_px()))
+        .pt(move || if is_compact_height() { px(6.0) } else { px(12.0) })
+        .pb(move || if is_compact_height() { px(4.0) } else { px(8.0) })
         .on_layout(move |frame: &Bounds<Points>| {
             layout_ctrl.header_bottom_y.set(frame.size.height.0);
         })
@@ -314,7 +364,21 @@ pub fn top_header(ctrl: AppController) -> impl IntoElement {
                                     .page_title(active_tab.get(), is_wide_layout())
                             })
                             .truncate()
-                            .text_size(px(Type::PAGE_TITLE))
+                            .text_size(move || {
+                                px(if is_compact_height() {
+                                    20.0
+                                } else {
+                                    Type::PAGE_TITLE
+                                })
+                            })
+                            .line_height(move || {
+                                px(if is_compact_height() {
+                                    26.0
+                                } else {
+                                    Leading::PAGE_TITLE
+                                })
+                            })
+                            .letter_spacing(px(Tracking::PAGE_TITLE))
                             .font_weight(FontWeight::BOLD)
                             .text_color(Palette::TEXT_PRIMARY),
                         ),
@@ -338,9 +402,9 @@ pub fn top_header(ctrl: AppController) -> impl IntoElement {
                                     theme_ctrl.select_appearance(next);
                                 })
                                 .cursor_pointer()
-                                .w(px(40.0))
-                                .h(px(40.0))
-                                .hit_slop(EdgeInsets::all(px(4.0)))
+                                .w(move || px(if is_compact_height() { 36.0 } else { 40.0 }))
+                                .h(move || px(if is_compact_height() { 36.0 } else { 40.0 }))
+                                .hit_slop(EdgeInsets::all(px(6.0)))
                                 .rounded_full()
                                 .bg(Palette::CARD)
                                 .border_1()
@@ -384,16 +448,21 @@ pub fn bottom_nav(ctrl: AppController) -> impl IntoElement {
     let accent = ctrl.accent;
     let language = ctrl.language;
 
-    view().px_3().pt_1().pb_safe_area_plus(px(8.0)).child(
-        view()
-            .rounded(px(Radius::DOCK))
-            .border_curve(BorderCurve::Continuous)
-            .bg(Palette::DOCK)
-            .border_1()
-            .border_color(Palette::CARD_RING)
-            .shadow_md()
-            .px_2()
-            .py_2()
+    view()
+        .px(move || if is_ultra_narrow() { px(8.0) } else { px(12.0) })
+        .pt_1()
+        .pb_safe_area_plus(px(8.0))
+        .style_when(is_compact_height, |s| s.pb_safe_area_plus(px(4.0)))
+        .child(
+            view()
+                .rounded(px(Radius::DOCK))
+                .border_curve(BorderCurve::Continuous)
+                .bg(Palette::DOCK)
+                .border_1()
+                .border_color(Palette::CARD_RING)
+                .shadow_md()
+                .px_2()
+                .py(move || if is_compact_height() { px(6.0) } else { px(8.0) })
             .child(
                 tabs()
                     .orientation(Some(Axis::Horizontal))
@@ -475,6 +544,7 @@ pub fn bottom_nav(ctrl: AppController) -> impl IntoElement {
                                     text(move || language.get().resolve().tab_label(kind))
                                         .truncate()
                                         .text_size(px(Type::CAPTION))
+                                        .line_height(px(Leading::CAPTION))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(move || {
                                             if active.get() == kind {

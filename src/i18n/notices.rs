@@ -64,27 +64,11 @@ impl Lang {
     #[must_use]
     pub fn notice_invalid_domain(self, domain: &str) -> String {
         match self {
-            Self::En => {
-                format!(
-                    "Invalid domain name: {domain}. Try a domain like tracker-test.example.invalid or an https:// URL."
-                )
-            }
-            Self::ZhHans => {
-                format!(
-                    "无效的域名: {domain}。请输入如 tracker-test.example.invalid 的域名或 https:// 链接。"
-                )
-            }
-            Self::ZhHant => {
-                format!(
-                    "無效的網域: {domain}。請輸入如 tracker-test.example.invalid 的網域或 https:// 連結。"
-                )
-            }
-            Self::Ja => format!(
-                "無効なドメイン名: {domain}。tracker-test.example.invalid や https:// URL を入力してください。"
-            ),
-            Self::Ko => format!(
-                "잘못된 도메인 이름: {domain}. tracker-test.example.invalid 또는 https:// URL을 입력하세요."
-            ),
+            Self::En => format!("Invalid domain: {domain}. Try example.com or an https:// URL."),
+            Self::ZhHans => format!("域名无效: {domain}。请输入如 example.com 或 https:// 链接。"),
+            Self::ZhHant => format!("網域無效: {domain}。請輸入如 example.com 或 https:// 連結。"),
+            Self::Ja => format!("無効なドメイン: {domain}。example.com や https:// URL を入力してください。"),
+            Self::Ko => format!("잘못된 도메인: {domain}. example.com 또는 https:// URL을 입력하세요."),
         }
     }
 
@@ -146,21 +130,11 @@ impl Lang {
     #[must_use]
     pub fn notice_sub_sync_failed(self, name: &str) -> String {
         match self {
-            Self::En => format!(
-                "Added {name}, but sync failed (offline, invalid list, or unreachable). Tap Retry to try again."
-            ),
-            Self::ZhHans => format!(
-                "已添加 {name}，但拉取失败（网络不可达、列表无效或拦截页）。可点击重试或移除。"
-            ),
-            Self::ZhHant => format!(
-                "已新增 {name}，但拉取失敗（網路無法連線、清單無效或阻擋頁）。可點擊重試或移除。"
-            ),
-            Self::Ja => format!(
-                "{name} を追加しましたが同期に失敗しました（オフラインまたは無効なリスト）。再試行または削除できます。"
-            ),
-            Self::Ko => format!(
-                "{name}을(를) 추가했지만 동기화에 실패했습니다(오프라인 또는 잘못된 목록). 다시 시도하거나 삭제할 수 있습니다."
-            ),
+            Self::En => format!("Added {name}, but sync failed — check URL or connection and retry."),
+            Self::ZhHans => format!("已添加 {name}，但同步失败 — 请检查链接或网络后重试。"),
+            Self::ZhHant => format!("已新增 {name}，但同步失敗 — 請檢查連結或網路後重試。"),
+            Self::Ja => format!("{name} を追加しましたが同期に失敗しました。URL や接続を確認して再試行してください。"),
+            Self::Ko => format!("{name}을(를) 추가했지만 동기화에 실패했습니다. URL 또는 연결을 확인 후 다시 시도하세요."),
         }
     }
 
@@ -251,17 +225,11 @@ impl Lang {
     #[must_use]
     pub const fn notice_no_remote_subs(self) -> &'static str {
         match self {
-            Self::En => {
-                "No HTTPS filter source URLs added yet. Paste an https:// list URL to sync."
-            }
-            Self::ZhHans => "尚未添加任何 HTTPS 规则链接源，请先粘贴 https:// 订阅链接再同步。",
-            Self::ZhHant => "尚未新增任何 HTTPS 規則連結來源，請先貼上 https:// 訂閱連結再同步。",
-            Self::Ja => {
-                "HTTPS フィルタソース URL がまだありません。https:// リスト URL を追加してから同期してください。"
-            }
-            Self::Ko => {
-                "추가된 HTTPS 필터 소스 URL이 없습니다. 먼저 https:// 목록 URL을 추가해 주세요."
-            }
+            Self::En => "No HTTPS filter list URLs added yet. Paste an https:// URL to sync.",
+            Self::ZhHans => "尚未添加 HTTPS 规则列表链接，请先粘贴 https:// 链接再同步。",
+            Self::ZhHant => "尚未新增 HTTPS 規則清單連結，請先貼上 https:// 連結再同步。",
+            Self::Ja => "HTTPS フィルタリスト URL がまだありません。https:// URL を追加して同期してください。",
+            Self::Ko => "추가된 HTTPS 필터 목록 URL이 없습니다. https:// URL을 먼저 추가하세요.",
         }
     }
 
@@ -286,24 +254,19 @@ impl Lang {
         } else {
             match self {
                 Self::En => {
-                    "Offline or upstream unreachable — check the HTTPS URL or GitHub mirror settings"
-                        .to_owned()
+                    "Sync failed — check the HTTPS URL or GitHub mirror settings".to_owned()
                 }
                 Self::ZhHans => {
-                    "离线或规则源不可达 — 请检查 HTTPS 链接或在设置中调整 GitHub 加速通道"
-                        .to_owned()
+                    "同步失败 — 请检查 HTTPS 链接、网络连接或 GitHub 加速设置".to_owned()
                 }
                 Self::ZhHant => {
-                    "離線或規則來源無法連線 — 請檢查 HTTPS 連結或在設定中調整 GitHub 加速通道"
-                        .to_owned()
+                    "同步失敗 — 請檢查 HTTPS 連結、網路連線或 GitHub 加速設定".to_owned()
                 }
                 Self::Ja => {
-                    "オフラインまたは取得不可 — HTTPS URL や GitHub ミラー設定をご確認ください"
-                        .to_owned()
+                    "同期に失敗しました — HTTPS URL や接続、GitHub ミラー設定をご確認ください".to_owned()
                 }
                 Self::Ko => {
-                    "오프라인 또는 연결 불가 — HTTPS URL 또는 GitHub 미러 설정을 확인하세요"
-                        .to_owned()
+                    "동기화 실패 — HTTPS URL, 연결 또는 GitHub 미러 설정을 확인하세요".to_owned()
                 }
             }
         }
@@ -620,11 +583,11 @@ impl Lang {
     #[must_use]
     pub fn notice_bypass_already_exists(self, pkg: &str) -> String {
         match self {
-            Self::En => format!("{pkg} is already in the bypass list"),
-            Self::ZhHans => format!("{pkg} 已在绕过列表中"),
-            Self::ZhHant => format!("{pkg} 已在繞過清單中"),
-            Self::Ja => format!("{pkg} は既に除外リストに登録されています"),
-            Self::Ko => format!("{pkg}은(는) 이미 예외 목록에 있습니다"),
+            Self::En => format!("{pkg} is already in excluded apps"),
+            Self::ZhHans => format!("{pkg} 已在排除应用列表中"),
+            Self::ZhHant => format!("{pkg} 已在排除應用程式清單中"),
+            Self::Ja => format!("{pkg} は既に除外アプリに登録されています"),
+            Self::Ko => format!("{pkg}은(는) 이미 제외 앱 목록에 있습니다"),
         }
     }
 
@@ -675,22 +638,22 @@ impl Lang {
     #[must_use]
     pub fn notice_bypass_added(self, pkg: &str) -> String {
         match self {
-            Self::En => format!("Bypassed {pkg} from Android VPN tunnel"),
-            Self::ZhHans => format!("已将 {pkg} 设为绕过 Android VPN 隧道"),
-            Self::ZhHant => format!("已將 {pkg} 設為繞過 Android VPN 隧道"),
-            Self::Ja => format!("{pkg} を Android VPN バイパスに追加しました"),
-            Self::Ko => format!("{pkg}을(를) Android VPN 예외에 추가했습니다"),
+            Self::En => format!("Excluded {pkg} from local VPN filtering"),
+            Self::ZhHans => format!("已排除 {pkg}（不经过本地 VPN 过滤）"),
+            Self::ZhHant => format!("已排除 {pkg}（不經由本機 VPN 過濾）"),
+            Self::Ja => format!("{pkg} をローカル VPN 保護から除外しました"),
+            Self::Ko => format!("{pkg}을(를) 로컬 VPN 필터링에서 제외했습니다"),
         }
     }
 
     #[must_use]
     pub fn notice_bypass_removed(self, pkg: &str) -> String {
         match self {
-            Self::En => format!("Removed {pkg} from bypass list"),
-            Self::ZhHans => format!("已从绕过列表中移除 {pkg}"),
-            Self::ZhHant => format!("已從繞過清單中移除 {pkg}"),
-            Self::Ja => format!("{pkg} をバイパスリストから削除しました"),
-            Self::Ko => format!("예외 목록에서 {pkg} 삭제됨"),
+            Self::En => format!("Removed {pkg} from excluded apps"),
+            Self::ZhHans => format!("已将 {pkg} 从排除应用移除"),
+            Self::ZhHant => format!("已將 {pkg} 從排除應用程式移除"),
+            Self::Ja => format!("{pkg} を除外アプリから削除しました"),
+            Self::Ko => format!("제외 앱에서 {pkg} 삭제됨"),
         }
     }
 
@@ -796,22 +759,33 @@ impl Lang {
     #[must_use]
     pub const fn btn_reset_confirm(self) -> &'static str {
         match self {
-            Self::En => "Reset",
-            Self::ZhHans => "重置",
-            Self::ZhHant => "重設",
-            Self::Ja => "リセット",
-            Self::Ko => "초기화",
+            Self::En => "Reset All Settings",
+            Self::ZhHans => "重置全部设置",
+            Self::ZhHant => "重設全部設定",
+            Self::Ja => "すべてリセット",
+            Self::Ko => "모든 설정 초기화",
         }
     }
 
     #[must_use]
-    pub const fn btn_clear_confirm(self) -> &'static str {
+    pub const fn btn_clear_log_confirm(self) -> &'static str {
         match self {
-            Self::En => "Clear",
-            Self::ZhHans => "清空",
-            Self::ZhHant => "清除",
-            Self::Ja => "消去",
-            Self::Ko => "지우기",
+            Self::En => "Clear Log & Stats",
+            Self::ZhHans => "清空日志与统计",
+            Self::ZhHant => "清除日誌與統計",
+            Self::Ja => "ログと統計を消去",
+            Self::Ko => "기록 및 통계 지우기",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_clear_all_data_confirm(self) -> &'static str {
+        match self {
+            Self::En => "Clear Local Data",
+            Self::ZhHans => "清除本地数据",
+            Self::ZhHant => "清除本機資料",
+            Self::Ja => "ローカルデータを消去",
+            Self::Ko => "로컬 데이터 삭제",
         }
     }
 
@@ -873,20 +847,20 @@ impl Lang {
     #[must_use]
     pub const fn toast_bypass_restored(self) -> &'static str {
         match self {
-            Self::En => "App restored to bypass list",
-            Self::ZhHans => "应用已恢复到绕过列表",
-            Self::ZhHant => "應用程式已還原至繞過清單",
-            Self::Ja => "アプリを除外リストに戻しました",
-            Self::Ko => "앱이 예외 목록으로 복원되었습니다",
+            Self::En => "App restored to excluded apps",
+            Self::ZhHans => "应用已恢复到排除列表",
+            Self::ZhHant => "應用程式已還原至排除清單",
+            Self::Ja => "アプリを除外アプリに戻しました",
+            Self::Ko => "앱이 제외 목록으로 복원되었습니다",
         }
     }
 
     #[must_use]
     pub fn toast_allowlisted(self, domain: &str) -> String {
         match self {
-            Self::En => format!("Allowlisted {domain}"),
-            Self::ZhHans => format!("已将 {domain} 加入白名单"),
-            Self::ZhHant => format!("已將 {domain} 加入白名單"),
+            Self::En => format!("Allowed {domain}"),
+            Self::ZhHans => format!("已放行 {domain}"),
+            Self::ZhHant => format!("已放行 {domain}"),
             Self::Ja => format!("{domain} を許可しました"),
             Self::Ko => format!("{domain} 허용됨"),
         }
@@ -1014,34 +988,34 @@ impl Lang {
     pub const fn dialog_reset_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "This clears custom rules, added filter lists, bypass apps, and theme preferences."
+                "Removes your custom rules, filter lists, excluded apps, and theme preferences. This cannot be undone."
             }
-            Self::ZhHans => "将清除自定义规则、添加的规则列表、绕过应用及外观设置，且无法撤销。",
-            Self::ZhHant => "將清除自訂規則、新增的規則清單、繞過應用程式與外觀設定，且無法復原。",
-            Self::Ja => "カスタムルール、追加リスト、除外アプリ、外観設定がすべて初期化されます。",
-            Self::Ko => "사용자 규칙, 추가된 필터 목록, 예외 앱 및 테마 설정이 모두 지워집니다.",
+            Self::ZhHans => "将清除自定义规则、添加的规则列表、排除应用及外观设置，且无法撤销。",
+            Self::ZhHant => "將清除自訂規則、新增的規則清單、排除應用程式與外觀設定，且無法復原。",
+            Self::Ja => "カスタムルール、追加リスト、除外アプリ、外観設定がすべて初期化されます。元に戻せません。",
+            Self::Ko => "사용자 규칙, 추가된 필터 목록, 제외 앱 및 테마 설정이 모두 초기화되며 되돌릴 수 없습니다.",
         }
     }
 
     #[must_use]
     pub const fn dialog_clear_log_title(self) -> &'static str {
         match self {
-            Self::En => "Clear query log?",
-            Self::ZhHans => "清空查询日志？",
-            Self::ZhHant => "清除查詢日誌？",
-            Self::Ja => "クエリログを消去しますか？",
-            Self::Ko => "쿼리 기록을 지울까요?",
+            Self::En => "Clear query log & stats?",
+            Self::ZhHans => "清空查询日志与统计？",
+            Self::ZhHant => "清除查詢日誌與統計？",
+            Self::Ja => "クエリログと統計を消去しますか？",
+            Self::Ko => "쿼리 기록 및 통계를 지울까요?",
         }
     }
 
     #[must_use]
     pub const fn dialog_clear_log_desc(self) -> &'static str {
         match self {
-            Self::En => "This removes all recorded DNS queries and session traffic counters.",
-            Self::ZhHans => "将清除本次会话的所有 DNS 查询记录和拦截统计计数。",
-            Self::ZhHant => "將清除本次工作階段的所有 DNS 查詢紀錄與攔截統計計數。",
-            Self::Ja => "記録された DNS クエリ履歴とセッション統計がすべて消去されます。",
-            Self::Ko => "기록된 모든 DNS 쿼리 내역과 세션 통계가 삭제됩니다.",
+            Self::En => "Clears recorded DNS queries, traffic counters, and DNS cache. Your rules and protection stay active.",
+            Self::ZhHans => "将清除已记录的 DNS 查询、统计计数与 DNS 缓存，当前规则与防护状态保持不变。",
+            Self::ZhHant => "將清除已記錄的 DNS 查詢、統計計數與 DNS 快取，目前規則與防護狀態維持不變。",
+            Self::Ja => "記録された DNS クエリ、統計、DNS キャッシュを消去します。ルールと保護状態は維持されます。",
+            Self::Ko => "기록된 DNS 쿼리, 통계 및 DNS 캐시를 지웁니다. 규칙과 보호 상태는 그대로 유지됩니다.",
         }
     }
 
@@ -1092,22 +1066,22 @@ impl Lang {
     #[must_use]
     pub const fn notice_https_mitm_enabled(self) -> &'static str {
         match self {
-            Self::En => "Layer 2 local HTTPS filtering enabled (ephemeral 24h intermediate CA)",
-            Self::ZhHans => "已开启第二层本地 HTTPS 深度过滤（24 小时临时中间证书）",
-            Self::ZhHant => "已開啟第二層本機 HTTPS 深度過濾（24 小時臨時中繼憑證）",
-            Self::Ja => "レイヤー2 ローカル HTTPS フィルタリングを有効にしました（24時間一時中間 CA）",
-            Self::Ko => "2단계 로컬 HTTPS 필터링이 활성화되었습니다(24시간 임시 중간 CA)",
+            Self::En => "HTTPS content filtering enabled (24h ephemeral CA)",
+            Self::ZhHans => "已开启 HTTPS 内容过滤（24 小时临时中间证书）",
+            Self::ZhHant => "已開啟 HTTPS 內容過濾（24 小時臨時中繼憑證）",
+            Self::Ja => "HTTPS コンテンツフィルタリングを有効化（24時間一時 CA）",
+            Self::Ko => "HTTPS 콘텐츠 필터링 활성화됨 (24시간 임시 CA)",
         }
     }
 
     #[must_use]
     pub const fn notice_https_mitm_disabled(self) -> &'static str {
         match self {
-            Self::En => "Returned to Layer 1 zero-CA mode (HTTPS MITM disabled)",
-            Self::ZhHans => "已切回第一层零证书隐私模式（已关闭 HTTPS 深度过滤）",
-            Self::ZhHant => "已切回第一層零憑證隱私模式（已關閉 HTTPS 深度過濾）",
-            Self::Ja => "レイヤー1 ゼロ CA モードへ戻しました（HTTPS MITM 無効）",
-            Self::Ko => "1단계 제로 CA 모드로 복귀했습니다(HTTPS MITM 비활성화)",
+            Self::En => "HTTPS content filtering disabled (zero-CA mode)",
+            Self::ZhHans => "已关闭 HTTPS 内容过滤（已切回零证书模式）",
+            Self::ZhHant => "已關閉 HTTPS 內容過濾（已切回零憑證模式）",
+            Self::Ja => "HTTPS コンテンツフィルタリングを無効化（ゼロ CA モード）",
+            Self::Ko => "HTTPS 콘텐츠 필터링 비활성화됨 (제로 CA 모드)",
         }
     }
 }

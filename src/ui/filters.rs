@@ -10,14 +10,15 @@ use crate::{
         RecommendedListEntry, SubscriptionRow, classify_custom_rule,
     },
     ui::{
-        icons::{ICON_COPY, ICON_GLOBE, ICON_REFRESH, ICON_SLIDERS, NAV_FILTERS, glyph},
+        icons::{ICON_GLOBE, ICON_REFRESH, ICON_SLIDERS, NAV_FILTERS},
         motion::{DURATION_FEEDBACK_MS, DURATION_STATE_MS, directional_tab_motion, reveal_on_mount},
         theme::{
-            PAGE_MAX_WIDTH, Palette, Radius, SegmentPos, Space, Type, action_button,
-            action_button_busy, badge, card, card_error_banner, card_header, connected_segment,
-            disclosure_button, format_count, icon_action_button, inline_field_error,
-            is_bento_layout, is_wide_layout, page_scroll_body, text_input, toggle_switch,
-            tone_tile,
+            FONT_MONO, Leading, PAGE_MAX_WIDTH, PROSE_MAX_WIDTH, Palette, SegmentPos, Space,
+            Tracking, Type, action_button, action_button_busy, badge, card, card_error_banner,
+            card_header, connected_segment, copy_action_button, disclosure_button, divider,
+            empty_state_emblem, empty_state_muted_tile, format_count, inline_field_error,
+            input_action_row, is_bento_layout, is_wide_layout, page_scroll_body, text_input,
+            toggle_switch, tone_tile,
         },
     },
 };
@@ -160,6 +161,7 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
     let empty_import_ctrl = ctrl.clone();
     let empty_custom_ctrl = ctrl.clone();
     let add_ctrl = ctrl.clone();
+    let add_wide_ctrl = ctrl.clone();
     let add_submit_name_ctrl = ctrl.clone();
     let add_submit_url_ctrl = ctrl.clone();
     let catalog_ctrl = ctrl.clone();
@@ -173,7 +175,8 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
     view()
         .gap(px(Space::SECTION))
         .child(
-            card()
+            view()
+                .px_1()
                 .flex_row()
                 .items_center()
                 .justify_between()
@@ -191,6 +194,8 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                                 language.get().resolve().fmt_lists_active(enabled, total)
                             })
                             .text_size(px(Type::CARD_TITLE))
+                            .line_height(px(Leading::TITLE))
+                            .letter_spacing(px(Tracking::HEADING))
                             .font_weight(FontWeight::BOLD)
                             .tabular_nums()
                             .text_color(Palette::TEXT_PRIMARY),
@@ -205,6 +210,7 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                                     .fmt_lists_ready_subtitle(&total, dns_rules > 0)
                             })
                             .text_size(px(Type::LABEL))
+                            .line_height(px(Leading::LABEL))
                             .tabular_nums()
                             .text_color(Palette::TEXT_MUTED),
                         ),
@@ -248,44 +254,73 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                 )
                 .child(
                     view()
-                        .gap_1()
+                        .style_when(is_bento_layout, |s| s.flex_row().items_end().gap_2())
+                        .style_when(move || !is_bento_layout(), |s| s.gap_2())
                         .child(
-                            text(move || language.get().resolve().sub_url_label())
-                                .text_size(px(Type::CAPTION))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(Palette::TEXT_SECONDARY),
+                            view()
+                                .style_when(is_bento_layout, |s| s.flex_1().min_w(px(220.0)))
+                                .gap_1()
+                                .child(
+                                    text(move || language.get().resolve().sub_url_label())
+                                        .text_size(px(Type::CAPTION))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(Palette::TEXT_SECONDARY),
+                                )
+                                .child(text_input(
+                                    add_ctrl.new_sub_url,
+                                    "https://example.com/filter-list.txt".to_owned(),
+                                    "Subscription URL Input",
+                                    move |_: &str| add_submit_url_ctrl.add_custom_subscription(),
+                                )),
                         )
-                        .child(text_input(
-                            add_ctrl.new_sub_url,
-                            "https://example.com/filter-list.txt".to_owned(),
-                            "Subscription URL Input",
-                            move |_: &str| add_submit_url_ctrl.add_custom_subscription(),
-                        )),
-                )
-                .child(
-                    view()
-                        .gap_1()
                         .child(
-                            text(move || language.get().resolve().sub_name_label())
-                                .text_size(px(Type::CAPTION))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(Palette::TEXT_SECONDARY),
-                        )
-                        .child(text_input(
-                            add_ctrl.new_sub_name,
-                            move || language.get().resolve().sub_name_placeholder().to_owned(),
-                            "Subscription Name Input",
-                            move |_: &str| add_submit_name_ctrl.add_custom_subscription(),
-                        )),
+                            view()
+                                .flex_row()
+                                .items_end()
+                                .gap_2()
+                                .style_when(move || !is_bento_layout(), |s| s.flex_wrap())
+                                .child(
+                                    view()
+                                        .style_when(is_bento_layout, |s| {
+                                            s.w(px(200.0)).flex_shrink_0()
+                                        })
+                                        .style_when(move || !is_bento_layout(), |s| {
+                                            s.flex_1().min_w(px(160.0))
+                                        })
+                                        .gap_1()
+                                        .child(
+                                            text(move || language.get().resolve().sub_name_label())
+                                                .text_size(px(Type::CAPTION))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(Palette::TEXT_SECONDARY),
+                                        )
+                                        .child(text_input(
+                                            add_ctrl.new_sub_name,
+                                            move || {
+                                                language
+                                                    .get()
+                                                    .resolve()
+                                                    .sub_name_placeholder()
+                                                    .to_owned()
+                                            },
+                                            "Subscription Name Input",
+                                            move |_: &str| {
+                                                add_submit_name_ctrl.add_custom_subscription()
+                                            },
+                                        )),
+                                )
+                                .child(action_button(
+                                    move || {
+                                        SharedString::from(language.get().resolve().btn_add_list())
+                                    },
+                                    "Add Custom Subscription",
+                                    true,
+                                    accent,
+                                    move || add_wide_ctrl.add_custom_subscription(),
+                                )),
+                        ),
                 )
-                .child(inline_field_error(sub_err))
-                .child(view().flex_row().flex_wrap().gap_2().child(action_button(
-                    move || SharedString::from(language.get().resolve().btn_add_list()),
-                    "Add Custom Subscription",
-                    true,
-                    accent,
-                    move || add_ctrl.add_custom_subscription(),
-                ))),
+                .child(inline_field_error(sub_err)),
         )
         .child({
             let retry_sub = ctrl.clone();
@@ -308,22 +343,10 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                     .test_id("filters-empty-state")
                     .items_center()
                     .gap_3()
-                    .py_5()
+                    .py_4()
                     .bind_opacity(&op)
                     .bind_translate_y(&ty)
-                    .child(
-                        view()
-                            .w(px(40.0))
-                            .h(px(40.0))
-                            .rounded(px(Radius::INPUT))
-                            .border_curve(BorderCurve::Continuous)
-                            .bg(move || accent.get().tokens().soft)
-                            .items_center()
-                            .justify_center()
-                            .child(glyph(NAV_FILTERS, 20.0, move || {
-                                accent.get().tokens().primary
-                            })),
-                    )
+                    .child(empty_state_emblem(NAV_FILTERS, accent))
                     .child(
                         view()
                             .items_center()
@@ -332,12 +355,18 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                             .child(
                                 text(move || language.get().resolve().filters_empty_title())
                                     .text_size(px(Type::CARD_TITLE))
+                                    .line_height(px(Leading::TITLE))
+                                    .letter_spacing(px(Tracking::HEADING))
                                     .font_weight(FontWeight::BOLD)
+                                    .text_center()
                                     .text_color(Palette::TEXT_PRIMARY),
                             )
                             .child(
                                 text(move || language.get().resolve().filters_empty_desc())
                                     .text_size(px(Type::LABEL))
+                                    .line_height(px(Leading::LABEL))
+                                    .text_center()
+                                    .text_pretty()
                                     .text_color(Palette::TEXT_MUTED),
                             ),
                     )
@@ -382,18 +411,21 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                         move || !is_bento_layout(),
                         move || {
                             let row_ctrl = single_ctrl.clone();
-                            view().gap_2().child(each(
+                            view().gap_1().child(each(
                                 subs,
                                 |row: &SubscriptionRow| row.id.clone(),
-                                move |row_sig, _| {
+                                move |row_sig, idx_sig| {
                                     let initial = row_sig.get_untracked();
-                                    subscription_tile(
-                                        row_ctrl.clone(),
-                                        move || row_sig.get(),
-                                        initial.id,
-                                        initial.name,
-                                        initial.is_custom,
-                                    )
+                                    view()
+                                        .gap_2()
+                                        .child(when(move || idx_sig.get() > 0, divider))
+                                        .child(subscription_row(
+                                            row_ctrl.clone(),
+                                            move || row_sig.get(),
+                                            initial.id,
+                                            initial.name,
+                                            initial.is_custom,
+                                        ))
                                 },
                             ))
                         },
@@ -457,6 +489,7 @@ fn recommended_catalog_card(ctrl: AppController) -> impl IntoElement {
     let language = ctrl.language;
     let starter_ctrl = ctrl.clone();
     let entries: Vec<&'static RecommendedListEntry> = ctrl.recommended_catalog_entries();
+    let catalog_expanded = signal(false);
 
     card()
         .test_id("recommended-catalog-card")
@@ -471,84 +504,139 @@ fn recommended_catalog_card(ctrl: AppController) -> impl IntoElement {
                 .child(card_header(ICON_GLOBE, move || {
                     SharedString::from(language.get().resolve().recommended_catalog_title())
                 }))
-                .child(action_button(
-                    move || SharedString::from(language.get().resolve().btn_starter_pack()),
-                    "Subscribe Recommended Starter Pack",
-                    true,
-                    accent,
-                    move || starter_ctrl.subscribe_recommended_starter_pack(),
-                )),
-        )
-        .child(
-            text(move || language.get().resolve().recommended_catalog_desc())
-                .text_size(px(Type::LABEL))
-                .text_color(Palette::TEXT_MUTED),
-        )
-        .child(view().gap_2().children(entries.into_iter().map(move |entry| {
-            let add_ctrl = ctrl.clone();
-            let entry_url = entry.url;
-            let entry_id = entry.id;
-            let entry_name = entry.name;
-            let entry_license = entry.license;
-            let entry_cat = entry.category.label();
-            let is_added = move || subs.get().iter().any(|r| r.url == entry_url);
-
-            tone_tile()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap_2()
                 .child(
                     view()
-                        .flex_1()
-                        .min_w(px(190.0))
-                        .gap_1()
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .flex_wrap()
-                                .gap_1()
-                                .child(
-                                    text(entry_name)
-                                        .text_size(px(Type::BODY))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(Palette::TEXT_PRIMARY),
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(when(
+                            move || !subs.get().is_empty(),
+                            move || {
+                                action_button(
+                                    move || {
+                                        let lang = language.get().resolve();
+                                        SharedString::from(
+                                            lang.btn_toggle_catalog(catalog_expanded.get()),
+                                        )
+                                    },
+                                    "Toggle Recommended Catalog",
+                                    false,
+                                    accent,
+                                    move || catalog_expanded.update(|v| *v = !*v),
                                 )
-                                .child(badge(entry_cat, Palette::TEXT_SECONDARY, Palette::SURFACE_ALT))
-                                .child(badge(
-                                    entry_license,
-                                    Palette::TEXT_MUTED,
-                                    Palette::SURFACE_ALT,
-                                )),
-                        )
-                        .child(
-                            text(move || {
-                                language.get().resolve().recommended_entry_summary(entry)
-                            })
-                            .text_size(px(Type::CAPTION))
+                            },
+                        ))
+                        .child(action_button(
+                            move || SharedString::from(language.get().resolve().btn_starter_pack()),
+                            "Subscribe Recommended Starter Pack",
+                            true,
+                            accent,
+                            move || starter_ctrl.subscribe_recommended_starter_pack(),
+                        )),
+                ),
+        )
+        .child(when(
+            move || subs.get().is_empty() || catalog_expanded.get(),
+            move || {
+                let row_ctrl = ctrl.clone();
+                view()
+                    .gap_2()
+                    .child(
+                        text(move || language.get().resolve().recommended_catalog_desc())
+                            .max_w(px(PROSE_MAX_WIDTH))
+                            .text_size(px(Type::LABEL))
+                            .line_height(px(Leading::LABEL))
+                            .text_pretty()
                             .text_color(Palette::TEXT_MUTED),
-                        ),
-                )
-                .child(action_button(
-                    move || {
-                        let lang = language.get().resolve();
-                        SharedString::from(if is_added() {
-                            lang.badge_subscribed()
-                        } else {
-                            lang.btn_subscribe_now()
-                        })
-                    },
-                    format!("Subscribe recommended {entry_id}"),
-                    false,
-                    accent,
-                    move || add_ctrl.subscribe_recommended_list(entry),
-                ))
-        })))
+                    )
+                    .children(entries.iter().copied().enumerate().map(move |(idx, entry)| {
+                        let add_ctrl = row_ctrl.clone();
+                        let entry_url = entry.url;
+                        let entry_id = entry.id;
+                        let entry_name = entry.name;
+                        let entry_license = entry.license;
+                        let entry_cat = entry.category.label();
+                        let is_added = move || subs.get().iter().any(|r| r.url == entry_url);
+
+                        view()
+                            .gap_2()
+                            .child(when(move || idx > 0, divider))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .py_1()
+                                    .child(
+                                        view()
+                                            .flex_1()
+                                            .min_w(px(190.0))
+                                            .gap_1()
+                                            .child(
+                                                text(entry_name)
+                                                    .text_size(px(Type::BODY))
+                                                    .line_height(px(Leading::BODY))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(Palette::TEXT_PRIMARY),
+                                            )
+                                            .child(
+                                                text(move || {
+                                                    let summary = language
+                                                        .get()
+                                                        .resolve()
+                                                        .recommended_entry_summary(entry);
+                                                    format!("{entry_cat} · {entry_license} · {summary}")
+                                                })
+                                                .text_size(px(Type::CAPTION))
+                                                .line_height(px(Leading::CAPTION))
+                                                .text_pretty()
+                                                .text_color(Palette::TEXT_MUTED),
+                                            ),
+                                    )
+                                    .child(action_button(
+                                        move || {
+                                            let lang = language.get().resolve();
+                                            SharedString::from(if is_added() {
+                                                lang.badge_subscribed()
+                                            } else {
+                                                lang.btn_subscribe_now()
+                                            })
+                                        },
+                                        format!("Subscribe recommended {entry_id}"),
+                                        false,
+                                        accent,
+                                        move || add_ctrl.subscribe_recommended_list(entry),
+                                    )),
+                            )
+                    }))
+            },
+        ))
 }
 
 fn subscription_tile(
+    ctrl: AppController,
+    get_row: impl Fn() -> SubscriptionRow + Copy + 'static,
+    row_id: String,
+    row_name: String,
+    is_custom: bool,
+) -> View {
+    tone_tile()
+        .border_1()
+        .border_color(move || {
+            if get_row().enabled {
+                Palette::BORDER
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .transition_colors()
+        .duration(DURATION_STATE_MS)
+        .child(subscription_row(ctrl, get_row, row_id, row_name, is_custom))
+}
+
+fn subscription_row(
     ctrl: AppController,
     get_row: impl Fn() -> SubscriptionRow + Copy + 'static,
     row_id: String,
@@ -562,19 +650,10 @@ fn subscription_tile(
     let id_for_toggle = row_id.clone();
     let id_for_delete = row_id;
 
-    tone_tile()
+    view()
         .gap_2()
+        .py_1()
         .justify_between()
-        .border_1()
-        .border_color(move || {
-            if get_row().enabled {
-                Palette::BORDER
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .transition_colors()
-        .duration(DURATION_STATE_MS)
         .child(
             view()
                 .flex_row()
@@ -596,6 +675,7 @@ fn subscription_tile(
                                         text(move || get_row().name)
                                         .truncate()
                                         .text_size(px(Type::SUBHEAD))
+                                        .line_height(px(Leading::SUBHEAD))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(Palette::TEXT_PRIMARY),
                                     ),
@@ -617,6 +697,8 @@ fn subscription_tile(
                         .child(
                             text(move || get_row().description)
                             .text_size(px(Type::LABEL))
+                            .line_height(px(Leading::LABEL))
+                            .text_pretty()
                             .text_color(Palette::TEXT_MUTED),
                         ),
                 )
@@ -700,86 +782,90 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
     let add_ctrl = ctrl.clone();
     let submit_ctrl = ctrl.clone();
 
-    view()
-        .gap(px(Space::SECTION))
+    let composer = card()
+        .gap_3()
+        .child(card_header(ICON_SLIDERS, move || {
+            SharedString::from(language.get().resolve().add_custom_rule_title())
+        }))
         .child(
-            card()
-                .gap_3()
-                .child(card_header(ICON_SLIDERS, move || {
-                    SharedString::from(language.get().resolve().add_custom_rule_title())
-                }))
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_1()
-                        .style_when(is_wide_layout, |s| s.max_w(px(340.0)))
-                        .child(connected_segment(
-                            None,
-                            move || {
-                                SharedString::from(language.get().resolve().custom_mode_block())
-                            },
-                            "Custom rule mode Block",
-                            SegmentPos::First,
-                            move || mode.get() == CustomRuleMode::Block,
-                            accent,
-                            move || mode.set(CustomRuleMode::Block),
-                        ))
-                        .child(connected_segment(
-                            None,
-                            move || {
-                                SharedString::from(language.get().resolve().custom_mode_allow())
-                            },
-                            "Custom rule mode Allow (Whitelist)",
-                            SegmentPos::Last,
-                            move || mode.get() == CustomRuleMode::Allow,
-                            accent,
-                            move || mode.set(CustomRuleMode::Allow),
-                        )),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .items_center()
-                        .child(text_input(
-                            ctrl.custom_rule_input,
-                            move || {
-                                language
-                                    .get()
-                                    .resolve()
-                                    .custom_rule_placeholder()
-                                    .to_owned()
-                            },
-                            "Custom Rule Input",
-                            move |_: &str| submit_ctrl.add_custom_rule_from_input(),
-                        ))
-                        .child(action_button(
-                            move || SharedString::from(language.get().resolve().btn_add_rule()),
-                            "Add Custom Rule",
-                            true,
-                            accent,
-                            move || add_ctrl.add_custom_rule_from_input(),
-                        )),
-                )
-                .child(inline_field_error(ctrl.custom_rule_input_error))
-                .child(
-                    text(move || language.get().resolve().custom_rule_syntax_hint())
-                        .text_size(px(Type::CAPTION))
-                        .text_color(Palette::TEXT_MUTED),
-                ),
+            view()
+                .flex_row()
+                .gap_1()
+                .style_when(is_wide_layout, |s| s.max_w(px(340.0)))
+                .child(connected_segment(
+                    None,
+                    move || {
+                        SharedString::from(language.get().resolve().custom_mode_block())
+                    },
+                    "Custom rule mode Block",
+                    SegmentPos::First,
+                    move || mode.get() == CustomRuleMode::Block,
+                    accent,
+                    move || mode.set(CustomRuleMode::Block),
+                ))
+                .child(connected_segment(
+                    None,
+                    move || {
+                        SharedString::from(language.get().resolve().custom_mode_allow())
+                    },
+                    "Custom rule mode Allow (Whitelist)",
+                    SegmentPos::Last,
+                    move || mode.get() == CustomRuleMode::Allow,
+                    accent,
+                    move || mode.set(CustomRuleMode::Allow),
+                )),
         )
+        .child(input_action_row(
+            text_input(
+                ctrl.custom_rule_input,
+                move || {
+                    language
+                        .get()
+                        .resolve()
+                        .custom_rule_placeholder()
+                        .to_owned()
+                },
+                "Custom Rule Input",
+                move |_: &str| submit_ctrl.add_custom_rule_from_input(),
+            ),
+            action_button(
+                move || SharedString::from(language.get().resolve().btn_add_rule()),
+                "Add Custom Rule",
+                true,
+                accent,
+                move || add_ctrl.add_custom_rule_from_input(),
+            ),
+        ))
+        .child(inline_field_error(ctrl.custom_rule_input_error))
+        .child(
+            text(move || language.get().resolve().custom_rule_syntax_hint())
+                .max_w(px(PROSE_MAX_WIDTH))
+                .text_size(px(Type::CAPTION))
+                .line_height(px(Leading::CAPTION))
+                .text_pretty()
+                .text_color(Palette::TEXT_MUTED),
+        );
+
+    let list_section = view()
+        .gap(px(Space::SECTION))
         .child(when(
             move || rules.get().is_empty(),
             move || {
                 let (op, ty) = reveal_on_mount(5.0, 180.0);
                 card()
                     .items_center()
+                    .gap_3()
                     .py_6()
                     .bind_opacity(&op)
                     .bind_translate_y(&ty)
+                    .child(empty_state_muted_tile(ICON_SLIDERS))
                     .child(
                         text(move || language.get().resolve().custom_rules_empty())
+                            .max_w(px(460.0))
                             .text_size(px(Type::BODY))
+                            .line_height(px(Leading::BODY))
+                            .text_center()
+                            .text_pretty()
                             .text_color(Palette::TEXT_MUTED),
                     )
             },
@@ -813,7 +899,7 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
                     .child(each(
                         rules,
                         |r: &String| r.clone(),
-                        move |rule_sig, _| {
+                        move |rule_sig, idx_sig| {
                             let del_ctrl = row_ctrl.clone();
                             let raw_rule = rule_sig.get_untracked();
                             let kind = classify_custom_rule(&raw_rule);
@@ -823,54 +909,78 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
                                 CustomRuleKind::Block => (Palette::BLOCKED, Palette::BLOCKED_SOFT),
                             };
 
-                            tone_tile()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
+                            view()
                                 .gap_2()
+                                .child(when(move || idx_sig.get() > 0, divider))
                                 .child(
                                     view()
-                                        .flex_1()
-                                        .min_w(px(0.0))
                                         .flex_row()
                                         .items_center()
+                                        .justify_between()
                                         .gap_2()
-                                        .child(badge(
-                                            move || {
-                                                let lang = language.get().resolve();
-                                                SharedString::from(match kind {
-                                                    CustomRuleKind::Cosmetic => {
-                                                        lang.rule_badge_cosmetic()
-                                                    }
-                                                    CustomRuleKind::Allow => lang.rule_badge_allow(),
-                                                    CustomRuleKind::Block => lang.rule_badge_block(),
-                                                })
-                                            },
-                                            badge_fg,
-                                            badge_bg,
-                                        ))
+                                        .py_1()
                                         .child(
-                                            view().flex_1().min_w(px(0.0)).child(
-                                                text(move || rule_sig.get())
-                                                    .truncate()
-                                                    .text_size(px(Type::BODY))
-                                                    .text_color(Palette::TEXT_PRIMARY),
-                                            ),
-                                        ),
+                                            view()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(badge(
+                                                    move || {
+                                                        let lang = language.get().resolve();
+                                                        SharedString::from(match kind {
+                                                            CustomRuleKind::Cosmetic => {
+                                                                lang.rule_badge_cosmetic()
+                                                            }
+                                                            CustomRuleKind::Allow => {
+                                                                lang.rule_badge_allow()
+                                                            }
+                                                            CustomRuleKind::Block => {
+                                                                lang.rule_badge_block()
+                                                            }
+                                                        })
+                                                    },
+                                                    badge_fg,
+                                                    badge_bg,
+                                                ))
+                                                .child(
+                                                    view().flex_1().min_w(px(0.0)).child(
+                                                        text(move || rule_sig.get())
+                                                            .truncate()
+                                                            .font_family(FONT_MONO)
+                                                            .text_size(px(Type::BODY))
+                                                            .line_height(px(Leading::BODY))
+                                                            .text_color(Palette::TEXT_PRIMARY),
+                                                    ),
+                                                ),
+                                        )
+                                        .child(action_button(
+                                            move || {
+                                                SharedString::from(
+                                                    language.get().resolve().btn_remove(),
+                                                )
+                                            },
+                                            format!("Remove rule {raw_rule}"),
+                                            false,
+                                            accent,
+                                            move || del_ctrl.remove_user_rule(&raw_rule),
+                                        )),
                                 )
-                                .child(action_button(
-                                    move || {
-                                        SharedString::from(language.get().resolve().btn_remove())
-                                    },
-                                    format!("Remove rule {raw_rule}"),
-                                    false,
-                                    accent,
-                                    move || del_ctrl.remove_user_rule(&raw_rule),
-                                ))
                         },
                     ))
             },
-        ))
+        ));
+
+    view()
+        .style_when(is_bento_layout, |s| s.flex_row().items_start())
+        .gap(px(Space::SECTION))
+        .child(
+            view()
+                .style_when(is_bento_layout, |s| s.w(px(360.0)).flex_shrink_0())
+                .child(composer),
+        )
+        .child(view().flex_1().min_w(px(0.0)).child(list_section))
 }
 
 fn export_panel(ctrl: AppController) -> impl IntoElement {
@@ -907,7 +1017,10 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                         }))
                         .child(
                             text(move || language.get().resolve().export_desc())
+                                .max_w(px(PROSE_MAX_WIDTH))
                                 .text_size(px(Type::CAPTION))
+                                .line_height(px(Leading::CAPTION))
+                                .text_pretty()
                                 .text_color(Palette::TEXT_MUTED),
                         ),
                 )
@@ -983,13 +1096,13 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                                         move || sc.save_export_to_file(),
                                     )
                                 }))
-                                .child(icon_action_button(
-                                    ICON_COPY,
+                                .child(copy_action_button(
                                     move || {
                                         SharedString::from(
                                             language.get().resolve().btn_copy_export(),
                                         )
                                     },
+                                    move || SharedString::from(language.get().resolve().btn_copied()),
                                     "Copy Exported Rules",
                                     true,
                                     accent,
@@ -1032,12 +1145,6 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                             .bind_opacity(&op)
                             .bind_translate_y(&ty)
                             .child(
-                                text(move || language.get().resolve().generated_preview_title())
-                                    .text_size(px(Type::BODY))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(Palette::TEXT_PRIMARY),
-                            )
-                            .child(
                                 tone_tile().bg(Palette::SURFACE_ALT).child(
                                     scroll().max_h(px(320.0)).child(
                                         view().min_w(px(0.0)).child(
@@ -1055,7 +1162,9 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                                                     preview
                                                 }
                                             })
+                                            .font_family(FONT_MONO)
                                             .text_size(px(Type::CAPTION))
+                                            .line_height(px(Leading::MONO))
                                             .text_color(Palette::TEXT_PRIMARY),
                                         ),
                                     ),

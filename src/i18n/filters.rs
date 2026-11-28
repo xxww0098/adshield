@@ -176,49 +176,49 @@ impl Lang {
     pub const fn github_accel_hint(self, mode: GithubMirrorMode) -> &'static str {
         match (self, mode) {
             (Self::En, GithubMirrorMode::Direct) => {
-                "Downloads public GitHub lists directly over HTTPS without mirrors. Switch to Smart if GitHub is slow or unreachable."
+                "Downloads public GitHub lists directly over HTTPS without mirrors."
             }
             (Self::En, GithubMirrorMode::Custom) => {
-                "Routes public GitHub lists exclusively through your custom HTTPS mirror prefix with direct HTTPS fallback. URLs with tokens or Gists always stay Direct."
+                "Routes public GitHub lists through your custom HTTPS mirror with direct fallback. Tokenized URLs and Gists always connect directly."
             }
             (Self::En, _) => {
-                "Routes public GitHub subscriptions through GHProxy mirrors & jsDelivr CDN edges with automatic failover and direct HTTPS fallback. Tokenized/query URLs and Gists always stay Direct."
+                "Accelerates public GitHub lists via jsDelivr and GHProxy mirrors with direct HTTPS fallback. Tokenized URLs and Gists always connect directly."
             }
             (Self::ZhHans, GithubMirrorMode::Direct) => {
-                "当前为 GitHub HTTPS 直连模式（不经加速镜像）。若同步较慢或失败，请切换为「智能加速」。"
+                "当前通过 HTTPS 直连下载公开 GitHub 规则列表，不使用加速镜像。"
             }
             (Self::ZhHans, GithubMirrorMode::Custom) => {
-                "仅通过您配置的自定义 HTTPS 镜像前缀拉取公开 GitHub 规则并保留直连回退；含参数、凭据或 Gist 链接始终直连。"
+                "通过自定义 HTTPS 镜像拉取公开 GitHub 规则并支持直连回退；含凭据参数或 Gist 链接始终直连。"
             }
             (Self::ZhHans, _) => {
-                "自动调度 GHProxy 镜像与 jsDelivr 多节点 CDN 加速下载公开 GitHub 规则并支持故障自动切换与直连回退；含参数、凭据或 Gist 链接始终保持 HTTPS 直连。"
+                "通过 jsDelivr 与 GHProxy 加速下载公开 GitHub 规则并支持直连回退；含凭据参数或 Gist 链接始终直连。"
             }
             (Self::ZhHant, GithubMirrorMode::Direct) => {
-                "目前為 GitHub HTTPS 直連模式（不經加速鏡像）。若同步較慢或失敗，請切換為「智慧加速」。"
+                "目前透過 HTTPS 直連下載公開 GitHub 規則清單，不使用加速鏡像。"
             }
             (Self::ZhHant, GithubMirrorMode::Custom) => {
-                "僅透過您設定的自訂 HTTPS 鏡像前綴拉取公開 GitHub 規則並保留直連備援；含參數、憑證或 Gist 連結一律直連。"
+                "透過自訂 HTTPS 鏡像拉取公開 GitHub 規則並支援直連備援；含憑證參數或 Gist 連結一律直連。"
             }
             (Self::ZhHant, _) => {
-                "自動調度 GHProxy 鏡像與 jsDelivr 多節點 CDN 加速下載公開 GitHub 規則並支援故障切換與直連備援；含參數、憑證或 Gist 連結一律保持 HTTPS 直連。"
+                "透過 jsDelivr 與 GHProxy 加速下載公開 GitHub 規則並支援直連備援；含憑證參數或 Gist 連結一律直連。"
             }
             (Self::Ja, GithubMirrorMode::Direct) => {
-                "ミラーを使わず HTTPS で GitHub へ直接接続します。同期が遅い場合は「スマート」へ切り替えてください。"
+                "ミラーを使わず HTTPS で公開 GitHub リストへ直接接続します。"
             }
             (Self::Ja, GithubMirrorMode::Custom) => {
-                "カスタム HTTPS ミラー経由で公開 GitHub リポジトリを取得し、障害時は直接接続します。トークン付き URL や Gist は常に直接接続します。"
+                "カスタム HTTPS ミラー経由で公開 GitHub リストを取得し、失敗時は直接接続します。トークン付き URL や Gist は常に直接接続します。"
             }
             (Self::Ja, _) => {
-                "GHProxy ミラーと jsDelivr CDN を使い公開 GitHub リストを高速取得し、障害時は直接接続へ自動切替します。トークン付き URL や Gist は常に直接接続します。"
+                "jsDelivr と GHProxy ミラーで公開 GitHub リストを高速取得し、障害時は直接接続します。トークン付き URL や Gist は常に直接接続します。"
             }
             (Self::Ko, GithubMirrorMode::Direct) => {
-                "미러 없이 HTTPS로 GitHub에 직접 연결합니다. 동기화가 느리면 '스마트'로 전환하세요."
+                "미러 없이 HTTPS로 공개 GitHub 목록에 직접 연결합니다."
             }
             (Self::Ko, GithubMirrorMode::Custom) => {
-                "사용자 HTTPS 미러 접두사를 통해 공개 GitHub 목록을 가져오며 실패 시 직접 연결합니다. 토큰/쿼리 URL 및 Gist는 항상 직접 연결합니다."
+                "사용자 HTTPS 미러로 공개 GitHub 목록을 가져오며 실패 시 직접 연결합니다. 토큰 포함 URL 및 Gist는 항상 직접 연결합니다."
             }
             (Self::Ko, _) => {
-                "GHProxy 미러와 jsDelivr CDN을 자동 조합해 공개 GitHub 규칙을 빠르게 동기화하고 장애 시 직접 연결로 폴백합니다. 토큰/쿼리 URL 및 Gist는 항상 직접 연결합니다."
+                "jsDelivr 및 GHProxy 미러로 공개 GitHub 목록을 빠르게 가져오며 실패 시 직접 연결합니다. 토큰 포함 URL 및 Gist는 항상 직접 연결합니다."
             }
         }
     }
@@ -301,34 +301,34 @@ impl Lang {
     pub fn fmt_lists_ready_subtitle(self, total_rules: &str, has_rules: bool) -> String {
         match (self, has_rules) {
             (Self::En, true) => {
-                format!("{total_rules} active rules from your HTTPS sources & custom rules")
+                format!("{total_rules} active rules from your filter lists & custom rules")
             }
             (Self::En, false) => {
-                "0 active rules · Encrypted DNS active — add an HTTPS rule URL below".to_owned()
+                "0 active rules · Encrypted DNS ready — add a filter list URL below".to_owned()
             }
             (Self::ZhHans, true) => {
-                format!("共 {total_rules} 条生效规则 · 来自您的 HTTPS 链接源与自定义规则")
+                format!("共 {total_rules} 条生效规则 · 来自规则列表与自定义规则")
             }
             (Self::ZhHans, false) => {
-                "当前 0 条规则 · 加密 DNS 已就绪，请在下方添加 HTTPS 规则链接".to_owned()
+                "当前 0 条规则 · 加密 DNS 已就绪，请在下方添加规则列表链接".to_owned()
             }
             (Self::ZhHant, true) => {
-                format!("共 {total_rules} 條生效規則 · 來自您的 HTTPS 連結來源與自訂規則")
+                format!("共 {total_rules} 條生效規則 · 來自規則清單與自訂規則")
             }
             (Self::ZhHant, false) => {
-                "目前 0 條規則 · 加密 DNS 已就緒，請在下方新增 HTTPS 規則連結".to_owned()
+                "目前 0 條規則 · 加密 DNS 已就緒，請在下方新增規則清單連結".to_owned()
             }
             (Self::Ja, true) => {
-                format!("有効ルール {total_rules} 件 · 購読 URL とカスタムルールから適用中")
+                format!("有効ルール {total_rules} 件 · フィルタリストとカスタムルールから適用中")
             }
             (Self::Ja, false) => {
-                "有効ルール 0 件 · 暗号化 DNS 準備完了 — 下から HTTPS ルール URL を追加".to_owned()
+                "有効ルール 0 件 · 暗号化 DNS 準備完了 — 下からフィルタリスト URL を追加".to_owned()
             }
             (Self::Ko, true) => {
-                format!("활성 규칙 {total_rules}개 · HTTPS 소스 및 사용자 규칙 적용 중")
+                format!("활성 규칙 {total_rules}개 · 필터 목록 및 사용자 규칙 적용 중")
             }
             (Self::Ko, false) => {
-                "활성 규칙 0개 · 암호화 DNS 준비됨 — 아래에서 HTTPS 규칙 URL 추가".to_owned()
+                "활성 규칙 0개 · 암호화 DNS 준비됨 — 아래에서 필터 목록 URL 추가".to_owned()
             }
         }
     }
@@ -336,11 +336,11 @@ impl Lang {
     #[must_use]
     pub const fn filters_empty_title(self) -> &'static str {
         match self {
-            Self::En => "No filter sources added yet",
-            Self::ZhHans => "尚未添加规则链接源",
-            Self::ZhHant => "尚未新增規則連結來源",
-            Self::Ja => "フィルタソースがまだありません",
-            Self::Ko => "추가된 필터 소스가 없습니다",
+            Self::En => "No filter lists added yet",
+            Self::ZhHans => "尚未添加规则列表",
+            Self::ZhHant => "尚未新增規則清單",
+            Self::Ja => "フィルタリストがまだありません",
+            Self::Ko => "추가된 필터 목록이 없습니다",
         }
     }
 
@@ -348,19 +348,19 @@ impl Lang {
     pub const fn filters_empty_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "AdShield ships with zero built-in blocklists. Paste any trusted https:// filter list URL above to sync immediately, import a local file, or write custom rules."
+                "AdShield bundles no blocklists. Paste a trusted https:// filter list URL above, import a file, or add custom rules."
             }
             Self::ZhHans => {
-                "AdShield 不内置任何拦截规则列表。在上方粘贴受信任的 https:// 规则链接即可自动拉取生效，也可导入本地规则文件或编写自定义规则。"
+                "AdShield 不内置任何拦截列表。请在上方粘贴受信任的 https:// 规则列表链接，也可导入本地文件或编写自定义规则。"
             }
             Self::ZhHant => {
-                "AdShield 不內建任何封鎖規則清單。在上方貼上受信任的 https:// 規則連結即可自動拉取生效，亦可匯入本機規則檔案或撰寫自訂規則。"
+                "AdShield 不內建任何封鎖清單。請在上方貼上受信任的 https:// 規則清單連結，亦可匯入本機檔案或撰寫自訂規則。"
             }
             Self::Ja => {
-                "AdShield にはブロックリストが同梱されていません。上に信頼できる https:// フィルタ URL を貼り付けて同期するか、ローカル読込・カスタムルールをご利用ください。"
+                "AdShield にはブロックリストが同梱されていません。上に信頼できる https:// フィルタリスト URL を入力するか、ファイル読込・カスタムルールをご利用ください。"
             }
             Self::Ko => {
-                "AdShield에는 내장 차단 목록이 포함되어 있지 않습니다. 위에 신뢰할 수 있는 https:// 필터 URL을 붙여넣어 바로 동기화하거나 로컬 파일 가져오기·사용자 규칙을 이용하세요."
+                "AdShield에는 차단 목록이 내장되어 있지 않습니다. 위에 신뢰할 수 있는 https:// 필터 목록 URL을 입력하거나 파일 가져오기·사용자 규칙을 이용하세요."
             }
         }
     }
@@ -412,11 +412,11 @@ impl Lang {
     #[must_use]
     pub const fn add_remote_sub_title(self) -> &'static str {
         match self {
-            Self::En => "Add Filter Source URL",
-            Self::ZhHans => "添加 HTTPS 规则链接源",
-            Self::ZhHant => "新增 HTTPS 規則連結來源",
-            Self::Ja => "フィルタソース URL を追加",
-            Self::Ko => "필터 소스 URL 추가",
+            Self::En => "Add Filter List URL",
+            Self::ZhHans => "添加规则列表链接",
+            Self::ZhHant => "新增規則清單連結",
+            Self::Ja => "フィルタリスト URL を追加",
+            Self::Ko => "필터 목록 URL 추가",
         }
     }
 
@@ -445,11 +445,11 @@ impl Lang {
     #[must_use]
     pub const fn sub_url_label(self) -> &'static str {
         match self {
-            Self::En => "Filter source URL (https://)",
-            Self::ZhHans => "规则订阅链接（https://）",
-            Self::ZhHant => "規則訂閱連結（https://）",
-            Self::Ja => "フィルタソース URL（https://）",
-            Self::Ko => "필터 소스 URL (https://)",
+            Self::En => "Filter list URL (https://)",
+            Self::ZhHans => "规则列表链接（https://）",
+            Self::ZhHant => "規則清單連結（https://）",
+            Self::Ja => "フィルタリスト URL（https://）",
+            Self::Ko => "필터 목록 URL (https://)",
         }
     }
 
@@ -523,19 +523,19 @@ impl Lang {
     pub const fn custom_rule_syntax_hint(self) -> &'static str {
         match self {
             Self::En => {
-                "Enter any domain name to block or allow. Standard domain-anchor (||example.com^), Hosts, domain ruleset, cosmetic, and /regex/ syntax is also supported."
+                "Enter a domain to block or allow. Also supports ||example.com^, Hosts, domain rulesets, cosmetic rules, and /regex/."
             }
             Self::ZhHans => {
-                "直接输入网站域名即可快速生效；同时兼容标准域名锚点（||example.com^）、Hosts、域名规则集、页面样式与正则语法。"
+                "直接输入域名即可生效；也支持 ||example.com^、Hosts、域名规则集、页面样式与 /正则/ 语法。"
             }
             Self::ZhHant => {
-                "直接輸入網站網域即可快速生效；同時相容標準網域錨點（||example.com^）、Hosts、網域規則集、元素樣式與正規式語法。"
+                "直接輸入網域即可生效；也支援 ||example.com^、Hosts、網域規則集、元素樣式與 /正規式/ 語法。"
             }
             Self::Ja => {
-                "ドメイン名を入力するだけで適用されます。標準ドメインアンカー（||example.com^）・Hosts・ドメインルールセット・装飾・正規表現構文にも対応。"
+                "ドメイン名だけで適用できます。||example.com^、Hosts、ルールセット、要素非表示、/正規表現/ にも対応。"
             }
             Self::Ko => {
-                "도메인 이름만 입력해도 바로 적용됩니다. 표준 도메인 앵커(||example.com^), Hosts, 도메인 규칙셋, 요소 숨김 및 정규식 문법도 지원합니다."
+                "도메인 이름만 입력해도 바로 적용됩니다. ||example.com^, Hosts, 규칙셋, 요소 숨김, /정규식/도 지원합니다."
             }
         }
     }
@@ -703,11 +703,11 @@ impl Lang {
     #[must_use]
     pub const fn recommended_catalog_title(self) -> &'static str {
         match self {
-            Self::En => "Recommended Open-Source Catalog",
-            Self::ZhHans => "精选开源规则目录（一键订阅）",
-            Self::ZhHant => "精選開源規則目錄（一鍵訂閱）",
-            Self::Ja => "おすすめオープンソースカタログ",
-            Self::Ko => "추천 오픈소스 필터 카탈로그",
+            Self::En => "Recommended Open-Source Lists",
+            Self::ZhHans => "精选开源规则目录",
+            Self::ZhHant => "精選開源規則目錄",
+            Self::Ja => "おすすめオープンソースリスト",
+            Self::Ko => "추천 오픈소스 필터 목록",
         }
     }
 
@@ -715,19 +715,19 @@ impl Lang {
     pub const fn recommended_catalog_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "Zero rules are bundled in the app. Pick any community open-source list below to download live over HTTPS:"
+                "No lists are bundled in the app. Choose any open-source list below to download over HTTPS:"
             }
             Self::ZhHans => {
-                "应用安装包内不含任何硬编码黑名单。按需点击下方开源社区规则即可自动经 HTTPS 拉取并定期更新："
+                "应用不内置硬编码黑名单。按需选择下方开源社区列表即可经 HTTPS 拉取并更新："
             }
             Self::ZhHant => {
-                "應用程式內不含任何硬編碼黑名單。按需點擊下方開源社群規則即可自動經 HTTPS 同步並定期更新："
+                "應用程式不內建硬編碼黑名單。按需選擇下方開源社群清單即可經 HTTPS 同步並更新："
             }
             Self::Ja => {
-                "アプリ本体にはルールを同梱していません。下のコミュニティ一覧から選んで HTTPS 経由で取得できます："
+                "アプリ本体にはリストを同梱していません。下から選んで HTTPS 経由で取得できます："
             }
             Self::Ko => {
-                "앱에는 규칙이 내장되어 있지 않습니다. 아래 오픈소스 목록을 선택하면 HTTPS로 바로 동기화됩니다:"
+                "앱에는 목록이 내장되어 있지 않습니다. 아래 오픈소스 목록을 선택하면 HTTPS로 바로 동기화됩니다:"
             }
         }
     }
@@ -751,6 +751,22 @@ impl Lang {
             Self::ZhHant => "訂閱",
             Self::Ja => "追加",
             Self::Ko => "구독",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_toggle_catalog(self, expanded: bool) -> &'static str {
+        match (self, expanded) {
+            (Self::En, true) => "Collapse",
+            (Self::En, false) => "Expand",
+            (Self::ZhHans, true) => "收起",
+            (Self::ZhHans, false) => "展开",
+            (Self::ZhHant, true) => "收起",
+            (Self::ZhHant, false) => "展開",
+            (Self::Ja, true) => "閉じる",
+            (Self::Ja, false) => "開く",
+            (Self::Ko, true) => "접기",
+            (Self::Ko, false) => "펼치기",
         }
     }
 

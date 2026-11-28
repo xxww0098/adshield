@@ -9,8 +9,9 @@ use crate::{
     ui::{
         icons::{ICON_DEVICE, ICON_GLOBE, ICON_LOCK, ICON_SHIELD},
         theme::{
-            Palette, Radius, Type, action_button, badge, card, card_error_banner, card_header,
-            chip_button, divider, inline_field_error, text_input, toggle_row,
+            Leading, PROSE_MAX_WIDTH, Palette, Radius, Type, action_button, badge, card,
+            card_error_banner, card_header, chip_button, divider, inline_field_error,
+            input_action_row, text_input, toggle_row,
         },
     },
 };
@@ -57,6 +58,8 @@ pub(super) fn desktop_integration_card(ctrl: AppController) -> impl IntoElement 
                     view().flex_1().min_w(px(0.0)).child(
                         text(move || language.get().resolve().desktop_hotkey_desc())
                             .text_size(px(Type::LABEL))
+                            .line_height(px(Leading::LABEL))
+                            .text_pretty()
                             .text_color(Palette::TEXT_SECONDARY),
                     ),
                 )
@@ -68,9 +71,9 @@ pub(super) fn desktop_integration_card(ctrl: AppController) -> impl IntoElement 
         )
 }
 
-/// Desktop-only progressive-disclosure card for Layer 2 HTTPS Filtering (opt-in local CA),
-/// HTTP/3 / ECH controls, and transparent editable SSL compatibility exclusions.
-pub(super) fn desktop_https_mitm_card(ctrl: AppController) -> impl IntoElement {
+/// Desktop-only cohesive Advanced Protection card combining Layer 2 HTTPS Filtering,
+/// Stealth Mode & AntiDPI, and Advanced DNS / Filtered Apps / HAR diagnostics.
+pub(super) fn desktop_advanced_protection_card(ctrl: AppController) -> impl IntoElement {
     let accent = ctrl.accent;
     let language = ctrl.language;
     let mitm_enabled = ctrl.https_mitm_enabled;
@@ -78,12 +81,37 @@ pub(super) fn desktop_https_mitm_card(ctrl: AppController) -> impl IntoElement {
     let strip_ech = ctrl.https_strip_ech;
     let exclusions = ctrl.ssl_exclusions;
     let tier_label = ctrl.runtime_tier().as_str();
+    let stealth = ctrl.stealth_enabled;
+    let strip_tracking = ctrl.stealth_strip_tracking;
+    let dnt_gpc = ctrl.stealth_dnt_gpc;
+    let hide_ref = ctrl.stealth_hide_referrer;
+    let block_webrtc = ctrl.stealth_block_webrtc;
+    let antidpi = ctrl.antidpi_enabled;
+    let filter_doh = ctrl.dns_filter_browser_doh;
+    let sequoia = ctrl.dns_sequoia_private_relay;
+    let fallback_domains = ctrl.dns_fallback_domains;
+    let har_enabled = ctrl.har_recording_enabled;
+    let apps = ctrl.filtered_apps;
 
     let toggle_mitm = ctrl.clone();
     let toggle_h3 = ctrl.clone();
     let toggle_ech = ctrl.clone();
     let add_excl_btn = ctrl.clone();
     let add_excl_submit = ctrl.clone();
+    let c_master = ctrl.clone();
+    let c_track = ctrl.clone();
+    let c_dnt = ctrl.clone();
+    let c_ref = ctrl.clone();
+    let c_rtc = ctrl.clone();
+    let c_dpi = ctrl.clone();
+    let c_doh = ctrl.clone();
+    let c_seq = ctrl.clone();
+    let c_sdns_apply = ctrl.clone();
+    let c_sdns_submit = ctrl.clone();
+    let c_reset_fb = ctrl.clone();
+    let c_har = ctrl.clone();
+    let c_scan = ctrl.clone();
+    let is_tier1 = ctrl.is_tier1_netext();
 
     card()
         .test_id("desktop-https-mitm-card")
@@ -153,71 +181,50 @@ pub(super) fn desktop_https_mitm_card(ctrl: AppController) -> impl IntoElement {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(Palette::TEXT_SECONDARY),
                 )
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .items_center()
-                        .child(text_input(
-                            ctrl.new_ssl_exclusion_input,
-                            move || {
-                                language
-                                    .get()
-                                    .resolve()
-                                    .desktop_ssl_exclusions_placeholder()
-                                    .to_owned()
-                            },
-                            "SSL Exclusion Pattern Input",
-                            move |_: &str| add_excl_submit.add_ssl_exclusion_from_input(),
-                        ))
-                        .child(action_button(
-                            move || SharedString::from(language.get().resolve().btn_add_app()),
-                            "Add SSL Exclusion",
-                            false,
-                            accent,
-                            move || add_excl_btn.add_ssl_exclusion_from_input(),
-                        )),
-                )
-                .child(view().flex_row().flex_wrap().gap_2().child(each(
-                    exclusions,
-                    |pat: &String| pat.clone(),
-                    move |pat_sig, _| {
-                        let del_ctrl = ctrl.clone();
-                        let pat = pat_sig.get_untracked();
-                        chip_button(
-                            move || SharedString::from(format!("{} ×", pat_sig.get())),
-                            format!("Remove SSL exclusion {pat}"),
-                            move || del_ctrl.remove_ssl_exclusion(&pat),
-                        )
-                    },
-                ))),
+                .child(input_action_row(
+                    text_input(
+                        ctrl.new_ssl_exclusion_input,
+                        move || {
+                            language
+                                .get()
+                                .resolve()
+                                .desktop_ssl_exclusions_placeholder()
+                                .to_owned()
+                        },
+                        "SSL Exclusion Pattern Input",
+                        move |_: &str| add_excl_submit.add_ssl_exclusion_from_input(),
+                    ),
+                    action_button(
+                        move || SharedString::from(language.get().resolve().btn_add()),
+                        "Add SSL Exclusion",
+                        false,
+                        accent,
+                        move || add_excl_btn.add_ssl_exclusion_from_input(),
+                    ),
+                ))
+                .child(view().flex_row().flex_wrap().gap_2().child({
+                    let excl_ctrl = ctrl.clone();
+                    each(
+                        exclusions,
+                        |pat: &String| pat.clone(),
+                        move |pat_sig, _| {
+                            let del_ctrl = excl_ctrl.clone();
+                            let pat = pat_sig.get_untracked();
+                            chip_button(
+                                move || SharedString::from(format!("{} ×", pat_sig.get())),
+                                format!("Remove SSL exclusion {pat}"),
+                                move || del_ctrl.remove_ssl_exclusion(&pat),
+                            )
+                        },
+                    )
+                })),
         )
-}
-
-/// Desktop-only Stealth Mode & AntiDPI configuration card.
-pub(super) fn desktop_stealth_antidpi_card(ctrl: AppController) -> impl IntoElement {
-    let accent = ctrl.accent;
-    let language = ctrl.language;
-    let stealth = ctrl.stealth_enabled;
-    let strip_tracking = ctrl.stealth_strip_tracking;
-    let dnt_gpc = ctrl.stealth_dnt_gpc;
-    let hide_ref = ctrl.stealth_hide_referrer;
-    let block_webrtc = ctrl.stealth_block_webrtc;
-    let antidpi = ctrl.antidpi_enabled;
-
-    let c_master = ctrl.clone();
-    let c_track = ctrl.clone();
-    let c_dnt = ctrl.clone();
-    let c_ref = ctrl.clone();
-    let c_rtc = ctrl.clone();
-    let c_dpi = ctrl;
-
-    card()
-        .test_id("desktop-stealth-antidpi-card")
-        .gap_3()
-        .child(card_header(ICON_SHIELD, move || {
-            SharedString::from(language.get().resolve().desktop_stealth_card_title())
-        }))
+        .child(divider())
+        .child(
+            view().pt_1().child(card_header(ICON_SHIELD, move || {
+                SharedString::from(language.get().resolve().desktop_stealth_card_title())
+            })),
+        )
         .child(toggle_row(
             move || SharedString::from(language.get().resolve().desktop_stealth_master_title()),
             move || SharedString::from(language.get().resolve().desktop_stealth_master_desc()),
@@ -306,34 +313,12 @@ pub(super) fn desktop_stealth_antidpi_card(ctrl: AppController) -> impl IntoElem
             accent,
             move |_| c_dpi.toggle_antidpi_enabled(),
         ))
-}
-
-/// Desktop-only Advanced DNS (`sdns://` Stamp, Browser DoH intercept, Sequoia Private Relay,
-/// Fallback Domains), Filtered Apps scanner, and strictly opt-in HAR diagnostics card.
-pub(super) fn desktop_advanced_dns_and_apps_card(ctrl: AppController) -> impl IntoElement {
-    let accent = ctrl.accent;
-    let language = ctrl.language;
-    let filter_doh = ctrl.dns_filter_browser_doh;
-    let sequoia = ctrl.dns_sequoia_private_relay;
-    let fallback_domains = ctrl.dns_fallback_domains;
-    let har_enabled = ctrl.har_recording_enabled;
-    let apps = ctrl.filtered_apps;
-
-    let c_doh = ctrl.clone();
-    let c_seq = ctrl.clone();
-    let c_sdns_apply = ctrl.clone();
-    let c_sdns_submit = ctrl.clone();
-    let c_reset_fb = ctrl.clone();
-    let c_har = ctrl.clone();
-    let c_scan = ctrl.clone();
-    let is_tier1 = ctrl.is_tier1_netext();
-
-    card()
-        .test_id("desktop-advanced-dns-card")
-        .gap_3()
-        .child(card_header(ICON_GLOBE, move || {
-            SharedString::from(language.get().resolve().desktop_adv_dns_card_title())
-        }))
+        .child(divider())
+        .child(
+            view().pt_1().child(card_header(ICON_GLOBE, move || {
+                SharedString::from(language.get().resolve().desktop_adv_dns_card_title())
+            })),
+        )
         .child(toggle_row(
             move || SharedString::from(language.get().resolve().desktop_doh_intercept_title()),
             move || SharedString::from(language.get().resolve().desktop_doh_intercept_desc()),
@@ -361,31 +346,27 @@ pub(super) fn desktop_advanced_dns_and_apps_card(ctrl: AppController) -> impl In
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(Palette::TEXT_SECONDARY),
                 )
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .items_center()
-                        .child(text_input(
-                            ctrl.sdns_stamp_input,
-                            move || {
-                                language
-                                    .get()
-                                    .resolve()
-                                    .desktop_sdns_placeholder()
-                                    .to_owned()
-                            },
-                            "Custom SDNS Stamp Input",
-                            move |_: &str| c_sdns_submit.apply_sdns_stamp_from_input(),
-                        ))
-                        .child(action_button(
-                            move || SharedString::from(language.get().resolve().btn_apply()),
-                            "Apply Custom SDNS Stamp",
-                            false,
-                            accent,
-                            move || c_sdns_apply.apply_sdns_stamp_from_input(),
-                        )),
-                )
+                .child(input_action_row(
+                    text_input(
+                        ctrl.sdns_stamp_input,
+                        move || {
+                            language
+                                .get()
+                                .resolve()
+                                .desktop_sdns_placeholder()
+                                .to_owned()
+                        },
+                        "Custom SDNS Stamp Input",
+                        move |_: &str| c_sdns_submit.apply_sdns_stamp_from_input(),
+                    ),
+                    action_button(
+                        move || SharedString::from(language.get().resolve().btn_apply()),
+                        "Apply Custom SDNS Stamp",
+                        false,
+                        accent,
+                        move || c_sdns_apply.apply_sdns_stamp_from_input(),
+                    ),
+                ))
                 .child(inline_field_error(ctrl.sdns_input_error)),
         )
         .child(divider())
@@ -404,6 +385,8 @@ pub(super) fn desktop_advanced_dns_and_apps_card(ctrl: AppController) -> impl In
                             .desktop_fallback_domains_summary(fallback_domains.get().len())
                     })
                     .text_size(px(Type::LABEL))
+                    .line_height(px(Leading::LABEL))
+                    .tabular_nums()
                     .text_color(Palette::TEXT_SECONDARY),
                 )
                 .child(action_button(
@@ -430,14 +413,17 @@ pub(super) fn desktop_advanced_dns_and_apps_card(ctrl: AppController) -> impl In
                 .child(
                     view()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .gap_2()
                         .child(
-                            text(move || language.get().resolve().desktop_apps_title())
-                                .text_size(px(Type::LABEL))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(Palette::TEXT_SECONDARY),
+                            view().flex_1().min_w(px(160.0)).child(
+                                text(move || language.get().resolve().desktop_apps_title())
+                                    .text_size(px(Type::LABEL))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Palette::TEXT_SECONDARY),
+                            ),
                         )
                         .child(action_button(
                             move || SharedString::from(language.get().resolve().btn_scan_apps()),
@@ -451,7 +437,10 @@ pub(super) fn desktop_advanced_dns_and_apps_card(ctrl: AppController) -> impl In
                     move || !is_tier1,
                     move || {
                         text(move || language.get().resolve().desktop_apps_tier1_hint())
+                            .max_w(px(PROSE_MAX_WIDTH))
                             .text_size(px(Type::CAPTION))
+                            .line_height(px(Leading::CAPTION))
+                            .text_pretty()
                             .text_color(Palette::TEXT_MUTED)
                     },
                 ))
@@ -472,9 +461,12 @@ pub(super) fn desktop_advanced_dns_and_apps_card(ctrl: AppController) -> impl In
                             .border_curve(BorderCurve::Continuous)
                             .bg(Palette::TONE)
                             .child(
-                                text(move || app_sig.get().display_name)
-                                    .text_size(px(Type::LABEL))
-                                    .text_color(Palette::TEXT_PRIMARY),
+                                view().flex_1().min_w(px(0.0)).child(
+                                    text(move || app_sig.get().display_name)
+                                        .truncate()
+                                        .text_size(px(Type::LABEL))
+                                        .text_color(Palette::TEXT_PRIMARY),
+                                ),
                             )
                             .child(action_button(
                                 move || {

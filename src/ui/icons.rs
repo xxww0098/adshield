@@ -34,12 +34,6 @@ pub const SCALLOP_10_BG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" view
 /// Smaller 8-lobe scalloped medallion (`viewBox="0 0 48 48"`) for VPN / OS emblems.
 pub const SCALLOP_8_BG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="currentColor" d="M46.30 24.00 L45.67 26.13 L44.11 28.00 L42.40 29.58 L41.28 31.16 L40.96 33.06 L41.05 35.39 L40.83 37.81 L39.77 39.77 L37.81 40.83 L35.39 41.05 L33.06 40.96 L31.16 41.28 L29.58 42.40 L28.00 44.11 L26.13 45.67 L24.00 46.30 L21.87 45.67 L20.00 44.11 L18.42 42.40 L16.84 41.28 L14.94 40.96 L12.61 41.05 L10.19 40.83 L8.23 39.77 L7.17 37.81 L6.95 35.39 L7.04 33.06 L6.72 31.16 L5.60 29.58 L3.89 28.00 L2.33 26.13 L1.70 24.00 L2.33 21.87 L3.89 20.00 L5.60 18.42 L6.72 16.84 L7.04 14.94 L6.95 12.61 L7.17 10.19 L8.23 8.23 L10.19 7.17 L12.61 6.95 L14.94 7.04 L16.84 6.72 L18.42 5.60 L20.00 3.89 L21.87 2.33 L24.00 1.70 L26.13 2.33 L28.00 3.89 L29.58 5.60 L31.16 6.72 L33.06 7.04 L35.39 6.95 L37.81 7.17 L39.77 8.23 L40.83 10.19 L41.05 12.61 L40.96 14.94 L41.28 16.84 L42.40 18.42 L44.11 20.00 L45.67 21.87 Z"/></svg>"##;
 
-/// Smooth organic wave curve for the left metric sub-card (Blocked requests).
-pub const WAVE_CURVE_SOFT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 40" preserveAspectRatio="none"><path fill="currentColor" fill-opacity="0.14" d="M0 32 C22 18, 42 14, 62 24 C84 35, 108 12, 132 18 C146 21, 154 24, 160 20 L160 40 L0 40 Z"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M0 32 C22 18, 42 14, 62 24 C84 35, 108 12, 132 18 C146 21, 154 24, 160 20"/></svg>"##;
-
-/// Smooth organic wave curve for the right metric sub-card (Saved data / throughput).
-pub const WAVE_CURVE_PRIMARY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 40" preserveAspectRatio="none"><path fill="currentColor" fill-opacity="0.18" d="M0 28 C20 26, 36 33, 56 26 C80 18, 98 8, 124 16 C140 21, 150 18, 160 12 L160 40 L0 40 Z"/><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M0 28 C20 26, 36 33, 56 26 C80 18, 98 8, 124 16 C140 21, 150 18, 160 12"/></svg>"##;
-
 /// Navigation: Dashboard 4-tile rounded grid (outlined).
 pub const NAV_DASHBOARD: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>"##;
 
@@ -99,12 +93,6 @@ pub const ICON_GLOBE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox
 
 /// Target / Refused icon for Block Mode segment 3.
 pub const ICON_TARGET: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2"/><path d="M12 18.5v2"/><path d="M3.5 12h2"/><path d="M18.5 12h2"/></svg>"##;
-
-/// Upward arrow for Blocked counter tile.
-pub const ICON_ARROW_UP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M6.5 10.5L12 5l5.5 5.5"/></svg>"##;
-
-/// Downward arrow for Data Saved counter tile.
-pub const ICON_ARROW_DOWN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M6.5 13.5L12 19l5.5-5.5"/></svg>"##;
 
 /// Search magnifier icon.
 pub const ICON_SEARCH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>"##;

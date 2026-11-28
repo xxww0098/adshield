@@ -153,18 +153,6 @@ pub fn resolve_locale_tag(raw: &str) -> Option<Lang> {
 
 
 impl Lang {
-    /// Short BCP-47 display badge shown in Settings (e.g. `EN`, `简中`, `繁中`, `日本語`, `한국어`).
-    #[must_use]
-    pub const fn short_badge(self) -> &'static str {
-        match self {
-            Self::En => "EN",
-            Self::ZhHans => "简体中文",
-            Self::ZhHant => "繁體中文",
-            Self::Ja => "日本語",
-            Self::Ko => "한국어",
-        }
-    }
-
     /// Standard BCP-47 locale tag passed to NSH's native GitHub Releases updater.
     #[must_use]
     pub const fn bcp47_tag(self) -> &'static str {

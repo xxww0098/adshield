@@ -1267,3 +1267,547 @@ fn phase5_abp_sdns_deep_links_and_layer2_https_mitm_wizard_gate() {
     let _ = core.commit();
     assert!(OK.with(|flag| flag.get()));
 }
+
+#[test]
+fn delight_medallion_and_hero_hover_respect_reduce_motion() {
+    use crate::ui::motion::{
+        HeroShieldMotion, MEDALLION_LOCK_DEGREES, scallop_medallion_rotate,
+    };
+    use nsh_core::{
+        AttributedText, Core, Points, Size, TextEngine, TextLayout,
+        element::{Environment, Root},
+        geometry::size,
+        prelude::*,
+    };
+    use std::sync::Arc;
+
+    struct DummyEngine;
+    struct DummyLayout;
+    impl TextEngine for DummyEngine {
+        type Prepared = usize;
+        fn prepare(&self, text: &AttributedText) -> usize {
+            text.text.chars().count()
+        }
+        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
+            size(Points(chars as f32 * 8.0), Points(16.0))
+        }
+        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
+            TextLayout(Arc::new(DummyLayout))
+        }
+    }
+
+    assert_eq!(MEDALLION_LOCK_DEGREES, 45.0);
+
+    #[component]
+    fn DelightMotionProbe() -> impl IntoElement {
+        let enabled = signal(false);
+        let shield = HeroShieldMotion::new(enabled);
+        let medallion = scallop_medallion_rotate(enabled);
+        shield.hover_enter();
+        shield.press_down();
+        shield.press_up();
+        enabled.set(true);
+        shield.hover_leave();
+        view()
+            .bind_scale(&shield.scallop_scale)
+            .bind_rotate(&medallion)
+    }
+
+    let mut normal = Core::new(DummyEngine, size(Points(1040.0), Points(720.0)));
+    normal.set_environment(Environment {
+        os: nsh_core::platform::Os::MacOs,
+        window: size(Points(1040.0), Points(720.0)),
+        reduce_motion: false,
+        ..Default::default()
+    });
+    normal.mount_root(&Root::of::<DelightMotionProbe>());
+    let _ = normal.commit().expect("normal delight motion");
+
+    let mut reduced = Core::new(DummyEngine, size(Points(1040.0), Points(720.0)));
+    reduced.set_environment(Environment {
+        os: nsh_core::platform::Os::MacOs,
+        window: size(Points(1040.0), Points(720.0)),
+        reduce_motion: true,
+        ..Default::default()
+    });
+    reduced.mount_root(&Root::of::<DelightMotionProbe>());
+    let _ = reduced.commit().expect("reduced delight motion");
+}
+
+#[test]
+fn rule_inspector_quick_override_and_undo_sync_verdict_without_inflating_stats() {
+    use crate::state::AppController;
+    use nsh_core::{
+        AttributedText, Core, Points, Size, TextEngine, TextLayout,
+        element::{Environment, Root},
+        geometry::size,
+    };
+    use std::sync::Arc;
+
+    struct DummyEngine;
+    struct DummyLayout;
+    impl TextEngine for DummyEngine {
+        type Prepared = usize;
+        fn prepare(&self, text: &AttributedText) -> usize {
+            text.text.chars().count()
+        }
+        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
+            size(Points(chars as f32 * 8.0), Points(16.0))
+        }
+        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
+            TextLayout(Arc::new(DummyLayout))
+        }
+    }
+
+    thread_local! {
+        static VERIFIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[nsh_core::prelude::component]
+    fn InspectorOverrideProbe() -> impl nsh_core::prelude::IntoElement {
+        let ctrl = AppController::init();
+        ctrl.privacy_consent_accepted.set(true);
+        if !ctrl.protection_enabled.get_untracked() {
+            ctrl.toggle_protection();
+        }
+
+        ctrl.inspect_domain_text("example.com");
+        let before = ctrl.last_inspection.get_untracked().expect("inspected");
+        assert!(!before.outcome.is_blocked());
+        let total_before = ctrl.traffic_stats.get_untracked().total_queries;
+
+        // One-tap block from Rule inspector updates verdict without adding duplicate query stats.
+        ctrl.quick_block_domain("example.com");
+        let blocked = ctrl.last_inspection.get_untracked().expect("blocked");
+        assert!(blocked.outcome.is_blocked());
+        assert_eq!(ctrl.traffic_stats.get_untracked().total_queries, total_before);
+
+        // Undo from the action toast reverts both rule and visible verdict cleanly.
+        ctrl.trigger_toast_action();
+        let reverted = ctrl.last_inspection.get_untracked().expect("reverted");
+        assert!(!reverted.outcome.is_blocked());
+        assert_eq!(ctrl.traffic_stats.get_untracked().total_queries, total_before);
+
+        VERIFIED.with(|f| f.set(true));
+        nsh_core::prelude::view()
+    }
+
+    let mut core = Core::new(DummyEngine, size(Points(1040.0), Points(720.0)));
+    core.set_environment(Environment {
+        os: nsh_core::platform::Os::MacOs,
+        window: size(Points(1040.0), Points(720.0)),
+        ..Default::default()
+    });
+    core.mount_root(&Root::of::<InspectorOverrideProbe>());
+    let _ = core.commit();
+    assert!(VERIFIED.with(|f| f.get()));
+}
+
+#[test]
+fn first_run_onboarding_checklist_flow_and_render() {
+    use crate::{
+        i18n::Lang,
+        state::{AppController, PersistedState, parse_persisted_state},
+        ui::protection::protection_screen,
+    };
+    use nsh_core::{
+        AttributedText, Core, Points, Size, TextEngine, TextLayout,
+        element::{Environment, Root},
+        geometry::size,
+    };
+    use std::sync::Arc;
+
+    struct DummyEngine;
+    struct DummyLayout;
+    impl TextEngine for DummyEngine {
+        type Prepared = usize;
+        fn prepare(&self, text: &AttributedText) -> usize {
+            text.text.chars().count()
+        }
+        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
+            size(Points(chars as f32 * 8.0), Points(16.0))
+        }
+        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
+            TextLayout(Arc::new(DummyLayout))
+        }
+    }
+
+    assert!(!PersistedState::default().onboarding_dismissed);
+    assert!(parse_persisted_state(r#"{"onboarding_dismissed":true}"#).onboarding_dismissed);
+
+    for lang in [Lang::En, Lang::ZhHans, Lang::ZhHant, Lang::Ja, Lang::Ko] {
+        for s in [
+            lang.onboarding_title(),
+            lang.onboarding_subtitle(),
+            lang.btn_skip(),
+            lang.btn_done(),
+            lang.onboarding_badge_next(),
+            lang.onboarding_badge_waiting(),
+            lang.onboarding_badge_syncing(),
+            lang.onboarding_badge_verified(),
+            lang.onboarding_step1_title(),
+            lang.onboarding_step1_desc(),
+            lang.onboarding_step2_title(),
+            lang.onboarding_step2_desc(),
+            lang.btn_use_starter_pack(),
+            lang.btn_custom_url(),
+            lang.onboarding_step3_title(),
+            lang.onboarding_step3_desc(),
+            lang.onboarding_step3_hint_prereq(),
+            lang.btn_test_tracker(),
+            lang.btn_open_inspector(),
+        ] {
+            assert!(!s.is_empty());
+        }
+        assert_eq!(lang.onboarding_progress_badge(1, 3), "1/3");
+        assert!(!lang.onboarding_progress_badge(3, 3).is_empty());
+        assert!(lang.fmt_onboarding_rules_loaded("42").contains("42"));
+    }
+
+    thread_local! {
+        static FLOW_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[nsh_core::prelude::component]
+    fn OnboardingFlowProbe() -> impl nsh_core::prelude::IntoElement {
+        let ctrl = AppController::init();
+        assert!(!ctrl.onboarding_dismissed.get_untracked());
+
+        // Step 1: enable protection via privacy consent flow.
+        ctrl.toggle_protection();
+        assert!(ctrl.show_privacy_consent_modal.get_untracked());
+        ctrl.accept_privacy_consent_and_enable();
+        assert!(ctrl.privacy_consent_accepted.get_untracked());
+        assert!(ctrl.protection_enabled.get_untracked());
+
+        // Step 2 (custom rule fallback) + Step 3: sample test picks a blocked domain from user rules.
+        ctrl.custom_rule_input
+            .set("||ads.custom-test.invalid^".to_owned());
+        ctrl.add_custom_rule_from_input();
+        ctrl.run_onboarding_sample_test();
+        let custom_check = ctrl.last_inspection.get_untracked().expect("sample test result");
+        assert!(custom_check.outcome.is_blocked());
+        assert_eq!(custom_check.domain, "ads.custom-test.invalid");
+
+        // Well-known tracker candidate takes precedence when present in active rules.
+        ctrl.custom_rule_input.set("||doubleclick.net^".to_owned());
+        ctrl.add_custom_rule_from_input();
+        ctrl.run_onboarding_sample_test();
+        let known_check = ctrl.last_inspection.get_untracked().expect("known tracker result");
+        assert!(known_check.outcome.is_blocked());
+        assert_eq!(known_check.domain, "doubleclick.net");
+
+        // Dismissing persists and hides onboarding; reset_defaults restores it cleanly.
+        ctrl.dismiss_onboarding();
+        assert!(ctrl.onboarding_dismissed.get_untracked());
+        ctrl.reset_defaults();
+        assert!(!ctrl.onboarding_dismissed.get_untracked());
+
+        FLOW_OK.with(|f| f.set(true));
+        protection_screen(ctrl)
+    }
+
+    for (os, w, h) in [
+        (nsh_core::platform::Os::Ios, 390.0, 844.0),
+        (nsh_core::platform::Os::MacOs, 1200.0, 800.0),
+    ] {
+        FLOW_OK.with(|f| f.set(false));
+        let mut core = Core::new(DummyEngine, size(Points(w), Points(h)));
+        core.set_environment(Environment {
+            os,
+            window: size(Points(w), Points(h)),
+            ..Default::default()
+        });
+        core.mount_root(&Root::of::<OnboardingFlowProbe>());
+        let _ = core.commit().expect("protection screen with onboarding commits cleanly");
+        assert!(FLOW_OK.with(|f| f.get()));
+    }
+}
+
+#[test]
+fn overdrive_telemetry_wave_and_hero_field_render_and_scrub_cleanly() {
+    use crate::{
+        state::{AppController, TELEMETRY_WAVE_BUCKETS, TelemetryWaveHistory},
+        ui::{
+            motion::{HeroFieldMotion, TelemetryWaveMotion},
+            protection::protection_screen,
+        },
+    };
+    use nsh_core::{
+        AttributedText, Core, Points, Size, TextEngine, TextLayout,
+        element::{Environment, Root},
+        geometry::size,
+    };
+    use std::sync::Arc;
+
+    // 1. TelemetryWaveHistory bucket ring semantics
+    let mut history = TelemetryWaveHistory::default();
+    assert!(!history.has_activity());
+    assert_eq!(history.peak(), 1);
+
+    history.record_delta(2, 1, true);
+    assert!(history.has_activity());
+    assert_eq!(history.buckets[TELEMETRY_WAVE_BUCKETS - 1].blocked, 2);
+    assert_eq!(history.buckets[TELEMETRY_WAVE_BUCKETS - 1].allowed, 1);
+
+    history.record_delta(3, 2, false);
+    assert_eq!(history.buckets[TELEMETRY_WAVE_BUCKETS - 1].blocked, 5);
+    assert_eq!(history.buckets[TELEMETRY_WAVE_BUCKETS - 1].allowed, 3);
+    assert_eq!(history.peak(), 5);
+
+    history.record_delta(1, 4, true);
+    assert_eq!(history.buckets[TELEMETRY_WAVE_BUCKETS - 2].blocked, 5);
+    assert_eq!(history.buckets[TELEMETRY_WAVE_BUCKETS - 1].blocked, 1);
+    assert_eq!(history.buckets[TELEMETRY_WAVE_BUCKETS - 1].allowed, 4);
+
+    // 2. Canvas motion + scrub + Protection screen mount on Desktop & Mobile (normal & reduced motion)
+    struct DummyEngine;
+    struct DummyLayout;
+    impl TextEngine for DummyEngine {
+        type Prepared = usize;
+        fn prepare(&self, text: &AttributedText) -> usize {
+            text.text.chars().count()
+        }
+        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
+            size(Points(chars as f32 * 8.0), Points(16.0))
+        }
+        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
+            TextLayout(Arc::new(DummyLayout))
+        }
+    }
+
+    std::thread_local! {
+        static VERIFIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[nsh_core::prelude::component]
+    fn OverdriveCanvasProbe() -> impl nsh_core::prelude::IntoElement {
+        let ctrl = AppController::init();
+        let mut w = TelemetryWaveHistory::default();
+        w.record_delta(4, 2, true);
+        w.record_delta(7, 3, true);
+        ctrl.telemetry_wave.set(w);
+
+        let wave_motion = TelemetryWaveMotion::new(ctrl.telemetry_wave, 8.0, 56.0);
+        wave_motion.scrub_at(140.0, 280.0, 6.0);
+        assert!(wave_motion.active_scrub_idx.get_untracked().is_some());
+        wave_motion.scrub_at(274.0, 280.0, 6.0);
+        assert_eq!(
+            wave_motion.active_scrub_idx.get_untracked(),
+            Some(TELEMETRY_WAVE_BUCKETS - 1)
+        );
+        wave_motion.clear_scrub();
+        assert_eq!(wave_motion.active_scrub_idx.get_untracked(), None);
+
+        let _field = HeroFieldMotion::new(ctrl.protection_enabled, || 11);
+
+        // Clearing query log resets telemetry_wave cleanly.
+        ctrl.clear_query_log();
+        assert!(!ctrl.telemetry_wave.get_untracked().has_activity());
+
+        // Seed wave again so protection_screen renders active Canvas paths.
+        ctrl.telemetry_wave.set(w);
+        VERIFIED.with(|v| v.set(true));
+        protection_screen(ctrl)
+    }
+
+    for (os, w, h, reduced) in [
+        (nsh_core::platform::Os::Ios, 390.0, 844.0, false),
+        (nsh_core::platform::Os::MacOs, 1200.0, 800.0, false),
+        (nsh_core::platform::Os::MacOs, 1200.0, 800.0, true),
+    ] {
+        VERIFIED.with(|v| v.set(false));
+        let mut core = Core::new(DummyEngine, size(Points(w), Points(h)));
+        core.set_environment(Environment {
+            os,
+            window: size(Points(w), Points(h)),
+            reduce_motion: reduced,
+            ..Default::default()
+        });
+        core.mount_root(&Root::of::<OverdriveCanvasProbe>());
+        let _ = core
+            .commit()
+            .expect("overdrive telemetry canvas and hero field commit cleanly");
+        assert!(VERIFIED.with(|v| v.get()));
+    }
+}
+
+#[test]
+fn adaptive_screens_commit_cleanly_across_phone_landscape_tablet_and_narrow_desktop() {
+    use crate::{
+        state::{AppController, AppTab, FilterSubTab},
+        ui::{
+            activity::activity_screen,
+            feedback::{modal_overlay, toast_overlay},
+            filters::filters_screen,
+            nav::{bottom_nav, desktop_sidebar, top_header},
+            protection::protection_screen,
+            settings::settings_screen,
+            theme::{
+                is_bento_layout, is_compact_height, is_large_text, is_ultra_narrow,
+                is_wide_layout, sidebar_width,
+            },
+        },
+    };
+    use nsh_core::{
+        AttributedText, Core, EdgeInsets, Points, Size, TextEngine, TextLayout,
+        element::{Environment, Root},
+        geometry::size,
+        platform::Os,
+        prelude::*,
+    };
+    use std::sync::Arc;
+
+    struct DummyEngine;
+    struct DummyLayout;
+    impl TextEngine for DummyEngine {
+        type Prepared = usize;
+        fn prepare(&self, text: &AttributedText) -> usize {
+            text.text.chars().count()
+        }
+        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
+            size(Points(chars as f32 * 8.0), Points(16.0))
+        }
+        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
+            TextLayout(Arc::new(DummyLayout))
+        }
+    }
+
+    std::thread_local! {
+        static PASS_FLAGS: std::cell::Cell<(bool, bool, bool, bool, bool, bool, f32)> =
+            const { std::cell::Cell::new((false, false, false, false, false, false, 0.0)) };
+    }
+
+    #[nsh_core::prelude::component]
+    fn AdaptiveMatrixProbe() -> impl nsh_core::prelude::IntoElement {
+        let ctrl = AppController::init();
+        ctrl.show_advanced_settings.set(true);
+        ctrl.show_diagnostics.set(true);
+        ctrl.show_export_preview.set(true);
+        ctrl.show_open_source_notices_modal.set(true);
+        ctrl.show_status_toast("Adaptive layout check");
+
+        PASS_FLAGS.with(|f| {
+            f.set((
+                true,
+                is_ultra_narrow(),
+                is_compact_height(),
+                is_large_text(),
+                is_wide_layout(),
+                is_bento_layout(),
+                sidebar_width(),
+            ));
+        });
+
+        let p_ctrl = ctrl.clone();
+        let f_ctrl = ctrl.clone();
+        let a_ctrl = ctrl.clone();
+        let s_ctrl = ctrl.clone();
+        let t_ctrl = ctrl.clone();
+        let m_ctrl = ctrl.clone();
+
+        ctrl.filter_subtab.set(FilterSubTab::CustomRules);
+
+        view()
+            .flex_1()
+            .child(when(is_wide_layout, {
+                let c = ctrl.clone();
+                move || desktop_sidebar(c.clone())
+            }))
+            .child(top_header(ctrl.clone()))
+            .child(protection_screen(p_ctrl))
+            .child(filters_screen(f_ctrl))
+            .child(activity_screen(a_ctrl))
+            .child(settings_screen(s_ctrl))
+            .child(toast_overlay(t_ctrl))
+            .child(modal_overlay(m_ctrl))
+            .child(when(move || !is_wide_layout(), move || {
+                bottom_nav(ctrl.clone())
+            }))
+    }
+
+    let cases = [
+        // Ultra-narrow iOS portrait
+        (
+            "ultra_narrow_ios",
+            Os::Ios,
+            360.0f32,
+            640.0f32,
+            1.0f32,
+            0.0f32,
+            EdgeInsets::from([px(47.0), px(0.0), px(34.0), px(0.0)]),
+            (true, false, false, false, false, 208.0f32),
+        ),
+        // Landscape Android phone with cutouts, enlarged font scale, and software keyboard
+        (
+            "landscape_android",
+            Os::Android,
+            844.0,
+            390.0,
+            1.3,
+            240.0,
+            EdgeInsets::from([px(0.0), px(44.0), px(21.0), px(44.0)]),
+            (false, true, true, true, false, 184.0),
+        ),
+        // Intermediate iPad Split View (760–899pt)
+        (
+            "split_ipad",
+            Os::Ios,
+            780.0,
+            800.0,
+            1.0,
+            0.0,
+            EdgeInsets::from([px(24.0), px(0.0), px(20.0), px(0.0)]),
+            (false, false, false, true, false, 208.0),
+        ),
+        // Full iPad / Tablet Bento (>= 900pt)
+        (
+            "tablet_bento",
+            Os::Ios,
+            1024.0,
+            768.0,
+            1.0,
+            0.0,
+            EdgeInsets::from([px(24.0), px(0.0), px(20.0), px(0.0)]),
+            (false, false, false, true, true, 208.0),
+        ),
+        // Compact Desktop window (MIN_WINDOW_WIDTH x MIN_WINDOW_HEIGHT)
+        (
+            "narrow_desktop",
+            Os::MacOs,
+            420.0,
+            540.0,
+            1.0,
+            0.0,
+            EdgeInsets::default(),
+            (false, false, false, false, false, 208.0),
+        ),
+    ];
+
+    for (name, os, w, h, fscale, kb_h, sa, expected) in cases {
+        PASS_FLAGS.with(|f| f.set((false, false, false, false, false, false, 0.0)));
+        let mut core = Core::new(DummyEngine, size(Points(w), Points(h)));
+        core.set_environment(Environment {
+            os,
+            window: size(Points(w), Points(h)),
+            safe_area: sa,
+            keyboard_height: Points(kb_h),
+            font_scale: fscale,
+            ..Default::default()
+        });
+        core.mount_root(&Root::of::<AdaptiveMatrixProbe>());
+        let _ = core
+            .commit()
+            .unwrap_or_else(|| panic!("{name} failed to commit"));
+
+        let (mounted, narrow, compact_h, large_txt, wide, bento, sb_w) =
+            PASS_FLAGS.with(|f| f.get());
+        assert!(mounted, "{name} did not mount");
+        assert_eq!(
+            (narrow, compact_h, large_txt, wide, bento, sb_w),
+            expected,
+            "adaptive predicates mismatch for {name}"
+        );
+    }
+    let _ = AppTab::Protection;
+}

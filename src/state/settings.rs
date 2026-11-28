@@ -376,7 +376,7 @@ impl AppController {
                         id: SharedString::from("cancel"),
                     },
                     AlertDialogAction {
-                        label: SharedString::from(lang.btn_clear_confirm()),
+                        label: SharedString::from(lang.btn_clear_log_confirm()),
                         role: AlertDialogRole::Destructive,
                         id: SharedString::from("clear"),
                     },
@@ -428,7 +428,7 @@ impl AppController {
                         id: SharedString::from("cancel"),
                     },
                     AlertDialogAction {
-                        label: SharedString::from(lang.btn_clear_confirm()),
+                        label: SharedString::from(lang.btn_clear_all_data_confirm()),
                         role: AlertDialogRole::Destructive,
                         id: SharedString::from("clear"),
                     },
@@ -481,6 +481,9 @@ impl AppController {
         self.last_dns_error_notified.set(0);
         self.logs.set(Vec::new());
         self.top_blocked.set(Vec::new());
+        self.last_wave_traffic.set(TrafficStats::default());
+        self.last_wave_bucket_at.set(None);
+        self.telemetry_wave.set(TelemetryWaveHistory::default());
         self.refresh_telemetry();
     }
 
@@ -632,6 +635,8 @@ impl AppController {
         self.protection_enabled.set(defaults.protection_enabled);
         self.privacy_consent_accepted
             .set(defaults.privacy_consent_accepted);
+        self.onboarding_dismissed
+            .set(defaults.onboarding_dismissed);
         self.show_privacy_consent_modal.set(false);
         self.show_open_source_notices_modal.set(false);
         self.pending_consent_action.set(None);

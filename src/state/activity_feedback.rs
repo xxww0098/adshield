@@ -278,6 +278,7 @@ impl AppController {
         if self.traffic_stats.get_untracked() != traffic {
             self.traffic_stats.set(traffic);
         }
+        self.record_telemetry_wave_sample(traffic);
         let cache = self.resolver.cache_stats();
         if self.cache_stats.get_untracked() != cache {
             self.cache_stats.set(cache);
@@ -294,6 +295,39 @@ impl AppController {
             }
             AppTab::Filters | AppTab::Settings => {}
         }
+    }
+
+    fn record_telemetry_wave_sample(&self, traffic: TrafficStats) {
+        let prev = self.last_wave_traffic.get();
+        if traffic.total_queries < prev.total_queries {
+            self.last_wave_traffic.set(traffic);
+            self.last_wave_bucket_at.set(None);
+            self.telemetry_wave.set(TelemetryWaveHistory::default());
+            return;
+        }
+        let d_blocked = traffic.blocked_queries.saturating_sub(prev.blocked_queries);
+        let d_allowed = traffic.allowed_queries.saturating_sub(prev.allowed_queries);
+        if d_blocked == 0 && d_allowed == 0 {
+            return;
+        }
+        self.last_wave_traffic.set(traffic);
+        let current_ts = now();
+        let elapsed_ms = self
+            .last_wave_bucket_at
+            .get()
+            .map_or(u64::MAX, |prev_ts| {
+                u64::try_from(current_ts.saturating_duration_since(prev_ts).as_millis())
+                    .unwrap_or(u64::MAX)
+            });
+
+        let mut history = self.telemetry_wave.get_untracked();
+        let active_total = history.buckets[TELEMETRY_WAVE_BUCKETS - 1].total();
+        let start_new = !history.has_activity() || elapsed_ms >= 1200 || active_total >= 8;
+        if start_new {
+            self.last_wave_bucket_at.set(Some(current_ts));
+        }
+        history.record_delta(d_blocked, d_allowed, start_new);
+        self.telemetry_wave.set(history);
     }
 
     fn check_upstream_error_burst(&self) {
@@ -513,9 +547,9 @@ impl AppController {
                 );
             }
             ToastActionKind::UndoQuickRule {
+                domain,
                 added_rule,
                 removed_rules,
-                ..
             } => {
                 let mut rules = self.user_rules.get_untracked();
                 rules.retain(|r| r != &added_rule);
@@ -527,6 +561,7 @@ impl AppController {
                 }
                 self.user_rules.set(rules);
                 self.recompile_and_persist();
+                self.sync_last_inspection_after_rule_change(&domain);
                 self.morph_toast(
                     id,
                     lang.toast_changes_reverted().to_owned(),

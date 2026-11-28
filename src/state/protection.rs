@@ -94,6 +94,66 @@ impl AppController {
         self.show_open_source_notices_modal.set(false);
     }
 
+    /// Dismisses the Home first-run Getting Started checklist and persists the choice.
+    pub fn dismiss_onboarding(&self) {
+        crate::ui::motion::animate_disclosure_layout();
+        self.onboarding_dismissed.set(true);
+        self.persist();
+        haptic(Haptic::Selection);
+    }
+
+    /// Picks a tracker domain blocked by the active local ruleset (falling back to a standard
+    /// tracker domain) and runs an instant on-device lookup for the onboarding verification step.
+    pub fn run_onboarding_sample_test(&self) {
+        let sample = self.pick_onboarding_sample_domain();
+        self.test_domain_input.set(sample.clone());
+        self.inspect_domain_text(&sample);
+    }
+
+    fn pick_onboarding_sample_domain(&self) -> String {
+        const CANDIDATES: &[&str] = &[
+            "doubleclick.net",
+            "pagead2.googlesyndication.com",
+            "google-analytics.com",
+            "app-measurement.com",
+            "adservice.google.com",
+            "analytics.tiktok.com",
+            "ads.twitter.com",
+            "ads.facebook.com",
+            "hm.baidu.com",
+            "log.aliyuncs.com",
+            "track.hubspot.com",
+        ];
+
+        let engine = self.resolver.engine();
+        for &domain in CANDIDATES {
+            if engine.evaluate(domain, DnsRecordType::A).is_blocked() {
+                return domain.to_owned();
+            }
+        }
+
+        for raw in self.user_rules.get_untracked() {
+            if let ParseLineResult::DnsRules(rules) = parse_rule_line(&raw) {
+                for rule in rules {
+                    if rule.kind == adshield_filter::RuleKind::Block {
+                        let candidate = match rule.pattern {
+                            adshield_filter::MatcherPattern::DomainSuffix(d)
+                            | adshield_filter::MatcherPattern::ExactDomain(d) => Some(d),
+                            _ => None,
+                        };
+                        if let Some(domain) = candidate
+                            && engine.evaluate(&domain, DnsRecordType::A).is_blocked()
+                        {
+                            return domain;
+                        }
+                    }
+                }
+            }
+        }
+
+        CANDIDATES[0].to_owned()
+    }
+
     /// Requests toggling Layer 2 desktop HTTPS MITM filtering.
     ///
     /// Enabling HTTPS MITM for the first time NEVER generates or installs a Root CA silently:

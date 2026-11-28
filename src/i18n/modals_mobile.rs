@@ -175,12 +175,12 @@ impl Lang {
     #[must_use]
     pub const fn mobile_step_notif_title(self, is_ios: bool) -> &'static str {
         match (self, is_ios) {
-            (Self::En, false) => "Lock-screen & shade status",
+            (Self::En, false) => "Notification shade & lock-screen status",
             (Self::En, true) => "Lock-screen & Notification Center status",
-            (Self::ZhHans, false) => "通知栏与锁屏负屏显示",
-            (Self::ZhHans, true) => "锁屏与通知中心负屏显示",
-            (Self::ZhHant, false) => "通知列與鎖屏顯示",
-            (Self::ZhHant, true) => "鎖定畫面與通知中心顯示",
+            (Self::ZhHans, false) => "通知栏与锁屏常驻状态",
+            (Self::ZhHans, true) => "锁屏与通知中心状态显示",
+            (Self::ZhHant, false) => "通知列與鎖定畫面常駐狀態",
+            (Self::ZhHant, true) => "鎖定畫面與通知中心狀態顯示",
             (Self::Ja, false) => "通知バー・ロック画面の常駐表示",
             (Self::Ja, true) => "ロック画面・通知センター表示",
             (Self::Ko, false) => "알림창·잠금 화면 상시 표시",
@@ -192,25 +192,25 @@ impl Lang {
     pub const fn mobile_step_notif_desc(self, is_ios: bool) -> &'static str {
         match (self, is_ios) {
             (Self::En, false) => {
-                "Optional silent status notification in the shade (hidden from lock screen) showing only active/paused state."
+                "Optional silent status notification showing only active/paused state (sensitive details hidden on lock screen)."
             }
             (Self::En, true) => {
-                "Optional silent notification showing only active/paused state with zero sound or query details."
+                "Optional silent notification showing only active/paused state with no sound or query details."
             }
             (Self::ZhHans, false) => {
-                "可选在通知栏静默显示防护开关状态（锁屏自动隐藏敏感细节，不泄露域名或上游信息）。"
+                "可选在通知栏静默显示防护开关状态（锁屏自动隐藏敏感细节，不显示域名或上游信息）。"
             }
             (Self::ZhHans, true) => {
-                "可选在通知中心静默展示防护运行状态，不发声、不暴露查询记录或统计细节。"
+                "可选在通知中心静默显示防护状态，不发声、不展示查询记录或统计细节。"
             }
             (Self::ZhHant, false) => {
-                "選用於通知列靜默顯示防護開關狀態（鎖屏自動隱藏敏感細節，不洩漏網域或上游資訊）。"
+                "選用於通知列靜默顯示防護開關狀態（鎖屏自動隱藏敏感細節，不顯示網域或上游資訊）。"
             }
             (Self::ZhHant, true) => {
-                "選用於通知中心靜默顯示防護執行狀態，不發聲、不暴露查詢記錄或統計細節。"
+                "選用於通知中心靜默顯示防護狀態，不發聲、不展示查詢記錄或統計細節。"
             }
             (Self::Ja, false) => {
-                "通知シェードに稼働状態のみをサイレント表示します（ロック画面には詳細を表示しません）。"
+                "通知シェードに稼働状態のみを無音表示します（ロック画面には詳細を表示しません）。"
             }
             (Self::Ja, true) => {
                 "保護状態のみを無音で通知します（ドメインや統計詳細は含まれません）。"
@@ -340,8 +340,8 @@ impl Lang {
     pub const fn mobile_bg_card_title(self) -> &'static str {
         match self {
             Self::En => "Background & lock-screen status",
-            Self::ZhHans => "后台静默运行与负屏显示",
-            Self::ZhHant => "背景靜默執行與鎖屏顯示",
+            Self::ZhHans => "后台静默运行与状态显示",
+            Self::ZhHant => "背景靜默執行與狀態顯示",
             Self::Ja => "バックグラウンド保護と常駐表示",
             Self::Ko => "백그라운드 실행 및 상태 표시",
         }
@@ -351,8 +351,8 @@ impl Lang {
     pub const fn mobile_toggle_status_notif_title(self) -> &'static str {
         match self {
             Self::En => "Persistent lock-screen & shade status",
-            Self::ZhHans => "通知栏与锁屏（负屏）常驻显示",
-            Self::ZhHant => "通知列與鎖定畫面常駐顯示",
+            Self::ZhHans => "通知栏与锁屏常驻状态",
+            Self::ZhHant => "通知列與鎖定畫面常駐狀態",
             Self::Ja => "通知バー・ロック画面のステータス表示",
             Self::Ko => "알림창·잠금 화면 상태 상시 표시",
         }
@@ -572,7 +572,7 @@ impl Lang {
     pub const fn toast_status_notif_enabled(self) -> &'static str {
         match self {
             Self::En => "Lock-screen & notification-shade status enabled",
-            Self::ZhHans => "已开启通知栏与锁屏（负屏）常驻状态显示",
+            Self::ZhHans => "已开启通知栏与锁屏常驻状态显示",
             Self::ZhHant => "已開啟通知列與鎖定畫面常駐狀態顯示",
             Self::Ja => "通知バー・ロック画面の常駐ステータスを有効にしました",
             Self::Ko => "알림창·잠금 화면 상시 상태 표시가 활성화되었습니다",
@@ -773,13 +773,13 @@ impl Lang {
     pub const fn privacy_consent_bullet_local(self) -> &'static str {
         match self {
             Self::En => {
-                "• 100% On-Device Filtering: All DNS rule evaluation runs locally on your device."
+                "100% On-Device Filtering: All DNS rule evaluation runs locally on your device."
             }
-            Self::ZhHans => "• 100% 本地处理：所有 DNS 规则匹配与过滤均完全在您的设备本地完成。",
-            Self::ZhHant => "• 100% 本機處理：所有 DNS 規則比對與過濾均完全在您的裝置本機完成。",
-            Self::Ja => "• 100% 端末内処理：すべての DNS ルール判定はお使いの端末内で完結します。",
+            Self::ZhHans => "100% 本地处理：所有 DNS 规则匹配与过滤均完全在您的设备本地完成。",
+            Self::ZhHant => "100% 本機處理：所有 DNS 規則比對與過濾均完全在您的裝置本機完成。",
+            Self::Ja => "100% 端末内処理：すべての DNS ルール判定はお使いの端末内で完結します。",
             Self::Ko => {
-                "• 100% 기기 내 처리: 모든 DNS 규칙 평가와 필터링은 기기 로컬에서 수행됩니다."
+                "100% 기기 내 처리: 모든 DNS 규칙 평가와 필터링은 기기 로컬에서 수행됩니다."
             }
         }
     }
@@ -788,19 +788,19 @@ impl Lang {
     pub const fn privacy_consent_bullet_zero_data(self) -> &'static str {
         match self {
             Self::En => {
-                "• Zero Data Collection: AdShield collects no telemetry, analytics, or personal data, and never sells or shares your traffic with third parties."
+                "Zero Data Collection: AdShield collects no telemetry, analytics, or personal data, and never sells or shares your traffic with third parties."
             }
             Self::ZhHans => {
-                "• 零数据收集：不收集任何遥测、统计分析或个人数据，绝不向第三方出售或共享您的网络流量。"
+                "零数据收集：不收集任何遥测、统计分析或个人数据，绝不向第三方出售或共享您的网络流量。"
             }
             Self::ZhHant => {
-                "• 零資料收集：不收集任何遙測、統計分析或個人資料，絕不向第三方出售或共享您的網路流量。"
+                "零資料收集：不收集任何遙測、統計分析或個人資料，絕不向第三方出售或共享您的網路流量。"
             }
             Self::Ja => {
-                "• データ収集ゼロ：テレメトリや個人情報を一切収集せず、第三者への販売・共有も行いません。"
+                "データ収集ゼロ：テレメトリや個人情報を一切収集せず、第三者への販売・共有も行いません。"
             }
             Self::Ko => {
-                "• 데이터 수집 없음: 텔레메트리, 분석 정보, 개인정보를 수집하지 않으며 제3자에게 판매하거나 공유하지 않습니다."
+                "데이터 수집 없음: 텔레메트리, 분석 정보, 개인정보를 수집하지 않으며 제3자에게 판매하거나 공유하지 않습니다."
             }
         }
     }
@@ -809,19 +809,19 @@ impl Lang {
     pub const fn privacy_consent_bullet_upstream(self) -> &'static str {
         match self {
             Self::En => {
-                "• Encrypted DNS Upstream: Allowed DNS queries are resolved only via your chosen encrypted DNS provider (DoH / DoT)."
+                "Encrypted DNS Upstream: Allowed DNS queries are resolved only via your chosen encrypted DNS provider (DoH / DoT)."
             }
             Self::ZhHans => {
-                "• 加密上游解析：放行的 DNS 查询仅通过您选择的加密 DNS 提供商（DoH / DoT）解析。"
+                "加密上游解析：放行的 DNS 查询仅通过您选择的加密 DNS 提供商（DoH / DoT）解析。"
             }
             Self::ZhHant => {
-                "• 加密上游解析：放行的 DNS 查詢僅透過您選擇的加密 DNS 提供商（DoH / DoT）解析。"
+                "加密上游解析：放行的 DNS 查詢僅透過您選擇的加密 DNS 提供商（DoH / DoT）解析。"
             }
             Self::Ja => {
-                "• 暗号化アップストリーム DNS：許可された DNS クエリは選択した暗号化 DNS（DoH / DoT）のみで解決されます。"
+                "暗号化アップストリーム DNS：許可された DNS クエリは選択した暗号化 DNS（DoH / DoT）のみで解決されます。"
             }
             Self::Ko => {
-                "• 암호화 DNS 업스트림: 허용된 DNS 쿼리는 사용자가 선택한 암호화 DNS(DoH / DoT)로만 전송됩니다."
+                "암호화 DNS 업스트림: 허용된 DNS 쿼리는 사용자가 선택한 암호화 DNS(DoH / DoT)로만 전송됩니다."
             }
         }
     }
@@ -830,19 +830,19 @@ impl Lang {
     pub const fn privacy_consent_bullet_control(self) -> &'static str {
         match self {
             Self::En => {
-                "• Full Local Control: You can disable in-memory query logging or wipe all local data at any time in Settings."
+                "Full Local Control: You can pause activity logging or erase all local data at any time in Settings."
             }
             Self::ZhHans => {
-                "• 完全自主可控：您可随时在设置中关闭内存查询日志或一键清除所有本地数据与日志。"
+                "完全自主可控：您可随时在设置中暂停活动日志或一键清除所有本地数据与日志。"
             }
             Self::ZhHant => {
-                "• 完全自主可控：您可隨時在設定中關閉記憶體查詢日誌或一鍵清除所有本機資料與日誌。"
+                "完全自主可控：您可隨時在設定中暫停活動日誌或一鍵清除所有本機資料與日誌。"
             }
             Self::Ja => {
-                "• 完全なローカル制御：設定からメモリ内ログの無効化やローカルデータの全消去をいつでも行えます。"
+                "完全なローカル制御：設定からアクティビティログの停止やローカルデータの全消去をいつでも行えます。"
             }
             Self::Ko => {
-                "• 완전한 로컬 제어: 설정에서 메모리 활동 기록을 끄거나 모든 로컬 데이터를 언제든 삭제할 수 있습니다."
+                "완전한 로컬 제어: 설정에서 활동 기록을 끄거나 모든 로컬 데이터를 언제든 삭제할 수 있습니다."
             }
         }
     }
@@ -1158,6 +1158,58 @@ impl Lang {
     }
 
     #[must_use]
+    pub const fn deep_link_confirm_action(
+        self,
+        pending: Option<&crate::state::PendingDeepLink>,
+    ) -> &'static str {
+        use crate::state::PendingDeepLink;
+        match pending {
+            Some(PendingDeepLink::ToggleProtection {
+                currently_enabled: true,
+            })
+            | Some(PendingDeepLink::PauseProtection) => match self {
+                Self::En => "Pause Protection",
+                Self::ZhHans => "暂停防护",
+                Self::ZhHant => "暫停防護",
+                Self::Ja => "保護を一時停止",
+                Self::Ko => "보호 일시정지",
+            },
+            Some(PendingDeepLink::ToggleProtection {
+                currently_enabled: false,
+            })
+            | Some(PendingDeepLink::ResumeProtection) => match self {
+                Self::En => "Enable Protection",
+                Self::ZhHans => "开启防护",
+                Self::ZhHant => "開啟防護",
+                Self::Ja => "保護を有効化",
+                Self::Ko => "보호 활성화",
+            },
+            Some(PendingDeepLink::CheckDomain { .. }) => match self {
+                Self::En => "Check Domain",
+                Self::ZhHans => "检测域名",
+                Self::ZhHant => "檢測網域",
+                Self::Ja => "ドメインを検査",
+                Self::Ko => "도메인 검사",
+            },
+            Some(PendingDeepLink::AddSubscription { .. }) => match self {
+                Self::En => "Add Filter List",
+                Self::ZhHans => "添加规则列表",
+                Self::ZhHant => "新增規則清單",
+                Self::Ja => "リストを追加",
+                Self::Ko => "필터 목록 추가",
+            },
+            Some(PendingDeepLink::ApplyDnsStamp { .. }) => match self {
+                Self::En => "Use DNS Server",
+                Self::ZhHans => "使用此 DNS",
+                Self::ZhHant => "使用此 DNS",
+                Self::Ja => "この DNS を使用",
+                Self::Ko => "이 DNS 사용",
+            },
+            None => self.btn_confirm(),
+        }
+    }
+
+    #[must_use]
     pub const fn btn_confirm(self) -> &'static str {
         match self {
             Self::En => "Confirm",
@@ -1172,25 +1224,25 @@ impl Lang {
     pub const fn deep_link_confirm_sdns(self) -> &'static str {
         match self {
             Self::En => {
-                "An external link requested to switch your encrypted upstream DNS to the following DNS Stamp:"
+                "An external link requested to switch your encrypted upstream DNS to this server:"
             }
-            Self::ZhHans => "外部链接请求将加密上游 DNS 切换为以下 DNS Stamp，请确认来源可信：",
-            Self::ZhHant => "外部連結請求將加密上游 DNS 切換為以下 DNS Stamp，請確認來源可信：",
+            Self::ZhHans => "外部链接请求将加密上游 DNS 切换为以下服务器，请确认来源可信：",
+            Self::ZhHant => "外部連結請求將加密上游 DNS 切換為以下伺服器，請確認來源可信：",
             Self::Ja => {
-                "外部リンクから暗号化アップストリーム DNS を次の DNS スタンプへ変更する要求がありました："
+                "外部リンクから暗号化アップストリーム DNS を次のサーバーへ変更する要求がありました："
             }
-            Self::Ko => "외부 링크에서 암호화 업스트림 DNS를 다음 DNS 스탬프로 변경하려 합니다:",
+            Self::Ko => "외부 링크에서 암호화 업스트림 DNS를 다음 서버로 변경하려 합니다:",
         }
     }
 
     #[must_use]
     pub const fn https_mitm_wizard_title(self) -> &'static str {
         match self {
-            Self::En => "Enable Local HTTPS Filtering (Layer 2)?",
-            Self::ZhHans => "开启本地 HTTPS 深度过滤（第二层）？",
-            Self::ZhHant => "開啟本機 HTTPS 深度過濾（第二層）？",
-            Self::Ja => "ローカル HTTPS フィルタリング（レイヤー2）を有効にしますか？",
-            Self::Ko => "로컬 HTTPS 필터링(2단계)을 활성화할까요?",
+            Self::En => "Enable HTTPS Content Filtering?",
+            Self::ZhHans => "开启 HTTPS 内容过滤？",
+            Self::ZhHant => "開啟 HTTPS 內容過濾？",
+            Self::Ja => "HTTPS コンテンツフィルタリングを有効にしますか？",
+            Self::Ko => "HTTPS 콘텐츠 필터링을 활성화할까요?",
         }
     }
 
@@ -1198,19 +1250,19 @@ impl Lang {
     pub const fn https_mitm_wizard_intro(self) -> &'static str {
         match self {
             Self::En => {
-                "By default, AdShield runs in Layer 1 zero-CA mode without decrypting TLS. Enabling Layer 2 enables cosmetic rules, URL path filtering, scriptlets, and Stealth Mode on HTTPS traffic:"
+                "By default, AdShield filters DNS only without decrypting HTTPS. Turning this on decrypts HTTPS locally to support cosmetic rules, URL path filters, scriptlets, and Stealth Mode:"
             }
             Self::ZhHans => {
-                "默认情况下 AdShield 运行在第一层零证书模式，不解密任何 TLS 流量。开启第二层后可启用 HTTPS 页面元素隐藏、路径拦截、脚本注入与隐身模式："
+                "默认情况下 AdShield 仅过滤 DNS，不解密任何 HTTPS 流量。开启后将在本地解密 HTTPS，以支持页面元素隐藏、路径拦截、脚本注入与隐身模式："
             }
             Self::ZhHant => {
-                "預設情況下 AdShield 執行於第一層零憑證模式，不解密任何 TLS 流量。開啟第二層後可啟用 HTTPS 頁面元素隱藏、路徑攔截、腳本注入與隱身模式："
+                "預設情況下 AdShield 僅過濾 DNS，不解密任何 HTTPS 流量。開啟後將在本機解密 HTTPS，以支援頁面元素隱藏、路徑攔截、腳本注入與隱身模式："
             }
             Self::Ja => {
-                "既定のレイヤー1ではローカル CA を使用せず TLS を復号しません。レイヤー2を有効にすると HTTPS 上で要素非表示・パス遮断・スクリプトレット・ステルスモードが動作します："
+                "既定では DNS のみを保護し HTTPS は復号しません。有効にするとローカルで復号し、要素非表示・パス遮断・スクリプトレット・ステルスモードが動作します："
             }
             Self::Ko => {
-                "기본 1단계에서는 로컬 CA 없이 TLS를 복호화하지 않습니다. 2단계를 활성화하면 HTTPS에서 요소 숨김, 경로 차단, 스크립틀릿 및 스텔스 모드가 동작합니다:"
+                "기본적으로는 DNS만 필터링하며 HTTPS를 복호화하지 않습니다. 활성화하면 로컬에서 복호화하여 요소 숨김, 경로 차단, 스크립틀릿 및 스텔스 모드가 동작합니다:"
             }
         }
     }
@@ -1219,12 +1271,12 @@ impl Lang {
     pub const fn https_mitm_wizard_bullet_local_ca(self) -> &'static str {
         match self {
             Self::En => {
-                "100% On-Device Personal CA: A unique root certificate is generated locally on this Mac/PC and never leaves your device."
+                "On-Device Root Certificate: A unique CA is generated on this device and never leaves it."
             }
-            Self::ZhHans => "100% 本地专属根证书：仅在本机生成唯一根证书，永不上传或共享。",
-            Self::ZhHant => "100% 本機專屬根憑證：僅於本機產生唯一根憑證，永不上傳或共用。",
-            Self::Ja => "100% デバイス内生成の個人用 CA：この端末専用に生成され、外部へ送信されません。",
-            Self::Ko => "100% 기기 내 개인 CA: 이 기기에서만 생성되며 외부로 전송되지 않습니다.",
+            Self::ZhHans => "本地专属根证书：仅在本机生成唯一根证书，永不上传或共享。",
+            Self::ZhHant => "本機專屬根憑證：僅於本機產生唯一根憑證，永不上傳或共用。",
+            Self::Ja => "端末内生成の個人用 CA：この端末専用に生成され、外部へ送信されません。",
+            Self::Ko => "기기 내 개인 CA: 이 기기에서만 생성되며 외부로 전송되지 않습니다.",
         }
     }
 
@@ -1232,19 +1284,19 @@ impl Lang {
     pub const fn https_mitm_wizard_bullet_three_layer(self) -> &'static str {
         match self {
             Self::En => {
-                "3-Layer Key Isolation: The data plane only holds an in-memory 24-hour intermediate key (Zeroized on drop) and verifies upstream OCSP / CT / CRLite."
+                "Ephemeral 24-Hour Key Isolation: Only an in-memory 24-hour intermediate key handles traffic (cleared on exit) with upstream OCSP / CT / CRLite checks."
             }
             Self::ZhHans => {
-                "三层密钥隔离：数据面仅在内存中持有 24 小时临时中间证书（释放即擦除），并严格执行上游 OCSP / CT / CRLite 校验。"
+                "三层密钥隔离：数据面仅在内存中持有 24 小时临时中间密钥（退出即擦除），并严格校验上游 OCSP / CT / CRLite。"
             }
             Self::ZhHant => {
-                "三層金鑰隔離：資料面僅於記憶體中持有 24 小時臨時中繼憑證（釋放即抹除），並嚴格執行上游 OCSP / CT / CRLite 驗證。"
+                "三層金鑰隔離：資料面僅於記憶體中持有 24 小時臨時中繼金鑰（結束即抹除），並嚴格驗證上游 OCSP / CT / CRLite。"
             }
             Self::Ja => {
-                "3層鍵分離：データプレーンはメモリ内24時間中間鍵のみを保持し、上流 OCSP / CT / CRLite を検証します。"
+                "24時間一時鍵の分離：メモリ内の一時中間鍵のみを使用し（終了時に消去）、上流 OCSP / CT / CRLite を検証します。"
             }
             Self::Ko => {
-                "3계층 키 격리: 데이터 플레인은 메모리 내 24시간 임시 중간 키만 유지하며 업스트림 OCSP / CT / CRLite를 검증합니다."
+                "24시간 임시 키 격리: 메모리 내 임시 중간 키만 사용하며(종료 시 파기) 업스트림 OCSP / CT / CRLite를 검증합니다."
             }
         }
     }
@@ -1253,19 +1305,19 @@ impl Lang {
     pub const fn https_mitm_wizard_bullet_exclusions(self) -> &'static str {
         match self {
             Self::En => {
-                "Transparent SSL Exclusions: Pinned Apple/OCSP endpoints and EV bank certificates bypass decryption automatically and remain fully user-editable."
+                "Editable SSL Exclusions: Pinned Apple/OCSP services and bank EV certificates bypass decryption automatically, and you can edit the list anytime."
             }
             Self::ZhHans => {
-                "透明 SSL 排除列表：Apple/OCSP 固定证书域名与银行 EV 证书默认直通放行，且所有排除项均完全透明可编辑。"
+                "可编辑的 SSL 排除列表：Apple/OCSP 固定证书域名与银行 EV 证书默认直通放行，且随时可自定义增删。"
             }
             Self::ZhHant => {
-                "透明 SSL 排除清單：Apple/OCSP 固定憑證網域與銀行 EV 憑證預設直通放行，且所有排除項均完全透明可編輯。"
+                "可編輯的 SSL 排除清單：Apple/OCSP 固定憑證網域與銀行 EV 憑證預設直通放行，且隨時可自訂增刪。"
             }
             Self::Ja => {
-                "透明な SSL 除外リスト：Apple/OCSP ピン留めや EV 証明書は自動でバイパスされ、自由に編集できます。"
+                "編集可能な SSL 除外リスト：Apple/OCSP ピン留めや銀行 EV 証明書は自動でバイパスされ、いつでも編集できます。"
             }
             Self::Ko => {
-                "투명한 SSL 제외 목록: Apple/OCSP 고정 도메인과 EV 은행 인증서는 자동으로 우회되며 직접 편집할 수 있습니다."
+                "편집 가능한 SSL 제외 목록: Apple/OCSP 고정 도메인과 EV 은행 인증서는 자동으로 우회되며 언제든 편집할 수 있습니다."
             }
         }
     }
@@ -1274,23 +1326,23 @@ impl Lang {
     pub const fn https_mitm_wizard_bullet_revocable(self) -> &'static str {
         match self {
             Self::En => {
-                "Revocable Anytime: Turning off HTTPS Filtering immediately clears the ephemeral key and returns to Layer 1 zero-CA protection."
+                "Revocable Anytime: Turning off HTTPS Filtering clears the temporary key immediately and returns to zero-CA DNS protection."
             }
-            Self::ZhHans => "随时一键关闭：关闭 HTTPS 过滤后立即销毁内存临时证书并回归第一层零证书防护。",
-            Self::ZhHant => "隨時一鍵關閉：關閉 HTTPS 過濾後立即銷毀記憶體臨時憑證並回歸第一層零憑證防護。",
-            Self::Ja => "いつでも解除可能：オフにすると一時鍵を即座に破棄しレイヤー1へ戻ります。",
-            Self::Ko => "언제든 해제 가능: 끄면 임시 키가 즉시 파기되고 1단계 제로 CA 모드로 복귀합니다.",
+            Self::ZhHans => "随时关闭：关闭 HTTPS 过滤后立即销毁临时密钥并恢复零证书 DNS 防护。",
+            Self::ZhHant => "隨時關閉：關閉 HTTPS 過濾後立即銷毀臨時金鑰並恢復零憑證 DNS 防護。",
+            Self::Ja => "いつでも解除可能：オフにすると一時鍵を即座に破棄しゼロ CA モードへ戻ります。",
+            Self::Ko => "언제든 해제 가능: 끄면 임시 키가 즉시 파기되고 제로 CA 모드로 복귀합니다.",
         }
     }
 
     #[must_use]
     pub const fn btn_enable_https_mitm(self) -> &'static str {
         match self {
-            Self::En => "Confirm & Enable HTTPS Filtering",
-            Self::ZhHans => "确认并开启 HTTPS 过滤",
-            Self::ZhHant => "確認並開啟 HTTPS 過濾",
-            Self::Ja => "確認して HTTPS フィルタを有効化",
-            Self::Ko => "확인 및 HTTPS 필터링 활성화",
+            Self::En => "Enable HTTPS Filtering",
+            Self::ZhHans => "开启 HTTPS 过滤",
+            Self::ZhHant => "開啟 HTTPS 過濾",
+            Self::Ja => "HTTPS フィルタを有効化",
+            Self::Ko => "HTTPS 필터링 활성화",
         }
     }
 }

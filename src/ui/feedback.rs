@@ -24,27 +24,23 @@ use crate::{
             toast_enter_spring,
         },
         theme::{
-            Palette, Type, action_button, modal_shell, sheen_color, toast_border, toast_shadows,
-            tone_tile,
+            FONT_MONO, Leading, Palette, Type, action_button, is_wide_layout, modal_shell,
+            sheen_color, sidebar_width, toast_border, toast_shadows, tone_tile,
         },
     },
 };
 
-/// Global overlay host mounted once at the application root (`src/lib.rs`).
-pub fn feedback_overlay(ctrl: AppController) -> impl IntoElement {
+/// Top-center floating Toast overlay mounted inside the main content pane below `top_header`.
+pub fn toast_overlay(ctrl: AppController) -> impl IntoElement {
     let header_bottom = ctrl.header_bottom_y;
     let esc_ctrl = ctrl.clone();
     let check_ctrl = ctrl.clone();
-    let consent_ctrl = ctrl.clone();
-    let mitm_wizard_ctrl = ctrl.clone();
-    let notices_ctrl = ctrl.clone();
-    let deep_link_ctrl = ctrl.clone();
-    let has_any = move || {
+    let toast_only = move || {
         check_ctrl.active_toast.get().is_some()
-            || check_ctrl.show_privacy_consent_modal.get()
-            || check_ctrl.show_https_mitm_wizard_modal.get()
-            || check_ctrl.show_open_source_notices_modal.get()
-            || check_ctrl.pending_deep_link.get().is_some()
+            && !check_ctrl.show_privacy_consent_modal.get()
+            && !check_ctrl.show_https_mitm_wizard_modal.get()
+            && !check_ctrl.show_open_source_notices_modal.get()
+            && check_ctrl.pending_deep_link.get().is_none()
     };
 
     view()
@@ -52,7 +48,7 @@ pub fn feedback_overlay(ctrl: AppController) -> impl IntoElement {
         .inset_0()
         .z_index(40)
         .pointer_events(PointerEvents::BoxNone)
-        // Top-center Toast slot positioned strictly below status bar / Dynamic Island + top header.
+        // Top-center Toast slot positioned strictly below `top_header` (parent already applies pt_safe_area).
         .child(
             view()
                 .absolute()
@@ -61,12 +57,42 @@ pub fn feedback_overlay(ctrl: AppController) -> impl IntoElement {
                 .px_3()
                 .items_center()
                 .pointer_events(PointerEvents::BoxNone)
-                .style_with(move |s| {
-                    let top_inset = safe_area().top.0;
-                    s.top(px(top_inset + header_bottom.get() + 8.0))
-                })
+                .style_with(move |s| s.top(px(header_bottom.get() + 8.0)))
                 .child(toast_host(ctrl)),
         )
+        // Escape / Android Back key dismisses active toast when no modal is open.
+        .child(when(toast_only, move || {
+            let cancel_ctrl = esc_ctrl.clone();
+            overlay()
+                .size_0()
+                .pointer_events(PointerEvents::None)
+                .focusable(false)
+                .on_cancel(move || {
+                    cancel_ctrl.dismiss_toast();
+                })
+        }))
+}
+
+/// Root-level blocking modal overlay covering the entire application shell (including sidebar).
+pub fn modal_overlay(ctrl: AppController) -> impl IntoElement {
+    let esc_ctrl = ctrl.clone();
+    let check_ctrl = ctrl.clone();
+    let consent_ctrl = ctrl.clone();
+    let mitm_wizard_ctrl = ctrl.clone();
+    let notices_ctrl = ctrl.clone();
+    let deep_link_ctrl = ctrl;
+    let has_modal = move || {
+        check_ctrl.show_privacy_consent_modal.get()
+            || check_ctrl.show_https_mitm_wizard_modal.get()
+            || check_ctrl.show_open_source_notices_modal.get()
+            || check_ctrl.pending_deep_link.get().is_some()
+    };
+
+    view()
+        .absolute()
+        .inset_0()
+        .z_index(50)
+        .pointer_events(PointerEvents::BoxNone)
         // Explicit Guideline 5.4 Privacy & Data-Handling Disclosure modal (Layer 1).
         .child(privacy_consent_modal(consent_ctrl))
         // Separate Layer 2 HTTPS MITM Risk & Local CA Confirmation Wizard modal.
@@ -75,8 +101,8 @@ pub fn feedback_overlay(ctrl: AppController) -> impl IntoElement {
         .child(open_source_notices_modal(notices_ctrl))
         // Explicit confirmation modal for sensitive/mutating `adshield://`, `abp:`, `sdns://` deep links.
         .child(deep_link_confirm_modal(deep_link_ctrl))
-        // Escape / Android Back key dismisses the top-most modal or active toast without stealing focus.
-        .child(when(has_any, move || {
+        // Escape / Android Back key dismisses the top-most modal without stealing focus.
+        .child(when(has_modal, move || {
             let cancel_ctrl = esc_ctrl.clone();
             overlay()
                 .size_0()
@@ -91,8 +117,6 @@ pub fn feedback_overlay(ctrl: AppController) -> impl IntoElement {
                         cancel_ctrl.close_open_source_notices();
                     } else if cancel_ctrl.show_privacy_consent_modal.get_untracked() {
                         cancel_ctrl.cancel_privacy_consent();
-                    } else {
-                        cancel_ctrl.dismiss_toast();
                     }
                 })
         }))
@@ -120,6 +144,8 @@ fn privacy_consent_modal(ctrl: AppController) -> impl IntoElement {
                     .child(
                         text(move || language.get().resolve().privacy_consent_intro())
                             .text_size(px(Type::BODY))
+                            .line_height(px(Leading::BODY))
+                            .text_pretty()
                             .text_color(Palette::TEXT_SECONDARY),
                     )
                     .child(consent_bullet(move || {
@@ -232,6 +258,8 @@ fn consent_bullet(copy: impl IntoReactive<SharedString>) -> View {
             view().flex_1().min_w(px(0.0)).child(
                 text(copy)
                     .text_size(px(Type::LABEL))
+                    .line_height(px(Leading::LABEL))
+                    .text_pretty()
                     .text_color(Palette::TEXT_PRIMARY),
             ),
         )
@@ -256,6 +284,8 @@ fn https_mitm_wizard_modal(ctrl: AppController) -> impl IntoElement {
                     .child(
                         text(move || language.get().resolve().https_mitm_wizard_intro())
                             .text_size(px(Type::BODY))
+                            .line_height(px(Leading::BODY))
+                            .text_pretty()
                             .text_color(Palette::TEXT_SECONDARY),
                     )
                     .child(consent_bullet(move || {
@@ -342,15 +372,30 @@ fn open_source_notices_modal(ctrl: AppController) -> impl IntoElement {
         move || show.get(),
         move || {
             let close = close_ctrl.clone();
-            let body = tone_tile().flex_shrink(1.0).bg(Palette::SURFACE_ALT).child(
-                scroll().max_h(px(440.0)).child(
-                    view().min_w(px(0.0)).child(
-                        text(OPEN_SOURCE_NOTICES_TEXT)
-                            .text_size(px(Type::CAPTION))
-                            .text_color(Palette::TEXT_PRIMARY),
-                    ),
-                ),
-            );
+            let body = tone_tile()
+                .flex_shrink(1.0)
+                .min_h(px(0.0))
+                .bg(Palette::SURFACE_ALT)
+                .child(
+                    scroll()
+                        .flex_shrink(1.0)
+                        .style_with(|s| {
+                            let avail = (window().height.0
+                                - safe_area().top.0
+                                - safe_area().bottom.0
+                                - 176.0)
+                                .clamp(120.0, 380.0);
+                            s.max_h(px(avail))
+                        })
+                        .child(
+                            view().min_w(px(0.0)).child(
+                                text(OPEN_SOURCE_NOTICES_TEXT)
+                                    .text_size(px(Type::CAPTION))
+                                    .line_height(px(Leading::CAPTION))
+                                    .text_color(Palette::TEXT_PRIMARY),
+                            ),
+                        ),
+                );
             let footer = view().flex_row().items_center().justify_end().pt_1().child(
                 action_button(
                     move || SharedString::from(language.get().resolve().btn_close()),
@@ -425,6 +470,8 @@ fn deep_link_confirm_modal(ctrl: AppController) -> impl IntoElement {
                         }
                     })
                     .text_size(px(Type::BODY))
+                    .line_height(px(Leading::BODY))
+                    .text_pretty()
                     .text_color(Palette::TEXT_SECONDARY),
                 )
                 .child(when(
@@ -440,17 +487,23 @@ fn deep_link_confirm_modal(ctrl: AppController) -> impl IntoElement {
                     },
                     move || {
                         tone_tile()
+                            .min_w(px(0.0))
                             .gap_1()
                             .child(
-                                text(move || match pending.get() {
-                                    Some(PendingDeepLink::CheckDomain { domain }) => domain,
-                                    Some(PendingDeepLink::AddSubscription { name, .. }) => name,
-                                    Some(PendingDeepLink::ApplyDnsStamp { summary, .. }) => summary,
-                                    _ => String::new(),
-                                })
-                                .text_size(px(Type::BODY))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(Palette::TEXT_PRIMARY),
+                                view().min_w(px(0.0)).child(
+                                    text(move || match pending.get() {
+                                        Some(PendingDeepLink::CheckDomain { domain }) => domain,
+                                        Some(PendingDeepLink::AddSubscription { name, .. }) => name,
+                                        Some(PendingDeepLink::ApplyDnsStamp { summary, .. }) => {
+                                            summary
+                                        }
+                                        _ => String::new(),
+                                    })
+                                    .text_size(px(Type::BODY))
+                                    .line_height(px(Leading::BODY))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Palette::TEXT_PRIMARY),
+                                ),
                             )
                             .child(when(
                                 move || {
@@ -463,15 +516,25 @@ fn deep_link_confirm_modal(ctrl: AppController) -> impl IntoElement {
                                     )
                                 },
                                 move || {
-                                    text(move || match pending.get() {
-                                        Some(PendingDeepLink::AddSubscription { url, .. }) => url,
-                                        Some(PendingDeepLink::ApplyDnsStamp { stamp, .. }) => {
-                                            stamp
-                                        }
-                                        _ => String::new(),
-                                    })
-                                    .text_size(px(Type::CAPTION))
-                                    .text_color(Palette::TEXT_MUTED)
+                                    scroll().max_h(px(120.0)).child(
+                                        view().min_w(px(0.0)).child(
+                                            text(move || match pending.get() {
+                                                Some(PendingDeepLink::AddSubscription {
+                                                    url,
+                                                    ..
+                                                }) => url,
+                                                Some(PendingDeepLink::ApplyDnsStamp {
+                                                    stamp,
+                                                    ..
+                                                }) => stamp,
+                                                _ => String::new(),
+                                            })
+                                            .font_family(FONT_MONO)
+                                            .text_size(px(Type::CAPTION))
+                                            .line_height(px(Leading::MONO))
+                                            .text_color(Palette::TEXT_MUTED),
+                                        ),
+                                    )
                                 },
                             ))
                     },
@@ -492,7 +555,14 @@ fn deep_link_confirm_modal(ctrl: AppController) -> impl IntoElement {
                     move || cancel.cancel_pending_deep_link(),
                 ))
                 .child(action_button(
-                    move || SharedString::from(language.get().resolve().btn_confirm()),
+                    move || {
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .deep_link_confirm_action(pending.get().as_ref()),
+                        )
+                    },
                     "Confirm Deep Link",
                     true,
                     accent,
@@ -859,7 +929,13 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                 .overflow_hidden()
                 .h(px(40.0))
                 .style_with(move |s| {
-                    let max_w = (window().width.0 - 24.0).clamp(200.0, 560.0);
+                    let sa = safe_area();
+                    let pane_w = if is_wide_layout() {
+                        (window().width.0 - sidebar_width()).max(260.0)
+                    } else {
+                        window().width.0
+                    };
+                    let max_w = (pane_w - sa.left.0 - sa.right.0 - 24.0).clamp(200.0, 560.0);
                     s.max_w(px(max_w))
                 })
                 .rounded(px(16.0))
@@ -984,7 +1060,7 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                                             });
                                             format!("{secs}")
                                         })
-                                        .text_size(px(10.0))
+                                        .text_size(px(Type::MICRO))
                                         .font_weight(FontWeight::BOLD)
                                         .tabular_nums()
                                         .text_color(move || accent.get().tokens().primary),
@@ -1012,8 +1088,8 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                                     active_toast.get().map_or_else(String::new, |t| t.message)
                                 })
                                 .truncate()
-                                .text_size(px(14.0))
-                                .line_height(px(20.0))
+                                .text_size(px(Type::SUBHEAD))
+                                .line_height(px(Leading::SUBHEAD))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(Palette::TEXT_PRIMARY),
                             ),
@@ -1045,6 +1121,7 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                                             .on_press(move || act_ctrl.trigger_toast_action())
                                             .cursor_pointer()
                                             .h(px(28.0))
+                                            .hit_slop(EdgeInsets::all(px(8.0)))
                                             .px(px(10.0))
                                             .rounded(px(10.0))
                                             .border_curve(BorderCurve::Continuous)
@@ -1075,7 +1152,8 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                                                         },
                                                     )
                                                 })
-                                                .text_size(px(13.0))
+                                                .text_size(px(Type::BODY))
+                                                .line_height(px(Leading::BODY))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(move || accent.get().tokens().primary)
                                                 .whitespace_nowrap(),
@@ -1093,6 +1171,7 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                                             .cursor_pointer()
                                             .w(px(28.0))
                                             .h(px(28.0))
+                                            .hit_slop(EdgeInsets::all(px(8.0)))
                                             .rounded(px(10.0))
                                             .border_curve(BorderCurve::Continuous)
                                             .items_center()
@@ -1130,7 +1209,7 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                                     .cursor_pointer()
                                     .w(px(24.0))
                                     .h(px(24.0))
-                                    .hit_slop(EdgeInsets::all(px(6.0)))
+                                    .hit_slop(EdgeInsets::all(px(10.0)))
                                     .rounded(px(8.0))
                                     .border_curve(BorderCurve::Continuous)
                                     .items_center()

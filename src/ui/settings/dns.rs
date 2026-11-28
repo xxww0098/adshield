@@ -8,20 +8,21 @@ use crate::{
     state::{AppController, BlockMode, GithubMirrorMode, UPSTREAM_PRESETS},
     ui::{
         icons::{
-            ICON_BRANCH, ICON_CHECK, ICON_CHIP, ICON_COPY, ICON_GLOBE, ICON_LOCK, ICON_RULE_LIST,
-            ICON_TARGET, glyph,
+            ICON_BRANCH, ICON_CHECK, ICON_CHIP, ICON_GLOBE, ICON_LOCK, ICON_RULE_LIST, ICON_TARGET,
+            glyph,
         },
         motion::{DURATION_STATE_MS, animated_ratio, reveal_on_mount},
         theme::{
-            Palette, Radius, SegmentPos, Type, action_button, badge, card, card_error_banner,
-            card_header, connected_segment, divider, icon_action_button, inline_field_error,
-            is_wide_layout, pill_choice_button, text_input, toggle_row, tone_tile,
+            FONT_MONO, Leading, PROSE_MAX_WIDTH, Palette, Radius, SegmentPos, Tracking, Type,
+            action_button, badge, card, card_error_banner, card_header, connected_segment,
+            copy_action_button, divider, inline_field_error, input_action_row, is_wide_layout,
+            pill_choice_button, text_input, toggle_row, tone_tile,
         },
     },
 };
 
 /// Selectable encrypted upstream DNS list.
-pub(super) fn upstream_dns_card(ctrl: AppController) -> impl IntoElement {
+pub(super) fn upstream_dns_card(ctrl: AppController) -> View {
     let selected_id = ctrl.upstream_id;
     let accent = ctrl.accent;
     let language = ctrl.language;
@@ -106,6 +107,7 @@ pub(super) fn upstream_dns_card(ctrl: AppController) -> impl IntoElement {
                                 .child(
                                     text(proto_badge)
                                         .text_size(px(Type::MICRO))
+                                        .letter_spacing(px(Tracking::MICRO))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(move || {
                                             if selected_id.get() == id {
@@ -126,6 +128,7 @@ pub(super) fn upstream_dns_card(ctrl: AppController) -> impl IntoElement {
                                 .child(
                                     text(preset.name)
                                         .text_size(px(Type::BODY))
+                                        .line_height(px(Leading::BODY))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(Palette::TEXT_PRIMARY),
                                 )
@@ -134,6 +137,7 @@ pub(super) fn upstream_dns_card(ctrl: AppController) -> impl IntoElement {
                                         language.get().resolve().upstream_subtitle(id, fallback_sub)
                                     })
                                     .text_size(px(Type::CAPTION))
+                                    .line_height(px(Leading::CAPTION))
                                     .text_color(Palette::TEXT_MUTED),
                                 ),
                         )
@@ -153,7 +157,7 @@ pub(super) fn upstream_dns_card(ctrl: AppController) -> impl IntoElement {
 }
 
 /// Consolidated filtering engine options: CNAME uncloaking, DNS cache, and blocked DNS wire mode.
-pub(super) fn engine_options_card(ctrl: AppController) -> impl IntoElement {
+pub(super) fn engine_options_card(ctrl: AppController) -> View {
     let current = ctrl.block_mode;
     let accent = ctrl.accent;
     let language = ctrl.language;
@@ -222,14 +226,17 @@ pub(super) fn engine_options_card(ctrl: AppController) -> impl IntoElement {
                 )))
                 .child(
                     text(move || language.get().resolve().blocked_dns_response_hint())
+                        .max_w(px(PROSE_MAX_WIDTH))
                         .text_size(px(Type::CAPTION))
+                        .line_height(px(Leading::CAPTION))
+                        .text_pretty()
                         .text_color(Palette::TEXT_MUTED),
                 ),
         )
 }
 
 /// Proportional memory-budget bar paired with live Local UDP DNS Proxy & Cache controls.
-pub(super) fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoElement {
+pub(super) fn memory_proxy_and_cache_card(ctrl: AppController) -> View {
     let proxy_ctrl = ctrl.clone();
     let cache_ctrl = ctrl.clone();
     let copy_ctrl = ctrl.clone();
@@ -271,6 +278,8 @@ pub(super) fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoEleme
                                         format!("{kb}")
                                     })
                                     .text_size(px(Type::METRIC))
+                                    .line_height(px(Leading::METRIC))
+                                    .letter_spacing(px(Tracking::METRIC))
                                     .font_weight(FontWeight::BOLD)
                                     .tabular_nums()
                                     .text_color(Palette::TEXT_PRIMARY),
@@ -280,6 +289,8 @@ pub(super) fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoEleme
                                         language.get().resolve().ios_memory_ceiling_suffix()
                                     })
                                     .text_size(px(Type::CAPTION))
+                                    .line_height(px(Leading::CAPTION))
+                                    .tabular_nums()
                                     .text_color(Palette::TEXT_MUTED),
                                 ),
                         ),
@@ -309,13 +320,14 @@ pub(super) fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoEleme
         .child(
             view()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_2()
                 .child(
                     view()
                         .flex_1()
-                        .min_w(px(0.0))
+                        .min_w(px(160.0))
                         .gap_1()
                         .child(
                             text(move || language.get().resolve().local_udp_proxy_title())
@@ -363,11 +375,12 @@ pub(super) fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoEleme
         .child(
             view()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_2()
                 .child(
-                    view().flex_1().min_w(px(0.0)).child(
+                    view().flex_1().min_w(px(160.0)).child(
                         text(move || {
                             let s = cache_stats.get();
                             language
@@ -407,9 +420,9 @@ pub(super) fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoEleme
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(Palette::TEXT_SECONDARY),
                             )
-                            .child(icon_action_button(
-                                ICON_COPY,
+                            .child(copy_action_button(
                                 move || SharedString::from(language.get().resolve().btn_copy()),
+                                move || SharedString::from(language.get().resolve().btn_copied()),
                                 "Copy System DNS Command",
                                 false,
                                 accent,
@@ -421,7 +434,9 @@ pub(super) fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoEleme
                             cmd.system_dns_command()
                                 .map_or_else(String::new, |(_, c)| c)
                         })
+                        .font_family(FONT_MONO)
                         .text_size(px(Type::CAPTION))
+                        .line_height(px(Leading::MONO))
                         .text_color(Palette::TEXT_PRIMARY),
                     )
             },
@@ -430,7 +445,7 @@ pub(super) fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoEleme
 
 /// GitHub subscription smart-acceleration selector (`Auto / jsDelivr / GHProxy / Custom / Direct`)
 /// & custom HTTPS mirror configuration card.
-pub(super) fn github_acceleration_card(ctrl: AppController) -> impl IntoElement {
+pub(super) fn github_acceleration_card(ctrl: AppController) -> View {
     let mode_sig = ctrl.github_mirror_mode;
     let active_channel = ctrl.active_github_channel;
     let custom_mirror_input = ctrl.custom_mirror_input;
@@ -499,36 +514,35 @@ pub(super) fn github_acceleration_card(ctrl: AppController) -> impl IntoElement 
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(Palette::TEXT_SECONDARY),
                 )
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .items_center()
-                        .child(text_input(
-                            custom_mirror_input,
-                            move || {
-                                language
-                                    .get()
-                                    .resolve()
-                                    .custom_mirror_placeholder()
-                                    .to_owned()
-                            },
-                            "Custom GitHub Mirror Input",
-                            move |_: &str| submit_ctrl.apply_custom_github_mirror(),
-                        ))
-                        .child(action_button(
-                            move || SharedString::from(language.get().resolve().btn_save()),
-                            "Save Custom GitHub Mirror",
-                            false,
-                            accent,
-                            move || apply_ctrl.apply_custom_github_mirror(),
-                        )),
-                )
+                .child(input_action_row(
+                    text_input(
+                        custom_mirror_input,
+                        move || {
+                            language
+                                .get()
+                                .resolve()
+                                .custom_mirror_placeholder()
+                                .to_owned()
+                        },
+                        "Custom GitHub Mirror Input",
+                        move |_: &str| submit_ctrl.apply_custom_github_mirror(),
+                    ),
+                    action_button(
+                        move || SharedString::from(language.get().resolve().btn_save()),
+                        "Save Custom GitHub Mirror",
+                        false,
+                        accent,
+                        move || apply_ctrl.apply_custom_github_mirror(),
+                    ),
+                ))
                 .child(inline_field_error(mirror_err)),
         )
         .child(
             text(move || language.get().resolve().github_accel_hint(mode_sig.get()))
+                .max_w(px(PROSE_MAX_WIDTH))
                 .text_size(px(Type::CAPTION))
+                .line_height(px(Leading::CAPTION))
+                .text_pretty()
                 .text_color(Palette::TEXT_MUTED),
         )
 }

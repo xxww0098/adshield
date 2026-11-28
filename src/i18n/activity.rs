@@ -8,10 +8,10 @@ impl Lang {
     pub const fn dns_query_log_title(self) -> &'static str {
         match self {
             Self::En => "Activity Log",
-            Self::ZhHans => "拦截记录",
-            Self::ZhHant => "封鎖記錄",
-            Self::Ja => "アクティビティ",
-            Self::Ko => "차단 기록",
+            Self::ZhHans => "活动日志",
+            Self::ZhHant => "活動日誌",
+            Self::Ja => "アクティビティログ",
+            Self::Ko => "활동 기록",
         }
     }
 
@@ -77,10 +77,10 @@ impl Lang {
     pub const fn activity_empty(self) -> &'static str {
         match self {
             Self::En => {
-                "No activity recorded yet. Blocked and allowed requests appear here once protection is running."
+                "No activity yet. Blocked and allowed requests appear here while protection is running."
             }
-            Self::ZhHans => "暂无拦截记录。开启防护后，拦截与放行的网络请求会实时显示在这里。",
-            Self::ZhHant => "尚無封鎖記錄。開啟防護後，封鎖與放行的網路請求會即時顯示在這裡。",
+            Self::ZhHans => "暂无活动日志。开启防护后，拦截与放行的网络请求会实时显示在这里。",
+            Self::ZhHant => "尚無活動日誌。開啟防護後，封鎖與放行的網路請求會即時顯示在這裡。",
             Self::Ja => {
                 "まだ履歴はありません。保護が有効になるとブロック・許可された通信がここに表示されます。"
             }
@@ -148,11 +148,11 @@ impl Lang {
     #[must_use]
     pub const fn activity_logging_paused_title(self) -> &'static str {
         match self {
-            Self::En => "In-Memory Activity Log is paused",
-            Self::ZhHans => "内存查询日志已关闭",
-            Self::ZhHant => "記憶體查詢日誌已關閉",
-            Self::Ja => "メモリ内アクティビティログは停止中です",
-            Self::Ko => "메모리 활동 기록이 일시중지됨",
+            Self::En => "Activity Log is paused",
+            Self::ZhHans => "活动日志已暂停",
+            Self::ZhHant => "活動日誌已暫停",
+            Self::Ja => "アクティビティログは一時停止中です",
+            Self::Ko => "활동 기록이 일시중지됨",
         }
     }
 
@@ -160,10 +160,10 @@ impl Lang {
     pub const fn activity_logging_paused_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "DNS filtering continues working locally, and zero queried domains are retained in memory."
+                "DNS filtering stays active, and no queried domains are kept in memory."
             }
-            Self::ZhHans => "本地 DNS 防护继续正常运行，内存中不会记录任何查询域名。",
-            Self::ZhHant => "本機 DNS 防護繼續正常執行，記憶體中不會記錄任何查詢網域。",
+            Self::ZhHans => "本地 DNS 防护仍在运行，内存中不会保留任何查询域名。",
+            Self::ZhHant => "本機 DNS 防護仍在執行，記憶體中不會保留任何查詢網域。",
             Self::Ja => {
                 "ローカル DNS 保護は継続中ですが、クエリされたドメインはメモリに保存されません。"
             }
@@ -190,6 +190,17 @@ impl Lang {
             Self::ZhHant => "HAR 錄製中",
             Self::Ja => "HAR 記録中",
             Self::Ko => "HAR 기록 중",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_inspect_domain(self) -> &'static str {
+        match self {
+            Self::En => "Inspect a Domain",
+            Self::ZhHans => "检测域名",
+            Self::ZhHant => "檢測網域",
+            Self::Ja => "ドメインを検査",
+            Self::Ko => "도메인 검사",
         }
     }
 }

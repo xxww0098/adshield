@@ -5,15 +5,18 @@
 //! accent seeds (`ThemeAccent`), connected segmented button controls,
 //! and custom-styled pill switches and inputs.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use nsh_base::{button, input, switch, theme};
-use nsh_core::{BoxShadow, Color, Hsla, prelude::*};
+use nsh_core::{BoxShadow, Color, Hsla, element::Spawned, prelude::*};
 
 use crate::{
     state::ThemeAccent,
     ui::{
-        icons::{ICON_CHEVRON_DOWN, glyph},
+        icons::{
+            ICON_CHECK, ICON_CHEVRON_DOWN, ICON_COPY, SCALLOP_8_BG, glyph, glyph_reactive,
+            svg_inline,
+        },
         motion::{
             DURATION_FEEDBACK_MS, DURATION_STATE_MS, animate_disclosure_layout, chevron_rotate,
             reveal_on_mount, sync_spin_animation,
@@ -27,10 +30,10 @@ pub struct Space;
 impl Space {
     /// Sibling control and grouped list-row rhythm: `8pt`.
     pub const ITEM: f32 = 8.0;
-    /// Inner card separation between distinct blocks: `14pt`.
-    pub const CARD: f32 = 14.0;
-    /// Generous separation between top-level cards and sections: `20pt`.
-    pub const SECTION: f32 = 20.0;
+    /// Inner card separation between distinct blocks: `12pt`.
+    pub const CARD: f32 = 12.0;
+    /// Generous separation between top-level cards and sections: `16pt`.
+    pub const SECTION: f32 = 16.0;
 }
 
 /// Documented continuous squircle corner radius tokens (`BorderCurve::Continuous`).
@@ -63,6 +66,12 @@ impl Radius {
     pub const HERO_BAY: f32 = 40.0;
 }
 
+/// System monospace font family token for wire rules, CLI commands, exports, and stamps.
+pub const FONT_MONO: &str = "monospace";
+
+/// Comfortable maximum prose measure (~60–72ch) inside full-width desktop cards.
+pub const PROSE_MAX_WIDTH: f32 = 640.0;
+
 /// Documented typography scale (`px`) across all AdShield screens.
 pub struct Type;
 
@@ -73,7 +82,7 @@ impl Type {
     pub const CAPTION: f32 = 11.0;
     /// Secondary label, badge, chip (`12pt`).
     pub const LABEL: f32 = 12.0;
-    /// Body copy & row value (`13pt`).
+    /// Body copy, pill button label, & row value (`13pt`).
     pub const BODY: f32 = 13.0;
     /// Card header & row title (`14pt`).
     pub const SUBHEAD: f32 = 14.0;
@@ -81,12 +90,54 @@ impl Type {
     pub const CARD_TITLE: f32 = 15.0;
     /// Modal title (`16pt`).
     pub const MODAL_TITLE: f32 = 16.0;
+    /// Sidebar brand wordmark (`17pt`).
+    pub const BRAND: f32 = 17.0;
     /// Hero protection headline (`19pt`).
     pub const HERO: f32 = 19.0;
     /// Primary numeric metric readout (`22pt`).
     pub const METRIC: f32 = 22.0;
     /// Screen top header title (`26pt`).
     pub const PAGE_TITLE: f32 = 26.0;
+}
+
+/// Paired line-height scale (`px`) tuned for mixed Latin and CJK legibility.
+pub struct Leading;
+
+impl Leading {
+    /// Caption, hint, and metadata leading (`16pt` for `11pt` text).
+    pub const CAPTION: f32 = 16.0;
+    /// Monospace code / export preview leading (`17pt` for `11pt` text).
+    pub const MONO: f32 = 17.0;
+    /// Secondary label and description leading (`18pt` for `12pt` text).
+    pub const LABEL: f32 = 18.0;
+    /// Body copy and modal intro leading (`20pt` for `13pt` text).
+    pub const BODY: f32 = 20.0;
+    /// Card header and row title leading (`20pt` for `14pt` text).
+    pub const SUBHEAD: f32 = 20.0;
+    /// Section and modal title leading (`22pt` for `15–16pt` text).
+    pub const TITLE: f32 = 22.0;
+    /// Hero protection headline leading (`24pt` for `19pt` text).
+    pub const HERO: f32 = 24.0;
+    /// Primary metric readout leading (`26pt` for `22pt` text).
+    pub const METRIC: f32 = 26.0;
+    /// Screen top header title leading (`32pt` for `26pt` text).
+    pub const PAGE_TITLE: f32 = 32.0;
+}
+
+/// Subtle letter-spacing adjustments (`px`) for micro badges and display headings.
+pub struct Tracking;
+
+impl Tracking {
+    /// Slight opening for tiny uppercase/protocol tags (`+0.25pt`).
+    pub const MICRO: f32 = 0.25;
+    /// Subtle tightening for `15–16pt` section and modal titles (`-0.15pt`).
+    pub const HEADING: f32 = -0.15;
+    /// Optical tightening for `17–19pt` brand and hero headlines (`-0.25pt`).
+    pub const HERO: f32 = -0.25;
+    /// Tight numeric display tracking for `22pt` metrics (`-0.35pt`).
+    pub const METRIC: f32 = -0.35;
+    /// Display tracking for `26pt` page titles (`-0.45pt`).
+    pub const PAGE_TITLE: f32 = -0.45;
 }
 
 /// Core neutral and semantic tokens for light (cool pearl) and
@@ -187,6 +238,15 @@ pub fn sheen_color() -> AdaptiveColor {
     AdaptiveColor::new(rgba(0xFFFFFF70), rgba(0xFFFFFF22))
 }
 
+/// Resolves an [`AdaptiveColor`] into [`Hsla`] scaled by `alpha_scale` (`0.0..=1.0`)
+/// for native `CanvasView` strokes, fills, and gradients.
+#[must_use]
+pub fn canvas_color(adaptive: AdaptiveColor, alpha_scale: f32) -> Hsla {
+    let mut resolved = color(adaptive);
+    resolved.a = (resolved.a * alpha_scale).clamp(0.0, 1.0);
+    resolved
+}
+
 /// Multi-layer diffuse shadow for floating top-center toast.
 #[must_use]
 pub fn toast_shadows() -> [BoxShadow; 2] {
@@ -270,7 +330,7 @@ impl ThemeAccent {
     }
 }
 
-/// Primary elevated card (`24px` continuous squircle corners, soft diffuse shadow, subtle edge).
+/// Primary elevated card (`24px` continuous squircle corners, quiet elevation, subtle edge).
 pub fn card() -> View {
     view()
         .rounded(px(Radius::CARD))
@@ -278,7 +338,7 @@ pub fn card() -> View {
         .bg(Palette::CARD)
         .border_1()
         .border_color(Palette::CARD_RING)
-        .shadow_sm()
+        .shadow_xs()
         .p_4()
 }
 
@@ -309,9 +369,41 @@ pub fn card_header(
         .child(
             text(title)
                 .text_size(px(Type::SUBHEAD))
+                .line_height(px(Leading::SUBHEAD))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(Palette::TEXT_PRIMARY),
         )
+}
+
+/// Orienting 8-lobe scalloped emblem (`48×48`) for primary first-use empty states.
+pub fn empty_state_emblem(icon_svg: &'static str, accent: Signal<ThemeAccent>) -> View {
+    view()
+        .relative()
+        .w(px(48.0))
+        .h(px(48.0))
+        .items_center()
+        .justify_center()
+        .child(
+            svg_inline(SCALLOP_8_BG)
+                .absolute()
+                .w(px(48.0))
+                .h(px(48.0))
+                .text_color(move || accent.get().tokens().soft),
+        )
+        .child(glyph(icon_svg, 20.0, move || accent.get().tokens().primary))
+}
+
+/// Muted squircle icon tile (`44×44`, `16pt` continuous curve) for secondary/filtered empty states.
+pub fn empty_state_muted_tile(icon_svg: &'static str) -> View {
+    view()
+        .w(px(44.0))
+        .h(px(44.0))
+        .rounded(px(Radius::TILE))
+        .border_curve(BorderCurve::Continuous)
+        .bg(Palette::TONE)
+        .items_center()
+        .justify_center()
+        .child(glyph(icon_svg, 20.0, Palette::TEXT_SECONDARY))
 }
 
 /// Centered max-width scrollable page body with responsive gutters and generous section rhythm.
@@ -319,9 +411,17 @@ pub fn page_scroll_body(max_width: f32, content: impl IntoElement) -> impl IntoE
     view()
         .w_full()
         .items_center()
-        .px(move || if is_wide_layout() { px(24.0) } else { px(16.0) })
-        .pt_2()
-        .pb(move || if is_wide_layout() { px(28.0) } else { px(20.0) })
+        .px(move || px(gutter_px()))
+        .pt(move || if is_compact_height() { px(4.0) } else { px(8.0) })
+        .pb(move || {
+            if is_compact_height() {
+                px(16.0)
+            } else if is_wide_layout() {
+                px(28.0)
+            } else {
+                px(20.0)
+            }
+        })
         .child(
             view()
                 .w_full()
@@ -333,9 +433,10 @@ pub fn page_scroll_body(max_width: f32, content: impl IntoElement) -> impl IntoE
 
 /// Clean Settings / screen group heading sitting directly on the page canvas.
 pub fn section_heading(title: impl IntoReactive<SharedString>) -> impl IntoElement {
-    view().px_1().pt_1().child(
+    view().px_1().pt_2().child(
         text(title)
             .text_size(px(Type::LABEL))
+            .line_height(px(Leading::LABEL))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(Palette::TEXT_SECONDARY),
     )
@@ -360,7 +461,9 @@ pub fn badge(
             text(label)
                 .truncate()
                 .text_size(px(Type::CAPTION))
+                .line_height(px(Leading::CAPTION))
                 .font_weight(FontWeight::SEMIBOLD)
+                .tabular_nums()
                 .text_color(fg)
                 .transition_colors()
                 .duration(DURATION_STATE_MS),
@@ -368,8 +471,8 @@ pub fn badge(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_pill_button<B>(
-    icon: Option<(&'static str, B)>,
+fn build_pill_button<I, B>(
+    icon: Option<(I, B)>,
     title: impl IntoReactive<SharedString>,
     accessibility_label: impl Into<SharedString>,
     primary: bool,
@@ -377,6 +480,7 @@ fn build_pill_button<B>(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement
 where
+    I: Fn() -> &'static str + 'static,
     B: Fn() -> bool + Copy + 'static,
 {
     let has_icon = icon.is_some();
@@ -386,7 +490,7 @@ where
         .cursor_pointer()
         .flex_shrink_0()
         .min_h(px(36.0))
-        .hit_slop(EdgeInsets::all(px(4.0)))
+        .hit_slop(EdgeInsets::all(px(6.0)))
         .py_2()
         .rounded_full()
         .bg(move || {
@@ -423,14 +527,14 @@ where
                 .ring_offset(px(2.0))
         });
 
-    if let Some((icon_svg, busy)) = icon {
+    if let Some((icon_fn, busy)) = icon {
         btn = btn
             .busy(busy)
             .flex_row()
             .gap_1()
             .px_3()
             .child(
-                glyph(icon_svg, 14.0, move || {
+                glyph_reactive(icon_fn, 14.0, move || {
                     if primary {
                         accent.get().tokens().on_primary
                     } else {
@@ -443,10 +547,11 @@ where
         btn = btn.px_4();
     }
 
-    let font_size = if has_icon { Type::LABEL } else { Type::BODY };
+    let _ = has_icon;
     btn.child(
         text(title)
-            .text_size(px(font_size))
+            .text_size(px(Type::BODY))
+            .line_height(px(Leading::BODY))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(move || {
                 if primary {
@@ -468,7 +573,14 @@ pub fn action_button(
     accent: Signal<ThemeAccent>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    build_pill_button::<fn() -> bool>(None, title, accessibility_label, primary, accent, on_press)
+    build_pill_button::<fn() -> &'static str, fn() -> bool>(
+        None,
+        title,
+        accessibility_label,
+        primary,
+        accent,
+        on_press,
+    )
 }
 
 /// Subtle caution/destructive secondary pill button (e.g. Reset Defaults).
@@ -484,7 +596,7 @@ pub fn danger_action_button(
         .cursor_pointer()
         .flex_shrink_0()
         .min_h(px(36.0))
-        .hit_slop(EdgeInsets::all(px(4.0)))
+        .hit_slop(EdgeInsets::all(px(6.0)))
         .px_4()
         .py_2()
         .rounded_full()
@@ -506,6 +618,7 @@ pub fn danger_action_button(
         .child(
             text(title)
                 .text_size(px(Type::BODY))
+                .line_height(px(Leading::BODY))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(Palette::BLOCKED),
         )
@@ -542,12 +655,61 @@ pub fn action_button_busy(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     build_pill_button(
-        Some((icon_svg, busy)),
+        Some((move || icon_svg, busy)),
         title,
         accessibility_label,
         primary,
         accent,
         on_press,
+    )
+}
+
+/// Copy pill button that briefly confirms in-place (`Copy -> Checkmark + Copied` for 1.4 s).
+pub fn copy_action_button(
+    title: impl Fn() -> SharedString + 'static,
+    copied_title: impl Fn() -> SharedString + 'static,
+    accessibility_label: impl Into<SharedString>,
+    primary: bool,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let copied = signal(false);
+    let timer_slot: Rc<RefCell<Option<Spawned<()>>>> = Rc::new(RefCell::new(None));
+    let timer_for_cleanup = timer_slot.clone();
+    cleanup(move || {
+        if let Some(t) = timer_for_cleanup.borrow_mut().take() {
+            t.cancel();
+        }
+    });
+
+    build_pill_button(
+        Some((
+            move || if copied.get() { ICON_CHECK } else { ICON_COPY },
+            || false,
+        )),
+        move || {
+            if copied.get() {
+                copied_title()
+            } else {
+                title()
+            }
+        },
+        accessibility_label,
+        primary,
+        accent,
+        move || {
+            on_press();
+            copied.set(true);
+            if let Some(prev) = timer_slot.borrow_mut().take() {
+                prev.cancel();
+            }
+            let clear_slot = timer_slot.clone();
+            let handle = set_timeout(Duration::from_millis(1400), move || {
+                let _ = clear_slot.borrow_mut().take();
+                copied.set(false);
+            });
+            *timer_slot.borrow_mut() = Some(handle);
+        },
     )
 }
 
@@ -565,7 +727,7 @@ pub fn pill_choice_button(
         .on_press(on_press)
         .cursor_pointer()
         .min_h(px(36.0))
-        .hit_slop(EdgeInsets::all(px(4.0)))
+        .hit_slop(EdgeInsets::all(px(6.0)))
         .flex_row()
         .items_center()
         .justify_center()
@@ -601,6 +763,7 @@ pub fn pill_choice_button(
         .child(
             text(title)
                 .text_size(px(Type::LABEL))
+                .line_height(px(Leading::LABEL))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || {
                     if selected() {
@@ -624,8 +787,8 @@ pub fn chip_button(
         .accessibility_label(Some(accessibility_label.into()))
         .on_press(on_press)
         .cursor_pointer()
-        .min_h(px(32.0))
-        .hit_slop(EdgeInsets::all(px(6.0)))
+        .min_h(px(34.0))
+        .hit_slop(EdgeInsets::all(px(7.0)))
         .px_3()
         .py_1()
         .rounded_full()
@@ -643,6 +806,7 @@ pub fn chip_button(
         .child(
             text(label)
                 .text_size(px(Type::CAPTION))
+                .line_height(px(Leading::CAPTION))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(Palette::TEXT_SECONDARY),
         )
@@ -707,9 +871,17 @@ pub fn connected_segment(
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(40.0))
-        .hit_slop(EdgeInsets::from([px(2.0), px(4.0), px(2.0), px(4.0)]))
+        .hit_slop(EdgeInsets::all(px(4.0)))
         .py_2()
-        .px(move || if is_wide_layout() { px(8.0) } else { px(6.0) })
+        .px(move || {
+            if is_wide_layout() {
+                px(8.0)
+            } else if is_ultra_narrow() {
+                px(4.0)
+            } else {
+                px(6.0)
+            }
+        })
         .border_curve(BorderCurve::Continuous)
         .rounded_tl(tl)
         .rounded_bl(bl)
@@ -761,7 +933,8 @@ pub fn connected_segment(
         .child(
             text(title)
                 .truncate()
-                .text_size(px(12.0))
+                .text_size(px(Type::LABEL))
+                .line_height(px(Leading::LABEL))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || {
                     if selected() {
@@ -790,7 +963,7 @@ pub fn toggle_switch(
         .checked(move || check_prop())
         .accessibility_label(Some(accessibility_label.into()))
         .on_change(move |val: &bool| on_change(*val))
-        .hit_slop(EdgeInsets::all(px(6.0)))
+        .hit_slop(EdgeInsets::all(px(8.0)))
         .cursor_pointer()
         .focus_visible(move |s| {
             s.rounded_full()
@@ -839,12 +1012,15 @@ pub fn toggle_row(
                 .child(
                     text(title)
                         .text_size(px(Type::SUBHEAD))
+                        .line_height(px(Leading::SUBHEAD))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(Palette::TEXT_PRIMARY),
                 )
                 .child(
                     text(subtitle)
                         .text_size(px(Type::CAPTION))
+                        .line_height(px(Leading::CAPTION))
+                        .text_pretty()
                         .text_color(Palette::TEXT_MUTED),
                 ),
         )
@@ -871,9 +1047,17 @@ pub fn modal_shell(
     footer: impl IntoElement,
 ) -> View {
     let (op, ty) = reveal_on_mount(10.0, 180.0);
-    let mut dialog = card()
+    let dialog = card()
         .w_full()
-        .max_w(px(max_width))
+        .style_with(move |s| {
+            let sa = safe_area();
+            let win = window();
+            let avail_w = (win.width.0 - sa.left.0 - sa.right.0 - 24.0).max(240.0);
+            let avail_h = (win.height.0 - sa.top.0 - sa.bottom.0 - 24.0).max(220.0);
+            let clamped_h = max_height.map_or(avail_h, |mh| mh.min(avail_h));
+            s.max_w(px(max_width.min(avail_w)))
+                .max_h(px(clamped_h))
+        })
         .gap_3()
         .bind_opacity(&op)
         .bind_translate_y(&ty)
@@ -898,6 +1082,8 @@ pub fn modal_shell(
                     view().flex_1().min_w(px(0.0)).child(
                         text(title)
                             .text_size(px(Type::MODAL_TITLE))
+                            .line_height(px(Leading::TITLE))
+                            .letter_spacing(px(Tracking::HEADING))
                             .font_weight(FontWeight::BOLD)
                             .text_color(Palette::TEXT_PRIMARY),
                     ),
@@ -905,10 +1091,6 @@ pub fn modal_shell(
         )
         .child(body)
         .child(footer);
-
-    if let Some(mh) = max_height {
-        dialog = dialog.max_h(px(mh));
-    }
 
     view()
         .test_id(test_id)
@@ -918,7 +1100,10 @@ pub fn modal_shell(
         .bg(Palette::MODAL_SCRIM)
         .items_center()
         .justify_center()
-        .p_4()
+        .pt_safe_area_plus(px(12.0))
+        .pb_safe_area_plus(px(12.0))
+        .pl_safe_area_plus(px(12.0))
+        .pr_safe_area_plus(px(12.0))
         .pointer_events(PointerEvents::Auto)
         .child(dialog)
 }
@@ -954,6 +1139,18 @@ pub fn text_input(
         .focus(|s| s.bg(Palette::CARD).border_color(Palette::BORDER))
         .text_size(px(Type::BODY))
         .text_color(move || theme().foreground)
+}
+
+/// Responsive `text_input` + `action_button` row that sits inline on normal widths and wraps
+/// cleanly on narrow screens (`< 180pt` remaining input width) instead of crushing the field.
+pub fn input_action_row(input_el: Input, action_el: impl IntoElement) -> View {
+    view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(input_el.min_w(px(180.0)))
+        .child(action_el)
 }
 
 /// Compact disclosure button used for progressive disclosure of advanced tools & settings.
@@ -1027,13 +1224,16 @@ pub fn disclosure_button(
                         .child(
                             text(title)
                                 .truncate()
-                                .text_size(px(14.0))
+                                .text_size(px(Type::SUBHEAD))
+                                .line_height(px(Leading::SUBHEAD))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(Palette::TEXT_PRIMARY),
                         )
                         .child(
                             text(subtitle)
-                                .text_size(px(11.0))
+                                .text_size(px(Type::CAPTION))
+                                .line_height(px(Leading::CAPTION))
+                                .text_pretty()
                                 .text_color(Palette::TEXT_MUTED),
                         ),
                 ),
@@ -1080,8 +1280,10 @@ pub fn inline_field_error(error: Signal<Option<String>>) -> impl IntoElement {
                 .bind_translate_y(&ty)
                 .child(
                     text(move || error.get().unwrap_or_default())
-                        .text_size(px(12.0))
+                        .text_size(px(Type::LABEL))
+                        .line_height(px(Leading::LABEL))
                         .font_weight(FontWeight::MEDIUM)
+                        .text_pretty()
                         .text_color(Palette::BLOCKED),
                 )
         },
@@ -1120,8 +1322,10 @@ pub fn card_error_banner(
                 .child(
                     view().flex_1().min_w(px(0.0)).child(
                         text(move || error.get().unwrap_or_default())
-                            .text_size(px(12.0))
+                            .text_size(px(Type::LABEL))
+                            .line_height(px(Leading::LABEL))
                             .font_weight(FontWeight::MEDIUM)
+                            .text_pretty()
                             .text_color(Palette::BLOCKED),
                     ),
                 )
@@ -1165,6 +1369,12 @@ pub fn card_error_banner(
 /// Consistent maximum content width across all desktop screens and top header.
 pub const PAGE_MAX_WIDTH: f32 = 1040.0;
 
+/// Breakpoint width (in logical points) below which phones are ultra-compact (320–379pt).
+pub const ULTRA_NARROW_BREAKPOINT: f32 = 380.0;
+
+/// Breakpoint height (in logical points) below which vertical chrome compacts (landscape phones).
+pub const COMPACT_HEIGHT_BREAKPOINT: f32 = 520.0;
+
 /// Breakpoint width (in logical points) at which AdShield transitions from the
 /// mobile Floating NavigationDock to the Desktop / Tablet Left Sidebar.
 pub const WIDE_LAYOUT_BREAKPOINT: f32 = 760.0;
@@ -1172,6 +1382,42 @@ pub const WIDE_LAYOUT_BREAKPOINT: f32 = 760.0;
 /// Breakpoint width (in logical points) at which multi-column Bento grids activate,
 /// ensuring intermediate `760–899pt` windows never starve side-by-side cards.
 pub const BENTO_LAYOUT_BREAKPOINT: f32 = 900.0;
+
+/// Returns `true` on ultra-narrow mobile screens (`< 380pt`, e.g., iPhone SE / compact Android).
+#[must_use]
+pub fn is_ultra_narrow() -> bool {
+    window().width.0 < ULTRA_NARROW_BREAKPOINT
+}
+
+/// Returns `true` when vertical viewport height is tight (`< 520pt`, e.g., landscape phone).
+#[must_use]
+pub fn is_compact_height() -> bool {
+    window().height.0 < COMPACT_HEIGHT_BREAKPOINT
+}
+
+/// Returns `true` when OS text scaling / Dynamic Type is enlarged (`>= 1.25x`).
+#[must_use]
+pub fn is_large_text() -> bool {
+    font_scale() >= 1.25
+}
+
+/// Adaptive left sidebar width (`184pt` on compact-height landscape, `208pt` otherwise).
+#[must_use]
+pub fn sidebar_width() -> f32 {
+    if is_compact_height() { 184.0 } else { 208.0 }
+}
+
+/// Adaptive horizontal page gutter (`12pt` ultra-narrow, `16pt` compact, `24pt` wide).
+#[must_use]
+pub fn gutter_px() -> f32 {
+    if is_wide_layout() {
+        24.0
+    } else if is_ultra_narrow() {
+        12.0
+    } else {
+        16.0
+    }
+}
 
 /// Returns `true` when the current NSH surface is wide enough for the desktop/tablet
 /// sidebar shell (macOS, Windows, Linux, iPad, Android tablets, Web).
