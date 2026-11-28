@@ -1103,4 +1103,20 @@ impl Lang {
             }
         }
     }
+
+    #[must_use]
+    pub const fn toggle_on_off(self, enabled: bool) -> &'static str {
+        match (self, enabled) {
+            (Self::En, true) => "ON",
+            (Self::En, false) => "OFF",
+            (Self::ZhHans, true) => "开启",
+            (Self::ZhHans, false) => "关闭",
+            (Self::ZhHant, true) => "開啟",
+            (Self::ZhHant, false) => "關閉",
+            (Self::Ja, true) => "オン",
+            (Self::Ja, false) => "オフ",
+            (Self::Ko, true) => "켜짐",
+            (Self::Ko, false) => "꺼짐",
+        }
+    }
 }

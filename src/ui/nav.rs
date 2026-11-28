@@ -19,7 +19,7 @@ use crate::{
             DURATION_FEEDBACK_MS, DURATION_STATE_MS, active_icon_pop, directional_tab_motion,
             icon_flip_on_change, live_dot_opacity,
         },
-        theme::{PAGE_MAX_WIDTH, Palette, is_wide_layout},
+        theme::{PAGE_MAX_WIDTH, Palette, Radius, Type, is_wide_layout},
     },
 };
 
@@ -116,7 +116,7 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                             .indicator_style(|s| {
                                 s.left_0()
                                     .right_0()
-                                    .rounded(px(12.0))
+                                    .rounded(px(Radius::ROW))
                                     .border_curve(BorderCurve::Continuous)
                                     .bg(Palette::CARD)
                                     .shadow_xs()
@@ -145,7 +145,7 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                                         .gap_2()
                                         .px_2()
                                         .py_2()
-                                        .rounded(px(12.0))
+                                        .rounded(px(Radius::ROW))
                                         .border_curve(BorderCurve::Continuous)
                                         .bg(AdaptiveColor::TRANSPARENT)
                                         .transition_colors()
@@ -207,7 +207,7 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                                                     language.get().resolve().tab_label(kind)
                                                 })
                                                 .truncate()
-                                                .text_size(px(13.0))
+                                                .text_size(px(Type::BODY))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(move || {
                                                     if active.get() == kind {
@@ -228,7 +228,7 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
         .child(
             // Bottom compact sidebar status card (avoids duplicating dashboard rule/block counters).
             view()
-                .rounded(px(16.0))
+                .rounded(px(Radius::TILE))
                 .border_curve(BorderCurve::Continuous)
                 .bg(Palette::CARD)
                 .border_1()
@@ -258,14 +258,14 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                         )
                         .child(
                             text(move || language.get().resolve().sidebar_status(enabled.get()))
-                                .text_size(px(12.0))
+                                .text_size(px(Type::LABEL))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(Palette::TEXT_PRIMARY),
                         ),
                 )
                 .child(
                     text(move || language.get().resolve().sidebar_hotkey(is_macos))
-                        .text_size(px(11.0))
+                        .text_size(px(Type::CAPTION))
                         .text_color(Palette::TEXT_MUTED),
                 ),
         )
@@ -314,7 +314,7 @@ pub fn top_header(ctrl: AppController) -> impl IntoElement {
                                     .page_title(active_tab.get(), is_wide_layout())
                             })
                             .truncate()
-                            .text_size(px(26.0))
+                            .text_size(px(Type::PAGE_TITLE))
                             .font_weight(FontWeight::BOLD)
                             .text_color(Palette::TEXT_PRIMARY),
                         ),
@@ -386,7 +386,7 @@ pub fn bottom_nav(ctrl: AppController) -> impl IntoElement {
 
     view().px_3().pt_1().pb_safe_area_plus(px(8.0)).child(
         view()
-            .rounded(px(28.0))
+            .rounded(px(Radius::DOCK))
             .border_curve(BorderCurve::Continuous)
             .bg(Palette::DOCK)
             .border_1()
@@ -402,7 +402,7 @@ pub fn bottom_nav(ctrl: AppController) -> impl IntoElement {
                     .indicator_style(move |s| {
                         s.top_0()
                             .bottom_0()
-                            .rounded(px(20.0))
+                            .rounded(px(Radius::DOCK_HALO))
                             .border_curve(BorderCurve::Continuous)
                             .bg(move || accent.get().tokens().soft)
                     })
@@ -430,7 +430,7 @@ pub fn bottom_nav(ctrl: AppController) -> impl IntoElement {
                                 .min_h(px(46.0))
                                 .py_1()
                                 .px_1()
-                                .rounded(px(20.0))
+                                .rounded(px(Radius::DOCK_HALO))
                                 .border_curve(BorderCurve::Continuous)
                                 .items_center()
                                 .justify_center()
@@ -474,7 +474,7 @@ pub fn bottom_nav(ctrl: AppController) -> impl IntoElement {
                                 .child(
                                     text(move || language.get().resolve().tab_label(kind))
                                         .truncate()
-                                        .text_size(px(11.0))
+                                        .text_size(px(Type::CAPTION))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(move || {
                                             if active.get() == kind {

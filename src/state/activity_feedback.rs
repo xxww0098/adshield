@@ -149,6 +149,22 @@ pub fn is_newer_semver(current: &str, candidate: &str) -> bool {
     cand > cur
 }
 
+/// Formats the secondary metadata line for an Activity query-log row (`record_type · detail · latency`).
+#[must_use]
+pub fn format_query_log_detail(entry: &QueryLogEntry, cached_suffix: &str) -> String {
+    let detail = if let Some(cname) = &entry.cname_target {
+        format!("CNAME → {cname}")
+    } else if let Some(rule) = &entry.matched_rule {
+        rule.clone()
+    } else {
+        entry.upstream_label.clone()
+    };
+    format!(
+        "{} · {detail} · {} µs{cached_suffix}",
+        entry.record_type, entry.latency_us
+    )
+}
+
 impl AppController {
     /// Registers the live desktop [`WindowRef`] when the main window content mounts.
     pub fn bind_main_window(&self, win: WindowRef) {
@@ -1005,6 +1021,40 @@ impl AppController {
                 )
                 .await;
             }));
+        }
+    }
+
+    /// Reactively classifies the OS mobile notification permission state for Settings badges.
+    #[must_use]
+    pub fn mobile_notif_permission_status(&self) -> MobileNotifStatusKind {
+        match self.notif_permission.get() {
+            NotificationPermission::Granted => MobileNotifStatusKind::Ready,
+            NotificationPermission::Denied => MobileNotifStatusKind::Denied,
+            NotificationPermission::Default | NotificationPermission::Unavailable => {
+                MobileNotifStatusKind::Pending
+            }
+        }
+    }
+
+    /// Reactively classifies the combined lock-screen status readiness (permission + toggle).
+    #[must_use]
+    pub fn lockscreen_notif_guide_status(&self) -> MobileNotifStatusKind {
+        match (self.notif_permission.get(), self.show_status_notification.get()) {
+            (NotificationPermission::Granted, true) => MobileNotifStatusKind::Ready,
+            (NotificationPermission::Denied, _) => MobileNotifStatusKind::Denied,
+            _ => MobileNotifStatusKind::Pending,
+        }
+    }
+
+    /// Synchronizes lock-screen status immediately if already granted & enabled, or requests permission.
+    pub fn trigger_lockscreen_status_action(&self) {
+        if self.notif_permission.get_untracked() == NotificationPermission::Granted
+            && self.show_status_notification.get_untracked()
+        {
+            self.sync_mobile_status_notification(true);
+            self.show_status_toast(self.lang_untracked().toast_status_notif_enabled());
+        } else {
+            self.request_mobile_notification_permission();
         }
     }
 

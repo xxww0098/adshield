@@ -9,8 +9,10 @@ use std::{
 };
 
 use adshield_dns::{
-    BlockMode, CacheStats, DnsResolver, DomainHitCount, DomainInspection, NetworkUpstream,
-    QueryLogEntry, QueryOutcome, ResolverConfig, TrafficStats, UPSTREAM_PRESETS,
+    CacheStats, DnsResolver, DomainInspection, NetworkUpstream, ResolverConfig, TrafficStats,
+};
+pub use adshield_dns::{
+    BlockMode, DomainHitCount, QueryLogEntry, QueryOutcome, UPSTREAM_PRESETS, UpstreamPreset,
     upstream_preset_by_id,
 };
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -21,12 +23,16 @@ use adshield_tls::{
 };
 use adshield_filter::{
     Decision, DnsRecordType, EngineStats, FetchCandidate, FilterEngine, FilterEngineBuilder,
-    GithubMirrorMode, IosDnsProfileConfig, IosDnsProtocol, ParseLineResult, SAFARI_MAX_RULES,
-    SmartChannelRanker, export_ios_mobileconfig, export_safari_content_blocker_json,
-    is_github_subscription_url, normalize_custom_mirror_prefix, normalize_domain, parse_rule_line,
+    IosDnsProfileConfig, IosDnsProtocol, ParseLineResult, SAFARI_MAX_RULES, SmartChannelRanker,
+    export_ios_mobileconfig, export_safari_content_blocker_json, is_github_subscription_url,
+    normalize_custom_mirror_prefix, normalize_domain, parse_rule_line,
     resolve_subscription_fetch_urls,
 };
-pub use adshield_filter::{MAX_SUBSCRIPTION_PAYLOAD_BYTES, validate_subscription_payload};
+pub use adshield_filter::{
+    GithubMirrorMode, MAX_SUBSCRIPTION_PAYLOAD_BYTES, RecommendedListEntry,
+    validate_subscription_payload,
+};
+pub use adshield_proto::FilteredAppEntry;
 use std::time::Duration;
 
 use nsh_base::{
@@ -62,11 +68,12 @@ mod settings;
     not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
 ))]
 pub use self::activity_feedback::{is_newer_semver, parse_github_release_version};
-pub use self::activity_feedback::has_packaged_updater;
+pub use self::activity_feedback::{format_query_log_detail, has_packaged_updater};
 use self::activity_feedback::status_toast_duration_ms;
 pub use self::filters::{
-    build_local_import_metadata, derive_subscription_name_from_url, display_url_without_query,
-    domain_matches_important_rule, format_user_rule_input, validate_custom_subscription_url,
+    build_local_import_metadata, classify_custom_rule, derive_subscription_name_from_url,
+    display_url_without_query, domain_matches_important_rule, format_user_rule_input,
+    validate_custom_subscription_url,
 };
 use self::filters::{build_subscription_rows, compile_engine};
 pub use self::persistence::parse_persisted_state;
@@ -182,6 +189,22 @@ pub enum CustomRuleMode {
     Block,
     /// Wrap bare domains as `@@||domain^`.
     Allow,
+}
+
+/// Visual classification of an existing user custom rule for filter list badges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CustomRuleKind {
+    Cosmetic,
+    Allow,
+    Block,
+}
+
+/// Tri-state permission/readiness indicator for mobile status notifications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MobileNotifStatusKind {
+    Ready,
+    Denied,
+    Pending,
 }
 
 /// Export format selectable on the Filters -> Export screen.
@@ -409,6 +432,14 @@ pub struct SubscriptionRow {
     /// Active GitHub mirror/CDN channel used for the latest live sync (e.g.
     /// `"ghfast.top"` or `"fastly.jsdelivr.net"`), or `None` when synced direct / imported locally.
     pub synced_via: Option<String>,
+}
+
+impl SubscriptionRow {
+    /// Returns `true` when this subscription originates from a local imported file (`local://...`).
+    #[must_use]
+    pub fn is_local_import(&self) -> bool {
+        self.url.starts_with("local://")
+    }
 }
 
 /// Serializable snapshot stored in `nsh_core::storage::Storage`.
@@ -1329,6 +1360,12 @@ impl AppController {
     #[must_use]
     pub fn runtime_tier(&self) -> adshield_proto::RuntimeTier {
         self.control_plane.borrow().tier()
+    }
+
+    /// Returns `true` when the active control-plane tier is signed macOS Tier 1 System Extension.
+    #[must_use]
+    pub fn is_tier1_netext(&self) -> bool {
+        self.runtime_tier() == adshield_proto::RuntimeTier::MacOsNetExt
     }
 
     /// Snapshots the live reactive controller state into the unified [`adshield_proto::ServiceConfig`]

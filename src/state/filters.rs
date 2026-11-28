@@ -539,6 +539,22 @@ pub fn domain_matches_important_rule(engine: &FilterEngine, normalized_domain: &
     })
 }
 
+/// Classifies a custom user rule string for UI badge styling (`Cosmetic`, `Allow`, or `Block`).
+#[must_use]
+pub fn classify_custom_rule(raw: &str) -> CustomRuleKind {
+    if raw.contains("##") || raw.contains("#@#") {
+        return CustomRuleKind::Cosmetic;
+    }
+    let b = raw.as_bytes();
+    let has_direct_suffix = b.len() >= 7 && raw[b.len() - 7..].eq_ignore_ascii_case(",direct");
+    let has_allow_suffix = b.len() >= 6 && raw[b.len() - 6..].eq_ignore_ascii_case(",allow");
+    if raw.starts_with("@@") || has_direct_suffix || has_allow_suffix {
+        CustomRuleKind::Allow
+    } else {
+        CustomRuleKind::Block
+    }
+}
+
 /// Normalizes and validates user input from the Custom Rules text field into a valid rule string.
 #[must_use]
 pub fn format_user_rule_input(raw: &str, mode: CustomRuleMode) -> Option<String> {
@@ -570,6 +586,19 @@ pub fn format_user_rule_input(raw: &str, mode: CustomRuleMode) -> Option<String>
 }
 
 impl AppController {
+    /// Returns curated open-source filter catalog entries applicable to the current platform.
+    #[must_use]
+    pub fn recommended_catalog_entries(&self) -> Vec<&'static RecommendedListEntry> {
+        let is_desktop = self.platform.is_desktop;
+        adshield_filter::RECOMMENDED_LIST_CATALOG
+            .iter()
+            .filter(|entry| {
+                is_desktop
+                    || entry.scope == adshield_filter::RecommendedPlatformScope::AllPlatforms
+            })
+            .collect()
+    }
+
     /// Toggles a filter list subscription on or off and recompiles the engine atomically.
     pub fn toggle_subscription(&self, list_id: &str) {
         let mut rows = self.subscriptions.get_untracked();

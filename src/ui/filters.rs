@@ -1,22 +1,23 @@
 //! Filters tab: user-provided HTTPS filter source URLs, local rule file imports,
 //! custom user rules, and Safari Content Blocker JSON / Apple `.mobileconfig` DNS exporters.
 
-use nsh_base::{button, tab, tabs};
+use nsh_base::{tab, tabs};
 use nsh_core::{geometry::Axis, prelude::*};
 
 use crate::{
-    state::{AppController, CustomRuleMode, ExportFormat, FilterSubTab, SubscriptionRow},
+    state::{
+        AppController, CustomRuleKind, CustomRuleMode, ExportFormat, FilterSubTab,
+        RecommendedListEntry, SubscriptionRow, classify_custom_rule,
+    },
     ui::{
         icons::{ICON_COPY, ICON_GLOBE, ICON_REFRESH, ICON_SLIDERS, NAV_FILTERS, glyph},
-        motion::{
-            DURATION_FEEDBACK_MS, DURATION_STATE_MS, directional_tab_motion, reveal_on_mount,
-            sync_spin_animation,
-        },
+        motion::{DURATION_FEEDBACK_MS, DURATION_STATE_MS, directional_tab_motion, reveal_on_mount},
         theme::{
-            PAGE_MAX_WIDTH, Palette, SegmentPos, Space, action_button, badge, card,
-            card_error_banner, card_header, connected_segment, disclosure_button, format_count,
-            icon_action_button, inline_field_error, is_bento_layout, is_wide_layout,
-            page_scroll_body, text_input, toggle_switch, tone_tile,
+            PAGE_MAX_WIDTH, Palette, Radius, SegmentPos, Space, Type, action_button,
+            action_button_busy, badge, card, card_error_banner, card_header, connected_segment,
+            disclosure_button, format_count, icon_action_button, inline_field_error,
+            is_bento_layout, is_wide_layout, page_scroll_body, text_input, toggle_switch,
+            tone_tile,
         },
     },
 };
@@ -136,7 +137,7 @@ fn subtab_bar(ctrl: AppController) -> impl IntoElement {
                                 .child(
                                     text(move || language.get().resolve().filter_subtab(kind))
                                         .truncate()
-                                        .text_size(px(12.0))
+                                        .text_size(px(Type::LABEL))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(move || {
                                             if active.get() == kind {
@@ -189,7 +190,7 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                                 let total = subs.get().len();
                                 language.get().resolve().fmt_lists_active(enabled, total)
                             })
-                            .text_size(px(15.0))
+                            .text_size(px(Type::CARD_TITLE))
                             .font_weight(FontWeight::BOLD)
                             .tabular_nums()
                             .text_color(Palette::TEXT_PRIMARY),
@@ -203,58 +204,24 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                                     .resolve()
                                     .fmt_lists_ready_subtitle(&total, dns_rules > 0)
                             })
-                            .text_size(px(12.0))
+                            .text_size(px(Type::LABEL))
                             .tabular_nums()
                             .text_color(Palette::TEXT_MUTED),
                         ),
                 )
-                .child(
-                    button()
-                        .busy(move || refreshing.get())
-                        .accessibility_label(Some("Refresh Filter Lists".into()))
-                        .on_press(move || refresh_ctrl.refresh_subscriptions())
-                        .cursor_pointer()
-                        .flex_shrink_0()
-                        .min_h(px(36.0))
-                        .hit_slop(EdgeInsets::all(px(4.0)))
-                        .flex_row()
-                        .gap_1()
-                        .px_3()
-                        .py_2()
-                        .rounded_full()
-                        .bg(move || accent.get().tokens().primary)
-                        .border_1()
-                        .border_color(AdaptiveColor::TRANSPARENT)
-                        .items_center()
-                        .justify_center()
-                        .transition()
-                        .duration(DURATION_FEEDBACK_MS)
-                        .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                        .hover(|s| s.opacity(0.92))
-                        .active(|s| s.scale(0.97).opacity(0.82))
-                        .focus_visible(move |s| {
-                            s.ring(px(2.0))
-                                .ring_color(move || accent.get().tokens().primary)
-                                .ring_offset(px(2.0))
-                        })
-                        .child(
-                            glyph(ICON_REFRESH, 14.0, move || accent.get().tokens().on_primary)
-                                .style_when(
-                                    move || refreshing.get(),
-                                    |s| s.animation(sync_spin_animation()),
-                                ),
+                .child(action_button_busy(
+                    ICON_REFRESH,
+                    move || {
+                        SharedString::from(
+                            language.get().resolve().btn_refresh_lists(refreshing.get()),
                         )
-                        .child(
-                            text(move || {
-                                SharedString::from(
-                                    language.get().resolve().btn_refresh_lists(refreshing.get()),
-                                )
-                            })
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || accent.get().tokens().on_primary),
-                        ),
-                ),
+                    },
+                    "Refresh Filter Lists",
+                    true,
+                    move || refreshing.get(),
+                    accent,
+                    move || refresh_ctrl.refresh_subscriptions(),
+                )),
         )
         // Primary BYOL card: Add Filter Source URL (`https://...`) immediately visible up front.
         .child(
@@ -284,7 +251,7 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                         .gap_1()
                         .child(
                             text(move || language.get().resolve().sub_url_label())
-                                .text_size(px(11.0))
+                                .text_size(px(Type::CAPTION))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(Palette::TEXT_SECONDARY),
                         )
@@ -300,7 +267,7 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                         .gap_1()
                         .child(
                             text(move || language.get().resolve().sub_name_label())
-                                .text_size(px(11.0))
+                                .text_size(px(Type::CAPTION))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(Palette::TEXT_SECONDARY),
                         )
@@ -348,7 +315,7 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                         view()
                             .w(px(40.0))
                             .h(px(40.0))
-                            .rounded(px(14.0))
+                            .rounded(px(Radius::INPUT))
                             .border_curve(BorderCurve::Continuous)
                             .bg(move || accent.get().tokens().soft)
                             .items_center()
@@ -364,13 +331,13 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                             .max_w(px(460.0))
                             .child(
                                 text(move || language.get().resolve().filters_empty_title())
-                                    .text_size(px(15.0))
+                                    .text_size(px(Type::CARD_TITLE))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(Palette::TEXT_PRIMARY),
                             )
                             .child(
                                 text(move || language.get().resolve().filters_empty_desc())
-                                    .text_size(px(12.0))
+                                    .text_size(px(Type::LABEL))
                                     .text_color(Palette::TEXT_MUTED),
                             ),
                     )
@@ -488,17 +455,8 @@ fn recommended_catalog_card(ctrl: AppController) -> impl IntoElement {
     let subs = ctrl.subscriptions;
     let accent = ctrl.accent;
     let language = ctrl.language;
-    let is_desktop = ctrl.platform.is_desktop;
     let starter_ctrl = ctrl.clone();
-
-    let entries: Vec<&'static adshield_filter::RecommendedListEntry> =
-        adshield_filter::RECOMMENDED_LIST_CATALOG
-            .iter()
-            .filter(|entry| {
-                is_desktop
-                    || entry.scope == adshield_filter::RecommendedPlatformScope::AllPlatforms
-            })
-            .collect();
+    let entries: Vec<&'static RecommendedListEntry> = ctrl.recommended_catalog_entries();
 
     card()
         .test_id("recommended-catalog-card")
@@ -523,7 +481,7 @@ fn recommended_catalog_card(ctrl: AppController) -> impl IntoElement {
         )
         .child(
             text(move || language.get().resolve().recommended_catalog_desc())
-                .text_size(px(12.0))
+                .text_size(px(Type::LABEL))
                 .text_color(Palette::TEXT_MUTED),
         )
         .child(view().gap_2().children(entries.into_iter().map(move |entry| {
@@ -554,7 +512,7 @@ fn recommended_catalog_card(ctrl: AppController) -> impl IntoElement {
                                 .gap_1()
                                 .child(
                                     text(entry_name)
-                                        .text_size(px(13.0))
+                                        .text_size(px(Type::BODY))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(Palette::TEXT_PRIMARY),
                                 )
@@ -569,7 +527,7 @@ fn recommended_catalog_card(ctrl: AppController) -> impl IntoElement {
                             text(move || {
                                 language.get().resolve().recommended_entry_summary(entry)
                             })
-                            .text_size(px(11.0))
+                            .text_size(px(Type::CAPTION))
                             .text_color(Palette::TEXT_MUTED),
                         ),
                 )
@@ -637,7 +595,7 @@ fn subscription_tile(
                                     view().flex_1().min_w(px(0.0)).child(
                                         text(move || get_row().name)
                                         .truncate()
-                                        .text_size(px(14.0))
+                                        .text_size(px(Type::SUBHEAD))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(Palette::TEXT_PRIMARY),
                                     ),
@@ -658,7 +616,7 @@ fn subscription_tile(
                         )
                         .child(
                             text(move || get_row().description)
-                            .text_size(px(12.0))
+                            .text_size(px(Type::LABEL))
                             .text_color(Palette::TEXT_MUTED),
                         ),
                 )
@@ -706,16 +664,15 @@ fn subscription_tile(
                                 text(move || {
                                     let r = get_row();
                                     let count = format_count(r.rule_count);
-                                    let is_local = r.url.starts_with("local://");
                                     language.get().resolve().fmt_sub_rule_count(
                                         &count,
                                         r.synced_live,
-                                        is_local,
+                                        r.is_local_import(),
                                         r.synced_via.as_deref(),
                                     )
                                 })
                                 .truncate()
-                                .text_size(px(11.0))
+                                .text_size(px(Type::CAPTION))
                                 .tabular_nums()
                                 .text_color(Palette::TEXT_MUTED),
                             ),
@@ -807,7 +764,7 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
                 .child(inline_field_error(ctrl.custom_rule_input_error))
                 .child(
                     text(move || language.get().resolve().custom_rule_syntax_hint())
-                        .text_size(px(11.0))
+                        .text_size(px(Type::CAPTION))
                         .text_color(Palette::TEXT_MUTED),
                 ),
         )
@@ -822,7 +779,7 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
                     .bind_translate_y(&ty)
                     .child(
                         text(move || language.get().resolve().custom_rules_empty())
-                            .text_size(px(13.0))
+                            .text_size(px(Type::BODY))
                             .text_color(Palette::TEXT_MUTED),
                     )
             },
@@ -859,18 +816,11 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
                         move |rule_sig, _| {
                             let del_ctrl = row_ctrl.clone();
                             let raw_rule = rule_sig.get_untracked();
-                            let upper = raw_rule.to_ascii_uppercase();
-                            let is_cosmetic = raw_rule.contains("##") || raw_rule.contains("#@#");
-                            let is_allow = !is_cosmetic
-                                && (raw_rule.starts_with("@@")
-                                    || upper.ends_with(",DIRECT")
-                                    || upper.ends_with(",ALLOW"));
-                            let (badge_fg, badge_bg) = if is_cosmetic {
-                                (Palette::AMBER, Palette::AMBER_SOFT)
-                            } else if is_allow {
-                                (Palette::ALLOWED, Palette::ALLOWED_SOFT)
-                            } else {
-                                (Palette::BLOCKED, Palette::BLOCKED_SOFT)
+                            let kind = classify_custom_rule(&raw_rule);
+                            let (badge_fg, badge_bg) = match kind {
+                                CustomRuleKind::Cosmetic => (Palette::AMBER, Palette::AMBER_SOFT),
+                                CustomRuleKind::Allow => (Palette::ALLOWED, Palette::ALLOWED_SOFT),
+                                CustomRuleKind::Block => (Palette::BLOCKED, Palette::BLOCKED_SOFT),
                             };
 
                             tone_tile()
@@ -888,12 +838,12 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
                                         .child(badge(
                                             move || {
                                                 let lang = language.get().resolve();
-                                                SharedString::from(if is_cosmetic {
-                                                    lang.rule_badge_cosmetic()
-                                                } else if is_allow {
-                                                    lang.rule_badge_allow()
-                                                } else {
-                                                    lang.rule_badge_block()
+                                                SharedString::from(match kind {
+                                                    CustomRuleKind::Cosmetic => {
+                                                        lang.rule_badge_cosmetic()
+                                                    }
+                                                    CustomRuleKind::Allow => lang.rule_badge_allow(),
+                                                    CustomRuleKind::Block => lang.rule_badge_block(),
                                                 })
                                             },
                                             badge_fg,
@@ -903,7 +853,7 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
                                             view().flex_1().min_w(px(0.0)).child(
                                                 text(move || rule_sig.get())
                                                     .truncate()
-                                                    .text_size(px(13.0))
+                                                    .text_size(px(Type::BODY))
                                                     .text_color(Palette::TEXT_PRIMARY),
                                             ),
                                         ),
@@ -957,7 +907,7 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                         }))
                         .child(
                             text(move || language.get().resolve().export_desc())
-                                .text_size(px(11.0))
+                                .text_size(px(Type::CAPTION))
                                 .text_color(Palette::TEXT_MUTED),
                         ),
                 )
@@ -1000,7 +950,7 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                                         .resolve()
                                         .fmt_export_size(lines, text_val.len())
                                 })
-                                .text_size(px(12.0))
+                                .text_size(px(Type::LABEL))
                                 .tabular_nums()
                                 .text_color(Palette::TEXT_MUTED),
                             ),
@@ -1083,7 +1033,7 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                             .bind_translate_y(&ty)
                             .child(
                                 text(move || language.get().resolve().generated_preview_title())
-                                    .text_size(px(13.0))
+                                    .text_size(px(Type::BODY))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(Palette::TEXT_PRIMARY),
                             )
@@ -1105,7 +1055,7 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                                                     preview
                                                 }
                                             })
-                                            .text_size(px(11.0))
+                                            .text_size(px(Type::CAPTION))
                                             .text_color(Palette::TEXT_PRIMARY),
                                         ),
                                     ),

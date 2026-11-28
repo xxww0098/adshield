@@ -5,10 +5,10 @@
 //! 4. Collapsible `Rule test & diagnostics` disclosure drawer (collapsed by default)
 
 use nsh_base::button;
-use nsh_core::{notifications::NotificationPermission, prelude::*};
+use nsh_core::prelude::*;
 
 use crate::{
-    state::{AppController, AppTab, ExportFormat, FilterSubTab},
+    state::{AppController, AppTab, ExportFormat, FilterSubTab, MobileNotifStatusKind, QueryLogEntry},
     ui::{
         icons::{
             ICON_ARROW_DOWN, ICON_ARROW_UP, ICON_BELL, ICON_CHECK, ICON_GAUGE, ICON_PULSE,
@@ -16,13 +16,13 @@ use crate::{
             WAVE_CURVE_SOFT, glyph, glyph_reactive, svg_inline,
         },
         motion::{
-            DURATION_FEEDBACK_MS, DURATION_STATE_MS, HeroShieldMotion, live_dot_opacity,
-            pulse_on_change, reveal_on_mount,
+            DURATION_STATE_MS, HeroShieldMotion, live_dot_opacity, pulse_on_change, reveal_on_mount,
         },
         theme::{
-            PAGE_MAX_WIDTH, Palette, Space, action_button, badge, card, card_error_banner,
-            card_header, disclosure_button, format_bytes, format_count, inline_field_error,
-            is_bento_layout, is_wide_layout, page_scroll_body, text_input, tone_tile,
+            PAGE_MAX_WIDTH, Palette, Radius, Space, Type, action_button, badge, card,
+            card_error_banner, card_header, chip_button, disclosure_button, format_bytes,
+            format_count, inline_field_error, is_bento_layout, is_wide_layout, page_scroll_body,
+            text_input, tone_tile,
         },
     },
 };
@@ -134,7 +134,7 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
                             .px_4()
                             .child(
                                 text(move || language.get().resolve().recent_queries_empty())
-                                    .text_size(px(12.0))
+                                    .text_size(px(Type::LABEL))
                                     .text_color(Palette::TEXT_MUTED),
                             )
                     },
@@ -144,7 +144,7 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
                     move || {
                         scroll().flex_1().child(view().gap(px(6.0)).child(each(
                             move || logs.get().into_iter().take(8).collect::<Vec<_>>(),
-                            |entry: &adshield_dns::QueryLogEntry| entry.id,
+                            |entry: &QueryLogEntry| entry.id,
                             move |entry_sig, _| {
                                 let initial = entry_sig.get_untracked();
                                 let (fg, bg) = if initial.outcome.is_blocked() {
@@ -159,7 +159,7 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
                                     .gap_2()
                                     .px_3()
                                     .py_2()
-                                    .rounded(px(12.0))
+                                    .rounded(px(Radius::ROW))
                                     .border_curve(BorderCurve::Continuous)
                                     .bg(Palette::TONE)
                                     .child(
@@ -181,7 +181,7 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
                                                 view().flex_1().min_w(px(0.0)).child(
                                                     text(move || entry_sig.get().domain)
                                                         .truncate()
-                                                        .text_size(px(12.0))
+                                                        .text_size(px(Type::LABEL))
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .text_color(Palette::TEXT_PRIMARY),
                                                 ),
@@ -201,7 +201,7 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
                                                         e.record_type, e.latency_us
                                                     )
                                                 })
-                                                .text_size(px(11.0))
+                                                .text_size(px(Type::CAPTION))
                                                 .tabular_nums()
                                                 .text_color(Palette::TEXT_MUTED),
                                             )
@@ -241,7 +241,7 @@ fn hero_status_card(ctrl: AppController) -> View {
 
     view()
         .test_id("hero-status-card")
-        .rounded(px(24.0))
+        .rounded(px(Radius::CARD))
         .border_curve(BorderCurve::Continuous)
         .bg(Palette::CARD)
         .border_1()
@@ -270,7 +270,7 @@ fn hero_status_card(ctrl: AppController) -> View {
                                 .child(glyph(ICON_PULSE, 15.0, Palette::TEXT_SECONDARY))
                                 .child(
                                     text(move || language.get().resolve().status_card_title())
-                                        .text_size(px(13.0))
+                                        .text_size(px(Type::BODY))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(Palette::TEXT_PRIMARY),
                                 )
@@ -312,7 +312,7 @@ fn hero_status_card(ctrl: AppController) -> View {
                                             text(move || {
                                                 language.get().resolve().status_pill(enabled.get())
                                             })
-                                            .text_size(px(11.0))
+                                            .text_size(px(Type::CAPTION))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(move || {
                                                 if enabled.get() {
@@ -335,7 +335,7 @@ fn hero_status_card(ctrl: AppController) -> View {
                                         language.get().resolve().protection_headline(enabled.get())
                                     })
                                     .truncate()
-                                    .text_size(px(19.0))
+                                    .text_size(px(Type::HERO))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(Palette::TEXT_PRIMARY),
                                 )
@@ -344,7 +344,7 @@ fn hero_status_card(ctrl: AppController) -> View {
                                         language.get().resolve().hero_subtitle(enabled.get())
                                     })
                                     .truncate()
-                                    .text_size(px(12.0))
+                                    .text_size(px(Type::LABEL))
                                     .text_color(Palette::TEXT_MUTED),
                                 ),
                         )
@@ -363,14 +363,14 @@ fn hero_status_card(ctrl: AppController) -> View {
                                             text(move || {
                                                 language.get().resolve().active_rules_label()
                                             })
-                                            .text_size(px(11.0))
+                                            .text_size(px(Type::CAPTION))
                                             .text_color(Palette::TEXT_MUTED),
                                         )
                                         .child(
                                             text(move || {
                                                 format_count(engine.get().total_dns_rules())
                                             })
-                                            .text_size(px(13.0))
+                                            .text_size(px(Type::BODY))
                                             .font_weight(FontWeight::BOLD)
                                             .tabular_nums()
                                             .text_color(Palette::TEXT_PRIMARY),
@@ -421,8 +421,8 @@ fn hero_status_card(ctrl: AppController) -> View {
                         .transition_colors()
                         .duration(240.0)
                         .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                        .rounded_tl(px(40.0))
-                        .rounded_bl(px(40.0))
+                        .rounded_tl(px(Radius::HERO_BAY))
+                        .rounded_bl(px(Radius::HERO_BAY))
                         .border_curve(BorderCurve::Continuous)
                         .items_center()
                         .justify_center()
@@ -506,7 +506,7 @@ fn hero_status_card(ctrl: AppController) -> View {
                                                 if enabled.get() {
                                                     accent.get().tokens().on_primary
                                                 } else {
-                                                    AdaptiveColor::rgb(0xFFFFFF, 0xFFFFFF)
+                                                    Palette::ON_NEUTRAL
                                                 }
                                             },
                                         )),
@@ -517,7 +517,7 @@ fn hero_status_card(ctrl: AppController) -> View {
                                 language.get().resolve().hero_toggle_action(enabled.get())
                             })
                             .truncate()
-                            .text_size(px(11.0))
+                            .text_size(px(Type::CAPTION))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(move || {
                                 if enabled.get() {
@@ -591,7 +591,7 @@ fn activity_wave_card(ctrl: AppController) -> View {
                     view()
                         .flex_1()
                         .min_w(px(0.0))
-                        .rounded(px(18.0))
+                        .rounded(px(Radius::SUBCARD))
                         .border_curve(BorderCurve::Continuous)
                         .bg(Palette::TONE)
                         .overflow_hidden()
@@ -610,7 +610,7 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                         .child(glyph(ICON_ARROW_UP, 13.0, Palette::TEXT_MUTED))
                                         .child(
                                             text(move || language.get().resolve().metric_blocked())
-                                                .text_size(px(12.0))
+                                                .text_size(px(Type::LABEL))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(Palette::TEXT_SECONDARY),
                                         ),
@@ -624,7 +624,7 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                         .bind_opacity(&blocked_op)
                                         .child(
                                             text(move || traffic.get().blocked_queries.to_string())
-                                                .text_size(px(22.0))
+                                                .text_size(px(Type::METRIC))
                                                 .font_weight(FontWeight::BOLD)
                                                 .tabular_nums()
                                                 .text_color(Palette::TEXT_PRIMARY),
@@ -633,7 +633,7 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                             text(move || {
                                                 language.get().resolve().metric_reqs_unit()
                                             })
-                                            .text_size(px(11.0))
+                                            .text_size(px(Type::CAPTION))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(Palette::TEXT_MUTED),
                                         ),
@@ -646,7 +646,7 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                             .resolve()
                                             .fmt_block_rate(t.block_rate_percent(), t.total_queries)
                                     })
-                                    .text_size(px(11.0))
+                                    .text_size(px(Type::CAPTION))
                                     .tabular_nums()
                                     .text_color(Palette::TEXT_MUTED),
                                 ),
@@ -663,7 +663,7 @@ fn activity_wave_card(ctrl: AppController) -> View {
                     view()
                         .flex_1()
                         .min_w(px(0.0))
-                        .rounded(px(18.0))
+                        .rounded(px(Radius::SUBCARD))
                         .border_curve(BorderCurve::Continuous)
                         .bg(Palette::TONE)
                         .overflow_hidden()
@@ -686,7 +686,7 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                             text(move || {
                                                 language.get().resolve().metric_data_saved()
                                             })
-                                            .text_size(px(12.0))
+                                            .text_size(px(Type::LABEL))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(Palette::TEXT_SECONDARY),
                                         ),
@@ -699,7 +699,7 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                             text(move || {
                                                 format_bytes(traffic.get().estimated_bytes_saved)
                                             })
-                                            .text_size(px(22.0))
+                                            .text_size(px(Type::METRIC))
                                             .font_weight(FontWeight::BOLD)
                                             .tabular_nums()
                                             .text_color(Palette::TEXT_PRIMARY),
@@ -712,7 +712,7 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                             .resolve()
                                             .data_saved_hint(traffic.get().blocked_queries)
                                     })
-                                    .text_size(px(11.0))
+                                    .text_size(px(Type::CAPTION))
                                     .text_color(Palette::TEXT_MUTED),
                                 ),
                         )
@@ -800,7 +800,7 @@ fn protection_overview_card(ctrl: AppController) -> View {
                                 lang.simple_platform_note(platform_os).to_owned()
                             }
                         })
-                        .text_size(px(12.0))
+                        .text_size(px(Type::LABEL))
                         .text_color(Palette::TEXT_SECONDARY),
                     ),
                 )
@@ -820,7 +820,7 @@ fn protection_overview_card(ctrl: AppController) -> View {
                             .gap_2()
                             .px_3()
                             .py_2()
-                            .rounded(px(14.0))
+                            .rounded(px(Radius::INPUT))
                             .border_curve(BorderCurve::Continuous)
                             .bg(move || accent.get().tokens().soft)
                             .child(
@@ -832,7 +832,7 @@ fn protection_overview_card(ctrl: AppController) -> View {
                                         text(move || {
                                             language.get().resolve().protection_no_rules_title()
                                         })
-                                        .text_size(px(12.0))
+                                        .text_size(px(Type::LABEL))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(move || accent.get().tokens().primary),
                                     )
@@ -840,7 +840,7 @@ fn protection_overview_card(ctrl: AppController) -> View {
                                         text(move || {
                                             language.get().resolve().protection_no_rules_desc()
                                         })
-                                        .text_size(px(11.0))
+                                        .text_size(px(Type::CAPTION))
                                         .text_color(Palette::TEXT_SECONDARY),
                                     ),
                             )
@@ -925,7 +925,7 @@ fn shield_pillar_row(
         .gap_2()
         .px_3()
         .py_2()
-        .rounded(px(12.0))
+        .rounded(px(Radius::ROW))
         .border_curve(BorderCurve::Continuous)
         .bg(move || {
             if active() {
@@ -954,7 +954,7 @@ fn shield_pillar_row(
                     view().flex_1().min_w(px(0.0)).child(
                         text(label)
                             .truncate()
-                            .text_size(px(12.0))
+                            .text_size(px(Type::LABEL))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(move || {
                                 if active() {
@@ -1000,8 +1000,6 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
     let is_android = ctrl.platform.is_android;
     let accent = ctrl.accent;
     let language = ctrl.language;
-    let notif_perm = ctrl.notif_permission;
-    let show_status = ctrl.show_status_notification;
     let silent_bg = ctrl.background_silent_mode;
     let battery_ok = ctrl.battery_unrestricted;
     let battery_confirmed = ctrl.battery_unrestricted_confirmed;
@@ -1009,6 +1007,11 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
     let private_dns = ctrl.private_dns_host;
 
     let hide_ctrl = ctrl.clone();
+    let ready_ctrl = ctrl.clone();
+    let badge_ctrl = ctrl.clone();
+    let done_ctrl = ctrl.clone();
+    let warn_ctrl = ctrl.clone();
+    let cta_ctrl = ctrl.clone();
     let notif_ctrl = ctrl.clone();
     let battery_ctrl = ctrl.clone();
     let battery_confirm_ctrl = ctrl.clone();
@@ -1018,14 +1021,17 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
 
     let battery_ready = move || battery_ok.get() == Some(true) || battery_confirmed.get();
 
-    let is_ready = move || {
-        let notif_ready = notif_perm.get() == NotificationPermission::Granted && show_status.get();
+    let is_ready = std::rc::Rc::new(move || {
+        let notif_ready = ready_ctrl.lockscreen_notif_guide_status() == MobileNotifStatusKind::Ready;
         if is_android {
             notif_ready && battery_ready() && private_dns.get().is_none()
         } else {
             notif_ready && silent_bg.get()
         }
-    };
+    });
+    let ready_label = is_ready.clone();
+    let ready_fg = is_ready.clone();
+    let ready_bg = is_ready;
 
     card()
         .test_id("mobile-background-guide-card")
@@ -1048,21 +1054,21 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
                         .child(badge(
                             move || {
                                 let lang = language.get().resolve();
-                                SharedString::from(if is_ready() {
+                                SharedString::from(if ready_label() {
                                     lang.mobile_bg_badge_ready()
                                 } else {
                                     lang.mobile_bg_badge_setup()
                                 })
                             },
                             move || {
-                                if is_ready() {
+                                if ready_fg() {
                                     Palette::ALLOWED
                                 } else {
                                     accent.get().tokens().primary
                                 }
                             },
                             move || {
-                                if is_ready() {
+                                if ready_bg() {
                                     Palette::ALLOWED_SOFT
                                 } else {
                                     accent.get().tokens().soft
@@ -1080,7 +1086,7 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
         )
         .child(
             text(move || language.get().resolve().mobile_bg_guide_intro(is_ios))
-                .text_size(px(12.0))
+                .text_size(px(Type::LABEL))
                 .text_color(Palette::TEXT_SECONDARY),
         )
         // Android Strict Private DNS warning (bypasses local VPN DNS interception when enabled)
@@ -1116,36 +1122,25 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
             move || SharedString::from(language.get().resolve().mobile_step_notif_desc(is_ios)),
             move || {
                 let lang = language.get().resolve();
-                SharedString::from(match (notif_perm.get(), show_status.get()) {
-                    (NotificationPermission::Granted, true) => lang.mobile_bg_badge_granted(),
-                    (NotificationPermission::Denied, _) => lang.mobile_bg_badge_denied(),
-                    _ => lang.mobile_bg_badge_pending(),
+                SharedString::from(match badge_ctrl.lockscreen_notif_guide_status() {
+                    MobileNotifStatusKind::Ready => lang.mobile_bg_badge_granted(),
+                    MobileNotifStatusKind::Denied => lang.mobile_bg_badge_denied(),
+                    MobileNotifStatusKind::Pending => lang.mobile_bg_badge_pending(),
                 })
             },
-            move || notif_perm.get() == NotificationPermission::Granted && show_status.get(),
-            move || notif_perm.get() == NotificationPermission::Denied,
+            move || done_ctrl.lockscreen_notif_guide_status() == MobileNotifStatusKind::Ready,
+            move || warn_ctrl.lockscreen_notif_guide_status() == MobileNotifStatusKind::Denied,
             move || {
                 let lang = language.get().resolve();
-                SharedString::from(match (notif_perm.get(), show_status.get()) {
-                    (NotificationPermission::Granted, true) => lang.btn_sync_status_now(),
-                    (NotificationPermission::Denied, _) => lang.btn_go_configure(),
-                    _ => lang.btn_authorize_now(),
+                SharedString::from(match cta_ctrl.lockscreen_notif_guide_status() {
+                    MobileNotifStatusKind::Ready => lang.btn_sync_status_now(),
+                    MobileNotifStatusKind::Denied => lang.btn_go_configure(),
+                    MobileNotifStatusKind::Pending => lang.btn_authorize_now(),
                 })
             },
             "Enable Lock-Screen Status",
             accent,
-            move || {
-                if notif_ctrl.notif_permission.get_untracked() == NotificationPermission::Granted
-                    && notif_ctrl.show_status_notification.get_untracked()
-                {
-                    notif_ctrl.sync_mobile_status_notification(true);
-                    notif_ctrl.show_status_toast(
-                        notif_ctrl.lang_untracked().toast_status_notif_enabled(),
-                    );
-                } else {
-                    notif_ctrl.request_mobile_notification_permission();
-                }
-            },
+            move || notif_ctrl.trigger_lockscreen_status_action(),
         ))
         // Step 2 (Android): Unrestricted Battery Optimization / Keep-Alive
         .child(when(
@@ -1192,7 +1187,7 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
                                     text(move || {
                                         language.get().resolve().mobile_battery_oem_confirm_prompt()
                                     })
-                                    .text_size(px(11.0))
+                                    .text_size(px(Type::CAPTION))
                                     .text_color(Palette::TEXT_SECONDARY),
                                 ),
                             )
@@ -1270,13 +1265,20 @@ fn mobile_guide_step_row(
     title: impl IntoReactive<SharedString>,
     subtitle: impl IntoReactive<SharedString>,
     status_label: impl IntoReactive<SharedString>,
-    is_done: impl Fn() -> bool + Copy + 'static,
-    is_warn: impl Fn() -> bool + Copy + 'static,
+    is_done: impl Fn() -> bool + 'static,
+    is_warn: impl Fn() -> bool + 'static,
     cta_label: impl IntoReactive<SharedString>,
     cta_a11y: &'static str,
     accent: Signal<crate::state::ThemeAccent>,
     on_press: impl Fn() + 'static,
 ) -> View {
+    let is_done = std::rc::Rc::new(is_done);
+    let is_warn = std::rc::Rc::new(is_warn);
+    let dot_done = is_done.clone();
+    let dot_warn = is_warn.clone();
+    let badge_done = is_done;
+    let badge_warn = is_warn;
+
     tone_tile()
         .gap_2()
         .child(
@@ -1299,9 +1301,9 @@ fn mobile_guide_step_row(
                                 .rounded_full()
                                 .flex_shrink_0()
                                 .bg(move || {
-                                    if is_done() {
+                                    if dot_done() {
                                         Palette::RUNNING_DOT
-                                    } else if is_warn() {
+                                    } else if dot_warn() {
                                         Palette::AMBER
                                     } else {
                                         accent.get().tokens().primary
@@ -1312,7 +1314,7 @@ fn mobile_guide_step_row(
                             view().flex_1().min_w(px(0.0)).child(
                                 text(title)
                                     .truncate()
-                                    .text_size(px(13.0))
+                                    .text_size(px(Type::BODY))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(Palette::TEXT_PRIMARY),
                             ),
@@ -1321,9 +1323,9 @@ fn mobile_guide_step_row(
                 .child(badge(
                     status_label,
                     move || {
-                        if is_done() {
+                        if badge_done() {
                             Palette::ALLOWED
-                        } else if is_warn() {
+                        } else if badge_warn() {
                             Palette::AMBER
                         } else {
                             accent.get().tokens().primary
@@ -1341,7 +1343,7 @@ fn mobile_guide_step_row(
                 .child(
                     view().flex_1().min_w(px(0.0)).child(
                         text(subtitle)
-                            .text_size(px(11.0))
+                            .text_size(px(Type::CAPTION))
                             .text_color(Palette::TEXT_MUTED),
                     ),
                 )
@@ -1432,16 +1434,28 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                 .flex_row()
                 .flex_wrap()
                 .gap_2()
-                .child(quick_chip("tracker-test.example.invalid", move || {
-                    chip1.inspect_domain_text("tracker-test.example.invalid");
-                }))
-                .child(quick_chip("cname-tracker.example.invalid", move || {
-                    chip2.inspect_domain_text("cname-tracker.example.invalid");
-                }))
-                .child(quick_chip("threat-test.example.invalid", move || {
-                    chip3.inspect_domain_text("threat-test.example.invalid");
-                }))
-                .child(quick_chip("example.com", move || {
+                .child(chip_button(
+                    "tracker-test.example.invalid",
+                    "Quick test tracker-test.example.invalid",
+                    move || {
+                        chip1.inspect_domain_text("tracker-test.example.invalid");
+                    },
+                ))
+                .child(chip_button(
+                    "cname-tracker.example.invalid",
+                    "Quick test cname-tracker.example.invalid",
+                    move || {
+                        chip2.inspect_domain_text("cname-tracker.example.invalid");
+                    },
+                ))
+                .child(chip_button(
+                    "threat-test.example.invalid",
+                    "Quick test threat-test.example.invalid",
+                    move || {
+                        chip3.inspect_domain_text("threat-test.example.invalid");
+                    },
+                ))
+                .child(chip_button("example.com", "Quick test example.com", move || {
                     chip4.inspect_domain_text("example.com");
                 })),
         )
@@ -1489,7 +1503,7 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                                                     .map_or_else(String::new, |r| r.domain)
                                             })
                                             .truncate()
-                                            .text_size(px(14.0))
+                                            .text_size(px(Type::SUBHEAD))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(Palette::TEXT_PRIMARY),
                                         ),
@@ -1529,40 +1543,11 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                                         )
                                     })
                                 })
-                                .text_size(px(11.0))
+                                .text_size(px(Type::CAPTION))
                                 .tabular_nums()
                                 .text_color(Palette::TEXT_SECONDARY),
                             ),
                     )
             },
         ))
-}
-
-fn quick_chip(domain: &'static str, on_press: impl Fn() + 'static) -> impl IntoElement {
-    button()
-        .accessibility_label(Some(format!("Quick test {domain}").into()))
-        .on_press(on_press)
-        .cursor_pointer()
-        .min_h(px(32.0))
-        .hit_slop(EdgeInsets::all(px(6.0)))
-        .px_3()
-        .py_1()
-        .rounded_full()
-        .bg(Palette::TONE)
-        .transition()
-        .duration(DURATION_FEEDBACK_MS)
-        .ease_bezier(0.16, 1.0, 0.3, 1.0)
-        .hover(|s| s.bg(Palette::TONE_HOVER))
-        .active(|s| s.scale(0.94).opacity(0.82))
-        .focus_visible(|s| {
-            s.ring(px(2.0))
-                .ring_color(Palette::TEXT_SECONDARY)
-                .ring_offset(px(1.5))
-        })
-        .child(
-            text(domain)
-                .text_size(px(11.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(Palette::TEXT_SECONDARY),
-        )
 }

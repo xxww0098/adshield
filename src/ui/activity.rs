@@ -1,17 +1,20 @@
 //! Activity tab: live searchable in-memory DNS query stream with pill filter tabs,
 //! top blocked summary chips, leading monogram badges, and one-tap Allow / Block actions.
 
-use adshield_dns::{DomainHitCount, QueryLogEntry, QueryOutcome};
 use nsh_core::prelude::*;
 
 use crate::{
-    state::{AppController, LogFilter},
+    state::{
+        AppController, DomainHitCount, LogFilter, QueryLogEntry, QueryOutcome,
+        format_query_log_detail,
+    },
     ui::{
         icons::ICON_PULSE,
         motion::reveal_on_mount,
         theme::{
-            PAGE_MAX_WIDTH, Palette, SegmentPos, Space, action_button, badge, card, card_header,
-            connected_segment, is_wide_layout, page_scroll_body, text_input, tone_tile,
+            PAGE_MAX_WIDTH, Palette, Radius, SegmentPos, Space, Type, action_button, badge, card,
+            card_header, connected_segment, is_wide_layout, page_scroll_body, text_input,
+            tone_tile,
         },
     },
 };
@@ -111,7 +114,7 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                                                 language.get().resolve().dns_query_log_title()
                                             })
                                             .truncate()
-                                            .text_size(px(15.0))
+                                            .text_size(px(Type::CARD_TITLE))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(Palette::TEXT_PRIMARY),
                                         )
@@ -198,7 +201,7 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                                                     .resolve()
                                                     .activity_logging_paused_title()
                                             })
-                                            .text_size(px(13.0))
+                                            .text_size(px(Type::BODY))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(Palette::AMBER),
                                         )
@@ -209,7 +212,7 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                                                     .resolve()
                                                     .activity_logging_paused_desc()
                                             })
-                                            .text_size(px(12.0))
+                                            .text_size(px(Type::LABEL))
                                             .text_color(Palette::TEXT_SECONDARY),
                                         ),
                                 )
@@ -276,7 +279,7 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                                             lang.activity_empty_filtered()
                                         }
                                     })
-                                    .text_size(px(13.0))
+                                    .text_size(px(Type::BODY))
                                     .text_color(Palette::TEXT_MUTED),
                                 )
                                 .child(when(
@@ -326,7 +329,7 @@ fn monogram_tile(
     view()
         .w(px(size))
         .h(px(size))
-        .rounded(px(10.0))
+        .rounded(px(Radius::CHIP))
         .border_curve(BorderCurve::Continuous)
         .bg(status_bg)
         .flex_shrink_0()
@@ -334,7 +337,7 @@ fn monogram_tile(
         .justify_center()
         .child(
             text(glyph_char)
-                .text_size(px(12.0))
+                .text_size(px(Type::LABEL))
                 .font_weight(FontWeight::BOLD)
                 .text_color(status_fg),
         )
@@ -357,22 +360,12 @@ fn query_log_row(ctrl: AppController, entry_sig: ReadSignal<QueryLogEntry>) -> i
 
     let detail_text = move || {
         let e = entry_sig.get();
-        let detail = if let Some(cname) = e.cname_target {
-            format!("CNAME → {cname}")
-        } else if let Some(rule) = e.matched_rule {
-            rule
-        } else {
-            e.upstream_label
-        };
         let cache_tag = if e.cached {
             language.get().resolve().cached_suffix()
         } else {
             ""
         };
-        format!(
-            "{} · {detail} · {} µs{cache_tag}",
-            e.record_type, e.latency_us
-        )
+        format_query_log_detail(&e, cache_tag)
     };
 
     let status_chip = move || {
@@ -441,14 +434,14 @@ fn query_log_row(ctrl: AppController, entry_sig: ReadSignal<QueryLogEntry>) -> i
                         .child(
                             text(move || entry_sig.get().domain)
                                 .truncate()
-                                .text_size(px(13.0))
+                                .text_size(px(Type::BODY))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(Palette::TEXT_PRIMARY),
                         )
                         .child(
                             text(wide_detail)
                                 .truncate()
-                                .text_size(px(11.0))
+                                .text_size(px(Type::CAPTION))
                                 .tabular_nums()
                                 .text_color(Palette::TEXT_MUTED),
                         ),
@@ -479,7 +472,7 @@ fn query_log_row(ctrl: AppController, entry_sig: ReadSignal<QueryLogEntry>) -> i
                                 view().flex_1().min_w(px(0.0)).child(
                                     text(move || entry_sig.get().domain)
                                         .truncate()
-                                        .text_size(px(14.0))
+                                        .text_size(px(Type::SUBHEAD))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(Palette::TEXT_PRIMARY),
                                 ),
@@ -496,7 +489,7 @@ fn query_log_row(ctrl: AppController, entry_sig: ReadSignal<QueryLogEntry>) -> i
                                 view().flex_1().min_w(px(0.0)).child(
                                     text(compact_detail)
                                         .truncate()
-                                        .text_size(px(11.0))
+                                        .text_size(px(Type::CAPTION))
                                         .tabular_nums()
                                         .text_color(Palette::TEXT_MUTED),
                                 ),

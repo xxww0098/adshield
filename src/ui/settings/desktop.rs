@@ -1,0 +1,496 @@
+//! Desktop-only Settings cards: OS tray/login integration, Layer 2 HTTPS MITM,
+//! Stealth Mode & AntiDPI, and Advanced DNS / Filtered Apps / HAR diagnostics.
+
+use nsh_core::prelude::*;
+
+use crate::{
+    desktop_shell::GLOBAL_TOGGLE_SHORTCUT,
+    state::{AppController, FilteredAppEntry},
+    ui::{
+        icons::{ICON_DEVICE, ICON_GLOBE, ICON_LOCK, ICON_SHIELD},
+        theme::{
+            Palette, Radius, Type, action_button, badge, card, card_error_banner, card_header,
+            chip_button, divider, inline_field_error, text_input, toggle_row,
+        },
+    },
+};
+
+/// Clean Desktop integration card (macOS / Windows / Linux): Launch at Login & Global Hotkey.
+pub(super) fn desktop_integration_card(ctrl: AppController) -> impl IntoElement {
+    let login_sig = ctrl.launch_at_login;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let login_ctrl = ctrl.clone();
+
+    card()
+        .gap_3()
+        .child(card_header(ICON_DEVICE, move || {
+            SharedString::from(language.get().resolve().desktop_tray_title())
+        }))
+        .child(toggle_row(
+            move || SharedString::from(language.get().resolve().launch_at_login_title()),
+            move || SharedString::from(language.get().resolve().launch_at_login_desc()),
+            move || login_sig.get(),
+            "Toggle Launch at Login",
+            accent,
+            move |_| login_ctrl.toggle_launch_at_login(),
+        ))
+        .child({
+            let retry_login = ctrl.clone();
+            let dis_login = ctrl.clone();
+            card_error_banner(
+                ctrl.launch_login_error,
+                move || SharedString::from(language.get().resolve().btn_retry()),
+                move || retry_login.toggle_launch_at_login(),
+                move || dis_login.launch_login_error.set(None),
+                accent,
+            )
+        })
+        .child(divider())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    view().flex_1().min_w(px(0.0)).child(
+                        text(move || language.get().resolve().desktop_hotkey_desc())
+                            .text_size(px(Type::LABEL))
+                            .text_color(Palette::TEXT_SECONDARY),
+                    ),
+                )
+                .child(badge(
+                    GLOBAL_TOGGLE_SHORTCUT,
+                    Palette::TEXT_PRIMARY,
+                    Palette::TONE,
+                )),
+        )
+}
+
+/// Desktop-only progressive-disclosure card for Layer 2 HTTPS Filtering (opt-in local CA),
+/// HTTP/3 / ECH controls, and transparent editable SSL compatibility exclusions.
+pub(super) fn desktop_https_mitm_card(ctrl: AppController) -> impl IntoElement {
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let mitm_enabled = ctrl.https_mitm_enabled;
+    let filter_h3 = ctrl.https_filter_http3;
+    let strip_ech = ctrl.https_strip_ech;
+    let exclusions = ctrl.ssl_exclusions;
+    let tier_label = ctrl.runtime_tier().as_str();
+
+    let toggle_mitm = ctrl.clone();
+    let toggle_h3 = ctrl.clone();
+    let toggle_ech = ctrl.clone();
+    let add_excl_btn = ctrl.clone();
+    let add_excl_submit = ctrl.clone();
+
+    card()
+        .test_id("desktop-https-mitm-card")
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(card_header(ICON_LOCK, move || {
+                    SharedString::from(language.get().resolve().desktop_https_card_title())
+                }))
+                .child(badge(tier_label, Palette::TEXT_SECONDARY, Palette::TONE)),
+        )
+        .child(toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_https_toggle_title()),
+            move || SharedString::from(language.get().resolve().desktop_https_toggle_desc()),
+            move || mitm_enabled.get(),
+            "Toggle HTTPS Filtering",
+            accent,
+            move |_| toggle_mitm.request_toggle_https_mitm(),
+        ))
+        .child(when(
+            move || mitm_enabled.get(),
+            move || {
+                let h3_ctrl = toggle_h3.clone();
+                let ech_ctrl = toggle_ech.clone();
+                view()
+                    .gap_2()
+                    .child(divider())
+                    .child(toggle_row(
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_https_h3_title())
+                        },
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_https_h3_desc())
+                        },
+                        move || filter_h3.get(),
+                        "Toggle HTTP/3 Filtering",
+                        accent,
+                        move |_| h3_ctrl.toggle_https_filter_http3(),
+                    ))
+                    .child(divider())
+                    .child(toggle_row(
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_https_ech_title())
+                        },
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_https_ech_desc())
+                        },
+                        move || strip_ech.get(),
+                        "Toggle Strip ECH Parameter",
+                        accent,
+                        move |_| ech_ctrl.toggle_https_strip_ech(),
+                    ))
+            },
+        ))
+        .child(divider())
+        .child(
+            view()
+                .gap_2()
+                .child(
+                    text(move || language.get().resolve().desktop_ssl_exclusions_title())
+                        .text_size(px(Type::LABEL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Palette::TEXT_SECONDARY),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .items_center()
+                        .child(text_input(
+                            ctrl.new_ssl_exclusion_input,
+                            move || {
+                                language
+                                    .get()
+                                    .resolve()
+                                    .desktop_ssl_exclusions_placeholder()
+                                    .to_owned()
+                            },
+                            "SSL Exclusion Pattern Input",
+                            move |_: &str| add_excl_submit.add_ssl_exclusion_from_input(),
+                        ))
+                        .child(action_button(
+                            move || SharedString::from(language.get().resolve().btn_add_app()),
+                            "Add SSL Exclusion",
+                            false,
+                            accent,
+                            move || add_excl_btn.add_ssl_exclusion_from_input(),
+                        )),
+                )
+                .child(view().flex_row().flex_wrap().gap_2().child(each(
+                    exclusions,
+                    |pat: &String| pat.clone(),
+                    move |pat_sig, _| {
+                        let del_ctrl = ctrl.clone();
+                        let pat = pat_sig.get_untracked();
+                        chip_button(
+                            move || SharedString::from(format!("{} ×", pat_sig.get())),
+                            format!("Remove SSL exclusion {pat}"),
+                            move || del_ctrl.remove_ssl_exclusion(&pat),
+                        )
+                    },
+                ))),
+        )
+}
+
+/// Desktop-only Stealth Mode & AntiDPI configuration card.
+pub(super) fn desktop_stealth_antidpi_card(ctrl: AppController) -> impl IntoElement {
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let stealth = ctrl.stealth_enabled;
+    let strip_tracking = ctrl.stealth_strip_tracking;
+    let dnt_gpc = ctrl.stealth_dnt_gpc;
+    let hide_ref = ctrl.stealth_hide_referrer;
+    let block_webrtc = ctrl.stealth_block_webrtc;
+    let antidpi = ctrl.antidpi_enabled;
+
+    let c_master = ctrl.clone();
+    let c_track = ctrl.clone();
+    let c_dnt = ctrl.clone();
+    let c_ref = ctrl.clone();
+    let c_rtc = ctrl.clone();
+    let c_dpi = ctrl;
+
+    card()
+        .test_id("desktop-stealth-antidpi-card")
+        .gap_3()
+        .child(card_header(ICON_SHIELD, move || {
+            SharedString::from(language.get().resolve().desktop_stealth_card_title())
+        }))
+        .child(toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_stealth_master_title()),
+            move || SharedString::from(language.get().resolve().desktop_stealth_master_desc()),
+            move || stealth.get(),
+            "Toggle Stealth Mode",
+            accent,
+            move |_| c_master.toggle_stealth_enabled(),
+        ))
+        .child(when(
+            move || stealth.get(),
+            move || {
+                let t = c_track.clone();
+                let d = c_dnt.clone();
+                let r = c_ref.clone();
+                let w = c_rtc.clone();
+                view()
+                    .gap_2()
+                    .child(divider())
+                    .child(toggle_row(
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().desktop_stealth_tracking_title(),
+                            )
+                        },
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().desktop_stealth_tracking_desc(),
+                            )
+                        },
+                        move || strip_tracking.get(),
+                        "Toggle Strip Tracking Params",
+                        accent,
+                        move |_| t.toggle_stealth_strip_tracking(),
+                    ))
+                    .child(divider())
+                    .child(toggle_row(
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_stealth_dnt_title())
+                        },
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_stealth_dnt_desc())
+                        },
+                        move || dnt_gpc.get(),
+                        "Toggle DNT and GPC",
+                        accent,
+                        move |_| d.toggle_stealth_dnt_gpc(),
+                    ))
+                    .child(divider())
+                    .child(toggle_row(
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_stealth_ref_title())
+                        },
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_stealth_ref_desc())
+                        },
+                        move || hide_ref.get(),
+                        "Toggle Hide Third-Party Referer",
+                        accent,
+                        move |_| r.toggle_stealth_hide_referrer(),
+                    ))
+                    .child(divider())
+                    .child(toggle_row(
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().desktop_stealth_webrtc_title(),
+                            )
+                        },
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().desktop_stealth_webrtc_desc(),
+                            )
+                        },
+                        move || block_webrtc.get(),
+                        "Toggle Block WebRTC",
+                        accent,
+                        move |_| w.toggle_stealth_block_webrtc(),
+                    ))
+            },
+        ))
+        .child(divider())
+        .child(toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_antidpi_title()),
+            move || SharedString::from(language.get().resolve().desktop_antidpi_desc()),
+            move || antidpi.get(),
+            "Toggle AntiDPI",
+            accent,
+            move |_| c_dpi.toggle_antidpi_enabled(),
+        ))
+}
+
+/// Desktop-only Advanced DNS (`sdns://` Stamp, Browser DoH intercept, Sequoia Private Relay,
+/// Fallback Domains), Filtered Apps scanner, and strictly opt-in HAR diagnostics card.
+pub(super) fn desktop_advanced_dns_and_apps_card(ctrl: AppController) -> impl IntoElement {
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let filter_doh = ctrl.dns_filter_browser_doh;
+    let sequoia = ctrl.dns_sequoia_private_relay;
+    let fallback_domains = ctrl.dns_fallback_domains;
+    let har_enabled = ctrl.har_recording_enabled;
+    let apps = ctrl.filtered_apps;
+
+    let c_doh = ctrl.clone();
+    let c_seq = ctrl.clone();
+    let c_sdns_apply = ctrl.clone();
+    let c_sdns_submit = ctrl.clone();
+    let c_reset_fb = ctrl.clone();
+    let c_har = ctrl.clone();
+    let c_scan = ctrl.clone();
+    let is_tier1 = ctrl.is_tier1_netext();
+
+    card()
+        .test_id("desktop-advanced-dns-card")
+        .gap_3()
+        .child(card_header(ICON_GLOBE, move || {
+            SharedString::from(language.get().resolve().desktop_adv_dns_card_title())
+        }))
+        .child(toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_doh_intercept_title()),
+            move || SharedString::from(language.get().resolve().desktop_doh_intercept_desc()),
+            move || filter_doh.get(),
+            "Toggle Browser DoH Interception",
+            accent,
+            move |_| c_doh.toggle_dns_filter_browser_doh(),
+        ))
+        .child(divider())
+        .child(toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_sequoia_relay_title()),
+            move || SharedString::from(language.get().resolve().desktop_sequoia_relay_desc()),
+            move || sequoia.get(),
+            "Toggle Sequoia Private Relay Workaround",
+            accent,
+            move |_| c_seq.toggle_dns_sequoia_private_relay(),
+        ))
+        .child(divider())
+        .child(
+            view()
+                .gap_1()
+                .child(
+                    text(move || language.get().resolve().desktop_sdns_label())
+                        .text_size(px(Type::LABEL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Palette::TEXT_SECONDARY),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .items_center()
+                        .child(text_input(
+                            ctrl.sdns_stamp_input,
+                            move || {
+                                language
+                                    .get()
+                                    .resolve()
+                                    .desktop_sdns_placeholder()
+                                    .to_owned()
+                            },
+                            "Custom SDNS Stamp Input",
+                            move |_: &str| c_sdns_submit.apply_sdns_stamp_from_input(),
+                        ))
+                        .child(action_button(
+                            move || SharedString::from(language.get().resolve().btn_apply()),
+                            "Apply Custom SDNS Stamp",
+                            false,
+                            accent,
+                            move || c_sdns_apply.apply_sdns_stamp_from_input(),
+                        )),
+                )
+                .child(inline_field_error(ctrl.sdns_input_error)),
+        )
+        .child(divider())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    text(move || {
+                        language
+                            .get()
+                            .resolve()
+                            .desktop_fallback_domains_summary(fallback_domains.get().len())
+                    })
+                    .text_size(px(Type::LABEL))
+                    .text_color(Palette::TEXT_SECONDARY),
+                )
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().btn_reset_fallback()),
+                    "Reset Fallback Domains",
+                    false,
+                    accent,
+                    move || c_reset_fb.reset_dns_fallback_domains(),
+                )),
+        )
+        .child(divider())
+        .child(toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_har_title()),
+            move || SharedString::from(language.get().resolve().desktop_har_desc()),
+            move || har_enabled.get(),
+            "Toggle HAR Recording",
+            accent,
+            move |_| c_har.toggle_har_recording(),
+        ))
+        .child(divider())
+        .child(
+            view()
+                .gap_2()
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            text(move || language.get().resolve().desktop_apps_title())
+                                .text_size(px(Type::LABEL))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::TEXT_SECONDARY),
+                        )
+                        .child(action_button(
+                            move || SharedString::from(language.get().resolve().btn_scan_apps()),
+                            "Scan Desktop Applications",
+                            false,
+                            accent,
+                            move || c_scan.scan_desktop_applications(),
+                        )),
+                )
+                .child(when(
+                    move || !is_tier1,
+                    move || {
+                        text(move || language.get().resolve().desktop_apps_tier1_hint())
+                            .text_size(px(Type::CAPTION))
+                            .text_color(Palette::TEXT_MUTED)
+                    },
+                ))
+                .child(each(
+                    apps,
+                    |app: &FilteredAppEntry| app.bundle_id.clone(),
+                    move |app_sig, _| {
+                        let toggle_app = ctrl.clone();
+                        let bid = app_sig.get_untracked().bundle_id;
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(Radius::ROW))
+                            .border_curve(BorderCurve::Continuous)
+                            .bg(Palette::TONE)
+                            .child(
+                                text(move || app_sig.get().display_name)
+                                    .text_size(px(Type::LABEL))
+                                    .text_color(Palette::TEXT_PRIMARY),
+                            )
+                            .child(action_button(
+                                move || {
+                                    SharedString::from(
+                                        language
+                                            .get()
+                                            .resolve()
+                                            .toggle_on_off(app_sig.get().enabled),
+                                    )
+                                },
+                                format!("Toggle filtered app {bid}"),
+                                false,
+                                accent,
+                                move || toggle_app.toggle_filtered_app(&bid),
+                            ))
+                    },
+                )),
+        )
+}

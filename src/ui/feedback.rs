@@ -20,11 +20,12 @@ use crate::{
             ICON_CHECK, ICON_CLOSE, ICON_LOCK, ICON_RULE_LIST, ICON_SHIELD, ICON_SPINNER, glyph,
         },
         motion::{
-            DURATION_FEEDBACK_MS, EASE_OUT_EXPO, control_spring, reveal_on_mount,
-            sync_spin_animation, toast_enter_spring,
+            DURATION_FEEDBACK_MS, EASE_OUT_EXPO, control_spring, sync_spin_animation,
+            toast_enter_spring,
         },
         theme::{
-            Palette, action_button, card, sheen_color, toast_border, toast_shadows, tone_tile,
+            Palette, Type, action_button, modal_shell, sheen_color, toast_border, toast_shadows,
+            tone_tile,
         },
     },
 };
@@ -112,165 +113,104 @@ fn privacy_consent_modal(ctrl: AppController) -> impl IntoElement {
             let agree = agree_ctrl.clone();
             let cancel = cancel_ctrl.clone();
             let close = close_ctrl.clone();
-            let (op, ty) = reveal_on_mount(10.0, 180.0);
 
-            view()
-                .test_id("privacy-consent-modal")
-                .absolute()
-                .inset_0()
-                .z_index(50)
-                .bg(AdaptiveColor::new(
-                    hsla(0.0, 0.0, 0.0, 0.52),
-                    hsla(0.0, 0.0, 0.0, 0.72),
-                ))
+            let body = scroll().flex_shrink(1.0).child(
+                view()
+                    .gap_2()
+                    .child(
+                        text(move || language.get().resolve().privacy_consent_intro())
+                            .text_size(px(Type::BODY))
+                            .text_color(Palette::TEXT_SECONDARY),
+                    )
+                    .child(consent_bullet(move || {
+                        SharedString::from(language.get().resolve().privacy_consent_bullet_local())
+                    }))
+                    .child(consent_bullet(move || {
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .privacy_consent_bullet_zero_data(),
+                        )
+                    }))
+                    .child(consent_bullet(move || {
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .privacy_consent_bullet_upstream(),
+                        )
+                    }))
+                    .child(consent_bullet(move || {
+                        SharedString::from(
+                            language.get().resolve().privacy_consent_bullet_control(),
+                        )
+                    })),
+            );
+
+            let footer = view()
+                .flex_row()
                 .items_center()
-                .justify_center()
-                .p_4()
-                .pointer_events(PointerEvents::Auto)
-                .child(
-                    card()
-                        .w_full()
-                        .max_w(px(460.0))
-                        .max_h(px(620.0))
-                        .gap_3()
-                        .bind_opacity(&op)
-                        .bind_translate_y(&ty)
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    view()
-                                        .w(px(32.0))
-                                        .h(px(32.0))
-                                        .rounded(px(10.0))
-                                        .border_curve(BorderCurve::Continuous)
-                                        .bg(move || accent.get().tokens().soft)
-                                        .items_center()
-                                        .justify_center()
-                                        .flex_shrink_0()
-                                        .child(glyph(ICON_LOCK, 16.0, move || {
-                                            accent.get().tokens().primary
-                                        })),
-                                )
-                                .child(
-                                    view().flex_1().min_w(px(0.0)).child(
-                                        text(move || {
-                                            language.get().resolve().privacy_consent_title()
-                                        })
-                                        .text_size(px(16.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(Palette::TEXT_PRIMARY),
-                                    ),
-                                ),
-                        )
-                        .child(
-                            scroll().flex_shrink(1.0).child(
-                                view()
-                                    .gap_2()
-                                    .child(
-                                        text(move || {
-                                            language.get().resolve().privacy_consent_intro()
-                                        })
-                                        .text_size(px(13.0))
-                                        .text_color(Palette::TEXT_SECONDARY),
+                .justify_end()
+                .flex_wrap()
+                .gap_2()
+                .pt_1()
+                .child(when(
+                    move || !accepted.get(),
+                    move || {
+                        let c = cancel.clone();
+                        let a = agree.clone();
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(action_button(
+                                move || SharedString::from(language.get().resolve().btn_cancel()),
+                                "Cancel Privacy Consent",
+                                false,
+                                accent,
+                                move || c.cancel_privacy_consent(),
+                            ))
+                            .child(action_button(
+                                move || {
+                                    SharedString::from(
+                                        language.get().resolve().btn_agree_and_enable(),
                                     )
-                                    .child(consent_bullet(move || {
-                                        SharedString::from(
-                                            language.get().resolve().privacy_consent_bullet_local(),
-                                        )
-                                    }))
-                                    .child(consent_bullet(move || {
-                                        SharedString::from(
-                                            language
-                                                .get()
-                                                .resolve()
-                                                .privacy_consent_bullet_zero_data(),
-                                        )
-                                    }))
-                                    .child(consent_bullet(move || {
-                                        SharedString::from(
-                                            language
-                                                .get()
-                                                .resolve()
-                                                .privacy_consent_bullet_upstream(),
-                                        )
-                                    }))
-                                    .child(consent_bullet(move || {
-                                        SharedString::from(
-                                            language
-                                                .get()
-                                                .resolve()
-                                                .privacy_consent_bullet_control(),
-                                        )
-                                    })),
-                            ),
+                                },
+                                "Agree & Enable",
+                                true,
+                                accent,
+                                move || a.accept_privacy_consent_and_enable(),
+                            ))
+                    },
+                ))
+                .child(when(
+                    move || accepted.get(),
+                    move || {
+                        let cl = close.clone();
+                        action_button(
+                            move || SharedString::from(language.get().resolve().btn_close()),
+                            "Close Privacy Disclosure",
+                            true,
+                            accent,
+                            move || cl.cancel_privacy_consent(),
                         )
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .justify_end()
-                                .flex_wrap()
-                                .gap_2()
-                                .pt_1()
-                                .child(when(
-                                    move || !accepted.get(),
-                                    move || {
-                                        let c = cancel.clone();
-                                        let a = agree.clone();
-                                        view()
-                                            .flex_row()
-                                            .items_center()
-                                            .flex_wrap()
-                                            .gap_2()
-                                            .child(action_button(
-                                                move || {
-                                                    SharedString::from(
-                                                        language.get().resolve().btn_cancel(),
-                                                    )
-                                                },
-                                                "Cancel Privacy Consent",
-                                                false,
-                                                accent,
-                                                move || c.cancel_privacy_consent(),
-                                            ))
-                                            .child(action_button(
-                                                move || {
-                                                    SharedString::from(
-                                                        language
-                                                            .get()
-                                                            .resolve()
-                                                            .btn_agree_and_enable(),
-                                                    )
-                                                },
-                                                "Agree & Enable",
-                                                true,
-                                                accent,
-                                                move || a.accept_privacy_consent_and_enable(),
-                                            ))
-                                    },
-                                ))
-                                .child(when(
-                                    move || accepted.get(),
-                                    move || {
-                                        let cl = close.clone();
-                                        action_button(
-                                            move || {
-                                                SharedString::from(
-                                                    language.get().resolve().btn_close(),
-                                                )
-                                            },
-                                            "Close Privacy Disclosure",
-                                            true,
-                                            accent,
-                                            move || cl.cancel_privacy_consent(),
-                                        )
-                                    },
-                                )),
-                        ),
-                )
+                    },
+                ));
+
+            modal_shell(
+                "privacy-consent-modal",
+                50,
+                460.0,
+                Some(620.0),
+                ICON_LOCK,
+                move || accent.get().tokens().primary,
+                move || accent.get().tokens().soft,
+                move || SharedString::from(language.get().resolve().privacy_consent_title()),
+                body,
+                footer,
+            )
         },
     )
 }
@@ -291,7 +231,7 @@ fn consent_bullet(copy: impl IntoReactive<SharedString>) -> View {
         .child(
             view().flex_1().min_w(px(0.0)).child(
                 text(copy)
-                    .text_size(px(12.0))
+                    .text_size(px(Type::LABEL))
                     .text_color(Palette::TEXT_PRIMARY),
             ),
         )
@@ -309,132 +249,85 @@ fn https_mitm_wizard_modal(ctrl: AppController) -> impl IntoElement {
         move || {
             let confirm = confirm_ctrl.clone();
             let cancel = cancel_ctrl.clone();
-            let (op, ty) = reveal_on_mount(10.0, 180.0);
 
-            view()
-                .test_id("https-mitm-wizard-modal")
-                .absolute()
-                .inset_0()
-                .z_index(54)
-                .bg(AdaptiveColor::new(
-                    hsla(0.0, 0.0, 0.0, 0.52),
-                    hsla(0.0, 0.0, 0.0, 0.72),
-                ))
+            let body = scroll().flex_shrink(1.0).child(
+                view()
+                    .gap_2()
+                    .child(
+                        text(move || language.get().resolve().https_mitm_wizard_intro())
+                            .text_size(px(Type::BODY))
+                            .text_color(Palette::TEXT_SECONDARY),
+                    )
+                    .child(consent_bullet(move || {
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .https_mitm_wizard_bullet_local_ca(),
+                        )
+                    }))
+                    .child(consent_bullet(move || {
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .https_mitm_wizard_bullet_three_layer(),
+                        )
+                    }))
+                    .child(consent_bullet(move || {
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .https_mitm_wizard_bullet_exclusions(),
+                        )
+                    }))
+                    .child(consent_bullet(move || {
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .https_mitm_wizard_bullet_revocable(),
+                        )
+                    })),
+            );
+
+            let footer = view()
+                .flex_row()
                 .items_center()
-                .justify_center()
-                .p_4()
-                .pointer_events(PointerEvents::Auto)
-                .child(
-                    card()
-                        .w_full()
-                        .max_w(px(480.0))
-                        .max_h(px(620.0))
-                        .gap_3()
-                        .bind_opacity(&op)
-                        .bind_translate_y(&ty)
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    view()
-                                        .w(px(32.0))
-                                        .h(px(32.0))
-                                        .rounded(px(10.0))
-                                        .border_curve(BorderCurve::Continuous)
-                                        .bg(Palette::AMBER_SOFT)
-                                        .items_center()
-                                        .justify_center()
-                                        .flex_shrink_0()
-                                        .child(glyph(ICON_LOCK, 16.0, Palette::AMBER)),
-                                )
-                                .child(
-                                    view().flex_1().min_w(px(0.0)).child(
-                                        text(move || {
-                                            language.get().resolve().https_mitm_wizard_title()
-                                        })
-                                        .text_size(px(16.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(Palette::TEXT_PRIMARY),
-                                    ),
-                                ),
-                        )
-                        .child(
-                            scroll().flex_shrink(1.0).child(
-                                view()
-                                    .gap_2()
-                                    .child(
-                                        text(move || {
-                                            language.get().resolve().https_mitm_wizard_intro()
-                                        })
-                                        .text_size(px(13.0))
-                                        .text_color(Palette::TEXT_SECONDARY),
-                                    )
-                                    .child(consent_bullet(move || {
-                                        SharedString::from(
-                                            language
-                                                .get()
-                                                .resolve()
-                                                .https_mitm_wizard_bullet_local_ca(),
-                                        )
-                                    }))
-                                    .child(consent_bullet(move || {
-                                        SharedString::from(
-                                            language
-                                                .get()
-                                                .resolve()
-                                                .https_mitm_wizard_bullet_three_layer(),
-                                        )
-                                    }))
-                                    .child(consent_bullet(move || {
-                                        SharedString::from(
-                                            language
-                                                .get()
-                                                .resolve()
-                                                .https_mitm_wizard_bullet_exclusions(),
-                                        )
-                                    }))
-                                    .child(consent_bullet(move || {
-                                        SharedString::from(
-                                            language
-                                                .get()
-                                                .resolve()
-                                                .https_mitm_wizard_bullet_revocable(),
-                                        )
-                                    })),
-                            ),
-                        )
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .justify_end()
-                                .flex_wrap()
-                                .gap_2()
-                                .pt_1()
-                                .child(action_button(
-                                    move || {
-                                        SharedString::from(language.get().resolve().btn_cancel())
-                                    },
-                                    "Cancel HTTPS MITM Wizard",
-                                    false,
-                                    accent,
-                                    move || cancel.cancel_https_mitm_wizard(),
-                                ))
-                                .child(action_button(
-                                    move || {
-                                        SharedString::from(
-                                            language.get().resolve().btn_enable_https_mitm(),
-                                        )
-                                    },
-                                    "Confirm Enable HTTPS Filtering",
-                                    true,
-                                    accent,
-                                    move || confirm.confirm_https_mitm_wizard(),
-                                )),
-                        ),
-                )
+                .justify_end()
+                .flex_wrap()
+                .gap_2()
+                .pt_1()
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().btn_cancel()),
+                    "Cancel HTTPS MITM Wizard",
+                    false,
+                    accent,
+                    move || cancel.cancel_https_mitm_wizard(),
+                ))
+                .child(action_button(
+                    move || {
+                        SharedString::from(language.get().resolve().btn_enable_https_mitm())
+                    },
+                    "Confirm Enable HTTPS Filtering",
+                    true,
+                    accent,
+                    move || confirm.confirm_https_mitm_wizard(),
+                ));
+
+            modal_shell(
+                "https-mitm-wizard-modal",
+                54,
+                480.0,
+                Some(620.0),
+                ICON_LOCK,
+                Palette::AMBER,
+                Palette::AMBER_SOFT,
+                move || SharedString::from(language.get().resolve().https_mitm_wizard_title()),
+                body,
+                footer,
+            )
         },
     )
 }
@@ -449,83 +342,44 @@ fn open_source_notices_modal(ctrl: AppController) -> impl IntoElement {
         move || show.get(),
         move || {
             let close = close_ctrl.clone();
-            let (op, ty) = reveal_on_mount(10.0, 180.0);
+            let body = tone_tile().flex_shrink(1.0).bg(Palette::SURFACE_ALT).child(
+                scroll().max_h(px(440.0)).child(
+                    view().min_w(px(0.0)).child(
+                        text(OPEN_SOURCE_NOTICES_TEXT)
+                            .text_size(px(Type::CAPTION))
+                            .text_color(Palette::TEXT_PRIMARY),
+                    ),
+                ),
+            );
+            let footer = view().flex_row().items_center().justify_end().pt_1().child(
+                action_button(
+                    move || SharedString::from(language.get().resolve().btn_close()),
+                    "Close Open-Source Notices",
+                    true,
+                    accent,
+                    move || close.close_open_source_notices(),
+                ),
+            );
 
-            view()
-                .test_id("open-source-notices-modal")
-                .absolute()
-                .inset_0()
-                .z_index(52)
-                .bg(AdaptiveColor::new(
-                    hsla(0.0, 0.0, 0.0, 0.52),
-                    hsla(0.0, 0.0, 0.0, 0.72),
-                ))
-                .items_center()
-                .justify_center()
-                .p_4()
-                .pointer_events(PointerEvents::Auto)
-                .child(
-                    card()
-                        .w_full()
-                        .max_w(px(540.0))
-                        .max_h(px(620.0))
-                        .gap_3()
-                        .bind_opacity(&op)
-                        .bind_translate_y(&ty)
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    view()
-                                        .w(px(32.0))
-                                        .h(px(32.0))
-                                        .rounded(px(10.0))
-                                        .border_curve(BorderCurve::Continuous)
-                                        .bg(move || accent.get().tokens().soft)
-                                        .items_center()
-                                        .justify_center()
-                                        .flex_shrink_0()
-                                        .child(glyph(ICON_RULE_LIST, 16.0, move || {
-                                            accent.get().tokens().primary
-                                        })),
-                                )
-                                .child(
-                                    view().flex_1().min_w(px(0.0)).child(
-                                        text(move || {
-                                            language
-                                                .get()
-                                                .resolve()
-                                                .open_source_notices_modal_title()
-                                        })
-                                        .text_size(px(16.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(Palette::TEXT_PRIMARY),
-                                    ),
-                                ),
-                        )
-                        .child(
-                            tone_tile().flex_shrink(1.0).bg(Palette::SURFACE_ALT).child(
-                                scroll().max_h(px(440.0)).child(
-                                    view().min_w(px(0.0)).child(
-                                        text(OPEN_SOURCE_NOTICES_TEXT)
-                                            .text_size(px(11.0))
-                                            .text_color(Palette::TEXT_PRIMARY),
-                                    ),
-                                ),
-                            ),
-                        )
-                        .child(view().flex_row().items_center().justify_end().pt_1().child(
-                            action_button(
-                                move || SharedString::from(language.get().resolve().btn_close()),
-                                "Close Open-Source Notices",
-                                true,
-                                accent,
-                                move || close.close_open_source_notices(),
-                            ),
-                        )),
-                )
+            modal_shell(
+                "open-source-notices-modal",
+                52,
+                540.0,
+                Some(620.0),
+                ICON_RULE_LIST,
+                move || accent.get().tokens().primary,
+                move || accent.get().tokens().soft,
+                move || {
+                    SharedString::from(
+                        language
+                            .get()
+                            .resolve()
+                            .open_source_notices_modal_title(),
+                    )
+                },
+                body,
+                footer,
+            )
         },
     )
 }
@@ -542,171 +396,121 @@ fn deep_link_confirm_modal(ctrl: AppController) -> impl IntoElement {
         move || {
             let confirm = confirm_ctrl.clone();
             let cancel = cancel_ctrl.clone();
-            let (op, ty) = reveal_on_mount(10.0, 180.0);
 
-            view()
-                .test_id("deep-link-confirm-modal")
-                .absolute()
-                .inset_0()
-                .z_index(55)
-                .bg(AdaptiveColor::new(
-                    hsla(0.0, 0.0, 0.0, 0.52),
-                    hsla(0.0, 0.0, 0.0, 0.72),
-                ))
-                .items_center()
-                .justify_center()
-                .p_4()
-                .pointer_events(PointerEvents::Auto)
+            let body = view()
+                .gap_3()
                 .child(
-                    card()
-                        .w_full()
-                        .max_w(px(440.0))
-                        .gap_3()
-                        .bind_opacity(&op)
-                        .bind_translate_y(&ty)
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    view()
-                                        .w(px(32.0))
-                                        .h(px(32.0))
-                                        .rounded(px(10.0))
-                                        .border_curve(BorderCurve::Continuous)
-                                        .bg(move || accent.get().tokens().soft)
-                                        .items_center()
-                                        .justify_center()
-                                        .flex_shrink_0()
-                                        .child(glyph(ICON_SHIELD, 16.0, move || {
-                                            accent.get().tokens().primary
-                                        })),
-                                )
-                                .child(
-                                    view().flex_1().min_w(px(0.0)).child(
-                                        text(move || {
-                                            language.get().resolve().deep_link_confirm_title()
-                                        })
-                                        .text_size(px(16.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(Palette::TEXT_PRIMARY),
-                                    ),
-                                ),
-                        )
-                        .child(
-                            text(move || {
-                                let lang = language.get().resolve();
-                                match pending.get() {
-                                    Some(PendingDeepLink::ToggleProtection {
-                                        currently_enabled,
-                                    }) => lang.deep_link_confirm_toggle(currently_enabled),
-                                    Some(PendingDeepLink::PauseProtection) => {
-                                        lang.deep_link_confirm_pause()
-                                    }
-                                    Some(PendingDeepLink::ResumeProtection) => {
-                                        lang.deep_link_confirm_resume()
-                                    }
-                                    Some(PendingDeepLink::CheckDomain { .. }) => {
-                                        lang.deep_link_confirm_check()
-                                    }
-                                    Some(PendingDeepLink::AddSubscription { .. }) => {
-                                        lang.deep_link_confirm_add_list()
-                                    }
-                                    Some(PendingDeepLink::ApplyDnsStamp { .. }) => {
-                                        lang.deep_link_confirm_sdns()
-                                    }
-                                    None => "",
-                                }
-                            })
-                            .text_size(px(13.0))
-                            .text_color(Palette::TEXT_SECONDARY),
-                        )
-                        .child(when(
-                            move || {
-                                matches!(
-                                    pending.get(),
-                                    Some(
-                                        PendingDeepLink::CheckDomain { .. }
-                                            | PendingDeepLink::AddSubscription { .. }
-                                            | PendingDeepLink::ApplyDnsStamp { .. }
-                                    )
-                                )
-                            },
-                            move || {
-                                tone_tile()
-                                    .gap_1()
-                                    .child(
-                                        text(move || match pending.get() {
-                                            Some(PendingDeepLink::CheckDomain { domain }) => domain,
-                                            Some(PendingDeepLink::AddSubscription {
-                                                name, ..
-                                            }) => name,
-                                            Some(PendingDeepLink::ApplyDnsStamp {
-                                                summary, ..
-                                            }) => summary,
-                                            _ => String::new(),
-                                        })
-                                        .text_size(px(13.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(Palette::TEXT_PRIMARY),
-                                    )
-                                    .child(when(
-                                        move || {
-                                            matches!(
-                                                pending.get(),
-                                                Some(
-                                                    PendingDeepLink::AddSubscription { .. }
-                                                        | PendingDeepLink::ApplyDnsStamp { .. }
-                                                )
-                                            )
-                                        },
-                                        move || {
-                                            text(move || match pending.get() {
-                                                Some(PendingDeepLink::AddSubscription {
-                                                    url,
-                                                    ..
-                                                }) => url,
-                                                Some(PendingDeepLink::ApplyDnsStamp {
-                                                    stamp,
-                                                    ..
-                                                }) => stamp,
-                                                _ => String::new(),
-                                            })
-                                            .text_size(px(11.0))
-                                            .text_color(Palette::TEXT_MUTED)
-                                        },
-                                    ))
-                            },
-                        ))
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .justify_end()
-                                .flex_wrap()
-                                .gap_2()
-                                .pt_1()
-                                .child(action_button(
-                                    move || {
-                                        SharedString::from(language.get().resolve().btn_cancel())
-                                    },
-                                    "Cancel Deep Link",
-                                    false,
-                                    accent,
-                                    move || cancel.cancel_pending_deep_link(),
-                                ))
-                                .child(action_button(
-                                    move || {
-                                        SharedString::from(language.get().resolve().btn_confirm())
-                                    },
-                                    "Confirm Deep Link",
-                                    true,
-                                    accent,
-                                    move || confirm.confirm_pending_deep_link(),
-                                )),
-                        ),
+                    text(move || {
+                        let lang = language.get().resolve();
+                        match pending.get() {
+                            Some(PendingDeepLink::ToggleProtection { currently_enabled }) => {
+                                lang.deep_link_confirm_toggle(currently_enabled)
+                            }
+                            Some(PendingDeepLink::PauseProtection) => {
+                                lang.deep_link_confirm_pause()
+                            }
+                            Some(PendingDeepLink::ResumeProtection) => {
+                                lang.deep_link_confirm_resume()
+                            }
+                            Some(PendingDeepLink::CheckDomain { .. }) => {
+                                lang.deep_link_confirm_check()
+                            }
+                            Some(PendingDeepLink::AddSubscription { .. }) => {
+                                lang.deep_link_confirm_add_list()
+                            }
+                            Some(PendingDeepLink::ApplyDnsStamp { .. }) => {
+                                lang.deep_link_confirm_sdns()
+                            }
+                            None => "",
+                        }
+                    })
+                    .text_size(px(Type::BODY))
+                    .text_color(Palette::TEXT_SECONDARY),
                 )
+                .child(when(
+                    move || {
+                        matches!(
+                            pending.get(),
+                            Some(
+                                PendingDeepLink::CheckDomain { .. }
+                                    | PendingDeepLink::AddSubscription { .. }
+                                    | PendingDeepLink::ApplyDnsStamp { .. }
+                            )
+                        )
+                    },
+                    move || {
+                        tone_tile()
+                            .gap_1()
+                            .child(
+                                text(move || match pending.get() {
+                                    Some(PendingDeepLink::CheckDomain { domain }) => domain,
+                                    Some(PendingDeepLink::AddSubscription { name, .. }) => name,
+                                    Some(PendingDeepLink::ApplyDnsStamp { summary, .. }) => summary,
+                                    _ => String::new(),
+                                })
+                                .text_size(px(Type::BODY))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::TEXT_PRIMARY),
+                            )
+                            .child(when(
+                                move || {
+                                    matches!(
+                                        pending.get(),
+                                        Some(
+                                            PendingDeepLink::AddSubscription { .. }
+                                                | PendingDeepLink::ApplyDnsStamp { .. }
+                                        )
+                                    )
+                                },
+                                move || {
+                                    text(move || match pending.get() {
+                                        Some(PendingDeepLink::AddSubscription { url, .. }) => url,
+                                        Some(PendingDeepLink::ApplyDnsStamp { stamp, .. }) => {
+                                            stamp
+                                        }
+                                        _ => String::new(),
+                                    })
+                                    .text_size(px(Type::CAPTION))
+                                    .text_color(Palette::TEXT_MUTED)
+                                },
+                            ))
+                    },
+                ));
+
+            let footer = view()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .flex_wrap()
+                .gap_2()
+                .pt_1()
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().btn_cancel()),
+                    "Cancel Deep Link",
+                    false,
+                    accent,
+                    move || cancel.cancel_pending_deep_link(),
+                ))
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().btn_confirm()),
+                    "Confirm Deep Link",
+                    true,
+                    accent,
+                    move || confirm.confirm_pending_deep_link(),
+                ));
+
+            modal_shell(
+                "deep-link-confirm-modal",
+                55,
+                440.0,
+                None,
+                ICON_SHIELD,
+                move || accent.get().tokens().primary,
+                move || accent.get().tokens().soft,
+                move || SharedString::from(language.get().resolve().deep_link_confirm_title()),
+                body,
+                footer,
+            )
         },
     )
 }
