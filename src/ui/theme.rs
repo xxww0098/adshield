@@ -5,8 +5,10 @@
 //! accent seeds (`ThemeAccent`), connected segmented button controls,
 //! and custom-styled pill switches and inputs.
 
+use std::rc::Rc;
+
 use nsh_base::{button, input, switch, theme};
-use nsh_core::{BoxShadow, Color, prelude::*};
+use nsh_core::{BoxShadow, Color, Hsla, prelude::*};
 
 use crate::{
     state::ThemeAccent,
@@ -14,7 +16,7 @@ use crate::{
         icons::{ICON_CHEVRON_DOWN, glyph},
         motion::{
             DURATION_FEEDBACK_MS, DURATION_STATE_MS, animate_disclosure_layout, chevron_rotate,
-            reveal_on_mount,
+            reveal_on_mount, sync_spin_animation,
         },
     },
 };
@@ -23,14 +25,68 @@ use crate::{
 pub struct Space;
 
 impl Space {
-    /// Tight internal pairing (icon-to-label, title-to-subtitle): `4pt`.
-    pub const TIGHT: f32 = 4.0;
     /// Sibling control and grouped list-row rhythm: `8pt`.
     pub const ITEM: f32 = 8.0;
     /// Inner card separation between distinct blocks: `14pt`.
     pub const CARD: f32 = 14.0;
     /// Generous separation between top-level cards and sections: `20pt`.
     pub const SECTION: f32 = 20.0;
+}
+
+/// Documented continuous squircle corner radius tokens (`BorderCurve::Continuous`).
+pub struct Radius;
+
+impl Radius {
+    /// Micro pill / small icon tile (`8pt`).
+    pub const MICRO: f32 = 8.0;
+    /// Compact inner icon badge (`10pt`).
+    pub const CHIP: f32 = 10.0;
+    /// Leading protocol / disclosure icon squircle (`11pt`).
+    pub const ICON_TILE: f32 = 11.0;
+    /// Compact row item / sidebar active indicator (`12pt`).
+    pub const ROW: f32 = 12.0;
+    /// Text input & inline banner (`14pt`).
+    pub const INPUT: f32 = 14.0;
+    /// Recessed inner tile & floating toast shell (`16pt`).
+    pub const TILE: f32 = 16.0;
+    /// Telemetry sub-card (`18pt`).
+    pub const SUBCARD: f32 = 18.0;
+    /// Floating NavigationDock active halo (`20pt`).
+    pub const DOCK_HALO: f32 = 20.0;
+    /// Outer end of connected segmented control (`22pt`).
+    pub const SEGMENT_OUTER: f32 = 22.0;
+    /// Primary elevated card (`24pt`).
+    pub const CARD: f32 = 24.0;
+    /// Floating mobile NavigationDock capsule (`28pt`).
+    pub const DOCK: f32 = 28.0;
+    /// Hero right-side organic accent bay (`40pt`).
+    pub const HERO_BAY: f32 = 40.0;
+}
+
+/// Documented typography scale (`px`) across all AdShield screens.
+pub struct Type;
+
+impl Type {
+    /// Micro badge / protocol tag (`10pt`).
+    pub const MICRO: f32 = 10.0;
+    /// Caption, hint, metadata (`11pt`).
+    pub const CAPTION: f32 = 11.0;
+    /// Secondary label, badge, chip (`12pt`).
+    pub const LABEL: f32 = 12.0;
+    /// Body copy & row value (`13pt`).
+    pub const BODY: f32 = 13.0;
+    /// Card header & row title (`14pt`).
+    pub const SUBHEAD: f32 = 14.0;
+    /// Section card title (`15pt`).
+    pub const CARD_TITLE: f32 = 15.0;
+    /// Modal title (`16pt`).
+    pub const MODAL_TITLE: f32 = 16.0;
+    /// Hero protection headline (`19pt`).
+    pub const HERO: f32 = 19.0;
+    /// Primary numeric metric readout (`22pt`).
+    pub const METRIC: f32 = 22.0;
+    /// Screen top header title (`26pt`).
+    pub const PAGE_TITLE: f32 = 26.0;
 }
 
 /// Core neutral and semantic tokens for light (cool pearl) and
@@ -98,6 +154,25 @@ impl Palette {
     pub const TOAST_TOP: AdaptiveColor = AdaptiveColor::rgb(0xFFFFFF, 0x25211D);
     /// Floating toast gradient bottom surface (`#F7F9FC` in light, `#1D1A17` in dark).
     pub const TOAST_BOTTOM: AdaptiveColor = AdaptiveColor::rgb(0xF7F9FC, 0x1D1A17);
+    /// Unchecked toggle switch track surface.
+    pub const SWITCH_TRACK_OFF: AdaptiveColor = AdaptiveColor::rgb(0xCBD5E1, 0x44403B);
+    /// High-contrast white ink on neutral/paused badges or controls.
+    pub const ON_NEUTRAL: AdaptiveColor = AdaptiveColor::rgb(0xFFFFFF, 0xFFFFFF);
+    /// Modal backdrop scrim overlay.
+    pub const MODAL_SCRIM: AdaptiveColor = AdaptiveColor {
+        light: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 0.0,
+            a: 0.52,
+        },
+        dark: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 0.0,
+            a: 0.72,
+        },
+    };
 }
 
 /// Crisp 1px toast hairline border (`rgba(214, 219, 227, 0.95)` light, subtle warm edge dark).
@@ -148,8 +223,6 @@ pub struct AccentTokens {
     pub series_muted: AdaptiveColor,
     /// Preview swatch color shown in Settings color picker.
     pub swatch: AdaptiveColor,
-    /// Tailwind checked-track class for `nsh_base::switch`.
-    pub switch_checked_class: &'static str,
 }
 
 impl ThemeAccent {
@@ -164,7 +237,6 @@ impl ThemeAccent {
                 soft: AdaptiveColor::rgb(0xE6F1FF, 0x33271A),
                 series_muted: AdaptiveColor::rgb(0x7AB8FF, 0x996B3D),
                 swatch: AdaptiveColor::rgb(0x0A7AFF, 0xF99D3B),
-                switch_checked_class: "checked:bg-[#0A7AFF] dark:checked:bg-[#F99D3B]",
             },
             Self::Blue => AccentTokens {
                 primary: AdaptiveColor::rgb(0x0A7AFF, 0x4EA1FF),
@@ -172,7 +244,6 @@ impl ThemeAccent {
                 soft: AdaptiveColor::rgb(0xE6F1FF, 0x172A40),
                 series_muted: AdaptiveColor::rgb(0x7AB8FF, 0x3A6EA6),
                 swatch: AdaptiveColor::rgb(0x0A7AFF, 0x4EA1FF),
-                switch_checked_class: "checked:bg-[#0A7AFF] dark:checked:bg-[#4EA1FF]",
             },
             Self::Amber => AccentTokens {
                 primary: AdaptiveColor::rgb(0xEA7B12, 0xF99D3B),
@@ -180,7 +251,6 @@ impl ThemeAccent {
                 soft: AdaptiveColor::rgb(0xFFF1E2, 0x33271A),
                 series_muted: AdaptiveColor::rgb(0xF5B576, 0x996B3D),
                 swatch: AdaptiveColor::rgb(0xEA7B12, 0xF99D3B),
-                switch_checked_class: "checked:bg-[#EA7B12] dark:checked:bg-[#F99D3B]",
             },
             Self::Emerald => AccentTokens {
                 primary: AdaptiveColor::rgb(0x059669, 0x34D399),
@@ -188,7 +258,6 @@ impl ThemeAccent {
                 soft: AdaptiveColor::rgb(0xE6FAF2, 0x143326),
                 series_muted: AdaptiveColor::rgb(0x6EE7B7, 0x2E8A68),
                 swatch: AdaptiveColor::rgb(0x059669, 0x34D399),
-                switch_checked_class: "checked:bg-[#059669] dark:checked:bg-[#34D399]",
             },
             Self::Violet => AccentTokens {
                 primary: AdaptiveColor::rgb(0x6D4AFF, 0xA78BFA),
@@ -196,7 +265,6 @@ impl ThemeAccent {
                 soft: AdaptiveColor::rgb(0xEFEAFF, 0x271F3D),
                 series_muted: AdaptiveColor::rgb(0xB39DFF, 0x6E5B9E),
                 swatch: AdaptiveColor::rgb(0x6D4AFF, 0xA78BFA),
-                switch_checked_class: "checked:bg-[#6D4AFF] dark:checked:bg-[#A78BFA]",
             },
         }
     }
@@ -205,7 +273,7 @@ impl ThemeAccent {
 /// Primary elevated card (`24px` continuous squircle corners, soft diffuse shadow, subtle edge).
 pub fn card() -> View {
     view()
-        .rounded(px(24.0))
+        .rounded(px(Radius::CARD))
         .border_curve(BorderCurve::Continuous)
         .bg(Palette::CARD)
         .border_1()
@@ -217,7 +285,7 @@ pub fn card() -> View {
 /// Recessed inner block tile (`SurfaceLevel.block`, `16px` continuous corners).
 pub fn tone_tile() -> View {
     view()
-        .rounded(px(16.0))
+        .rounded(px(Radius::TILE))
         .border_curve(BorderCurve::Continuous)
         .bg(Palette::TONE)
         .p_3()
@@ -240,7 +308,7 @@ pub fn card_header(
         .child(glyph(icon_svg, 16.0, Palette::TEXT_SECONDARY))
         .child(
             text(title)
-                .text_size(px(14.0))
+                .text_size(px(Type::SUBHEAD))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(Palette::TEXT_PRIMARY),
         )
@@ -267,7 +335,7 @@ pub fn page_scroll_body(max_width: f32, content: impl IntoElement) -> impl IntoE
 pub fn section_heading(title: impl IntoReactive<SharedString>) -> impl IntoElement {
     view().px_1().pt_1().child(
         text(title)
-            .text_size(px(12.0))
+            .text_size(px(Type::LABEL))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(Palette::TEXT_SECONDARY),
     )
@@ -291,7 +359,7 @@ pub fn badge(
         .child(
             text(label)
                 .truncate()
-                .text_size(px(11.0))
+                .text_size(px(Type::CAPTION))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(fg)
                 .transition_colors()
@@ -299,22 +367,26 @@ pub fn badge(
         )
 }
 
-/// Pill action button (filled accent primary or soft recessed secondary).
-pub fn action_button(
+#[allow(clippy::too_many_arguments)]
+fn build_pill_button<B>(
+    icon: Option<(&'static str, B)>,
     title: impl IntoReactive<SharedString>,
     accessibility_label: impl Into<SharedString>,
     primary: bool,
     accent: Signal<ThemeAccent>,
     on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    button()
+) -> impl IntoElement
+where
+    B: Fn() -> bool + Copy + 'static,
+{
+    let has_icon = icon.is_some();
+    let mut btn = button()
         .accessibility_label(Some(accessibility_label.into()))
         .on_press(on_press)
         .cursor_pointer()
         .flex_shrink_0()
         .min_h(px(36.0))
         .hit_slop(EdgeInsets::all(px(4.0)))
-        .px_4()
         .py_2()
         .rounded_full()
         .bg(move || {
@@ -349,21 +421,54 @@ pub fn action_button(
             s.ring(px(2.0))
                 .ring_color(move || accent.get().tokens().primary)
                 .ring_offset(px(2.0))
-        })
-        .child(
-            text(title)
-                .text_size(px(13.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || {
+        });
+
+    if let Some((icon_svg, busy)) = icon {
+        btn = btn
+            .busy(busy)
+            .flex_row()
+            .gap_1()
+            .px_3()
+            .child(
+                glyph(icon_svg, 14.0, move || {
                     if primary {
                         accent.get().tokens().on_primary
                     } else {
-                        Palette::TEXT_PRIMARY
+                        Palette::TEXT_SECONDARY
                     }
                 })
-                .transition_colors()
-                .duration(DURATION_FEEDBACK_MS),
-        )
+                .style_when(busy, |s| s.animation(sync_spin_animation())),
+            );
+    } else {
+        btn = btn.px_4();
+    }
+
+    let font_size = if has_icon { Type::LABEL } else { Type::BODY };
+    btn.child(
+        text(title)
+            .text_size(px(font_size))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(move || {
+                if primary {
+                    accent.get().tokens().on_primary
+                } else {
+                    Palette::TEXT_PRIMARY
+                }
+            })
+            .transition_colors()
+            .duration(DURATION_FEEDBACK_MS),
+    )
+}
+
+/// Pill action button (filled accent primary or soft recessed secondary).
+pub fn action_button(
+    title: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    primary: bool,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    build_pill_button::<fn() -> bool>(None, title, accessibility_label, primary, accent, on_press)
 }
 
 /// Subtle caution/destructive secondary pill button (e.g. Reset Defaults).
@@ -400,7 +505,7 @@ pub fn danger_action_button(
         })
         .child(
             text(title)
-                .text_size(px(13.0))
+                .text_size(px(Type::BODY))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(Palette::BLOCKED),
         )
@@ -415,64 +520,90 @@ pub fn icon_action_button(
     accent: Signal<ThemeAccent>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    action_button_busy(
+        icon_svg,
+        title,
+        accessibility_label,
+        primary,
+        || false,
+        accent,
+        on_press,
+    )
+}
+
+/// Pill action button with leading 14px vector icon and reactive busy/spin state.
+pub fn action_button_busy(
+    icon_svg: &'static str,
+    title: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    primary: bool,
+    busy: impl Fn() -> bool + Copy + 'static,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    build_pill_button(
+        Some((icon_svg, busy)),
+        title,
+        accessibility_label,
+        primary,
+        accent,
+        on_press,
+    )
+}
+
+/// Selectable pill choice button (e.g., Language chips, GitHub mirror pills).
+pub fn pill_choice_button(
+    title: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    selected: impl Fn() -> bool + Copy + 'static,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
     button()
+        .selected(selected)
         .accessibility_label(Some(accessibility_label.into()))
         .on_press(on_press)
         .cursor_pointer()
-        .flex_shrink_0()
         .min_h(px(36.0))
         .hit_slop(EdgeInsets::all(px(4.0)))
         .flex_row()
+        .items_center()
+        .justify_center()
         .gap_1()
         .px_3()
         .py_2()
         .rounded_full()
         .bg(move || {
-            if primary {
+            if selected() {
                 accent.get().tokens().primary
             } else {
-                Palette::CARD
+                Palette::TONE
             }
         })
-        .border_1()
-        .border_color(move || {
-            if primary {
-                AdaptiveColor::TRANSPARENT
-            } else {
-                Palette::BORDER
-            }
-        })
-        .items_center()
-        .justify_center()
         .transition()
         .duration(DURATION_FEEDBACK_MS)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
         .hover(move |s| {
-            if primary {
-                s.opacity(0.92)
-            } else {
-                s.bg(Palette::CARD_HOVER)
-            }
+            s.bg(move || {
+                if selected() {
+                    accent.get().tokens().primary
+                } else {
+                    Palette::TONE_HOVER
+                }
+            })
         })
-        .active(|s| s.scale(0.95).opacity(0.84))
+        .active(|s| s.scale(0.96).opacity(0.82))
         .focus_visible(move |s| {
             s.ring(px(2.0))
                 .ring_color(move || accent.get().tokens().primary)
-                .ring_offset(px(2.0))
+                .ring_offset(px(1.5))
         })
-        .child(glyph(icon_svg, 14.0, move || {
-            if primary {
-                accent.get().tokens().on_primary
-            } else {
-                Palette::TEXT_SECONDARY
-            }
-        }))
         .child(
             text(title)
-                .text_size(px(12.0))
+                .text_size(px(Type::LABEL))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || {
-                    if primary {
+                    if selected() {
                         accent.get().tokens().on_primary
                     } else {
                         Palette::TEXT_PRIMARY
@@ -480,6 +611,40 @@ pub fn icon_action_button(
                 })
                 .transition_colors()
                 .duration(DURATION_FEEDBACK_MS),
+        )
+}
+
+/// Compact neutral pill chip button (e.g., diagnostic quick-test chips, removable tag chips).
+pub fn chip_button(
+    label: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .accessibility_label(Some(accessibility_label.into()))
+        .on_press(on_press)
+        .cursor_pointer()
+        .min_h(px(32.0))
+        .hit_slop(EdgeInsets::all(px(6.0)))
+        .px_3()
+        .py_1()
+        .rounded_full()
+        .bg(Palette::TONE)
+        .transition()
+        .duration(DURATION_FEEDBACK_MS)
+        .ease_bezier(0.16, 1.0, 0.3, 1.0)
+        .hover(|s| s.bg(Palette::TONE_HOVER))
+        .active(|s| s.scale(0.94).opacity(0.82))
+        .focus_visible(|s| {
+            s.ring(px(2.0))
+                .ring_color(Palette::TEXT_SECONDARY)
+                .ring_offset(px(1.5))
+        })
+        .child(
+            text(label)
+                .text_size(px(Type::CAPTION))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(Palette::TEXT_SECONDARY),
         )
 }
 
@@ -617,8 +782,12 @@ pub fn toggle_switch(
     accent: Signal<ThemeAccent>,
     on_change: impl Fn(bool) + 'static,
 ) -> impl IntoElement {
+    let checked_fn = Rc::new(checked);
+    let check_prop = checked_fn.clone();
+    let track_check = checked_fn;
+
     switch()
-        .checked(checked)
+        .checked(move || check_prop())
         .accessibility_label(Some(accessibility_label.into()))
         .on_change(move |val: &bool| on_change(*val))
         .hit_slop(EdgeInsets::all(px(6.0)))
@@ -629,16 +798,129 @@ pub fn toggle_switch(
                 .ring_color(move || accent.get().tokens().primary)
                 .ring_offset(px(2.0))
         })
-        .track_class(move || {
-            let checked_cls = accent.get().tokens().switch_checked_class;
-            Some(SharedString::from(format!(
-                "w-[48px] h-[28px] rounded-full p-[3px] justify-center bg-[#CBD5E1] dark:bg-[#44403B] {checked_cls} transition-colors duration-200 ease-out"
-            )))
+        .track_class(Some(
+            "w-[48px] h-[28px] rounded-full p-[3px] justify-center transition-colors duration-200 ease-out"
+                .into(),
+        ))
+        .track_style(move |s| {
+            s.bg(move || {
+                if track_check() {
+                    accent.get().tokens().primary
+                } else {
+                    Palette::SWITCH_TRACK_OFF
+                }
+            })
         })
         .thumb_class(Some(
             "w-[22px] h-[22px] rounded-full bg-white shadow-xs translate-x-0 checked:translate-x-[20px] origin-left checked:origin-right active:scale-x-[1.16] transition-transform ease-spring-[580,40]"
                 .into(),
         ))
+}
+
+/// Canonical settings toggle row (title, subtitle, and right-aligned pill toggle switch).
+pub fn toggle_row(
+    title: impl IntoReactive<SharedString>,
+    subtitle: impl IntoReactive<SharedString>,
+    checked: impl Fn() -> bool + 'static,
+    accessibility_label: &'static str,
+    accent: Signal<ThemeAccent>,
+    on_change: impl Fn(bool) + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap_1()
+                .child(
+                    text(title)
+                        .text_size(px(Type::SUBHEAD))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Palette::TEXT_PRIMARY),
+                )
+                .child(
+                    text(subtitle)
+                        .text_size(px(Type::CAPTION))
+                        .text_color(Palette::TEXT_MUTED),
+                ),
+        )
+        .child(toggle_switch(
+            checked,
+            accessibility_label,
+            accent,
+            on_change,
+        ))
+}
+
+/// Canonical centered modal dialog shell with scrim backdrop, icon header, body slot, and footer.
+#[allow(clippy::too_many_arguments)]
+pub fn modal_shell(
+    test_id: &'static str,
+    z_index: i32,
+    max_width: f32,
+    max_height: Option<f32>,
+    icon_svg: &'static str,
+    icon_fg: impl IntoReactive<AdaptiveColor>,
+    icon_bg: impl IntoReactive<AdaptiveColor>,
+    title: impl IntoReactive<SharedString>,
+    body: impl IntoElement,
+    footer: impl IntoElement,
+) -> View {
+    let (op, ty) = reveal_on_mount(10.0, 180.0);
+    let mut dialog = card()
+        .w_full()
+        .max_w(px(max_width))
+        .gap_3()
+        .bind_opacity(&op)
+        .bind_translate_y(&ty)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    view()
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .rounded(px(Radius::CHIP))
+                        .border_curve(BorderCurve::Continuous)
+                        .bg(icon_bg)
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(glyph(icon_svg, 16.0, icon_fg)),
+                )
+                .child(
+                    view().flex_1().min_w(px(0.0)).child(
+                        text(title)
+                            .text_size(px(Type::MODAL_TITLE))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(Palette::TEXT_PRIMARY),
+                    ),
+                ),
+        )
+        .child(body)
+        .child(footer);
+
+    if let Some(mh) = max_height {
+        dialog = dialog.max_h(px(mh));
+    }
+
+    view()
+        .test_id(test_id)
+        .absolute()
+        .inset_0()
+        .z_index(z_index)
+        .bg(Palette::MODAL_SCRIM)
+        .items_center()
+        .justify_center()
+        .p_4()
+        .pointer_events(PointerEvents::Auto)
+        .child(dialog)
 }
 
 /// Recessed pill text input (`rounded(px(14.0))`, continuous curve, subtle focus/surface).
@@ -661,7 +943,7 @@ pub fn text_input(
         .min_w(px(0.0))
         .h(px(44.0))
         .px_3()
-        .rounded(px(14.0))
+        .rounded(px(Radius::INPUT))
         .border_curve(BorderCurve::Continuous)
         .border_1()
         .border_color(AdaptiveColor::TRANSPARENT)
@@ -670,7 +952,7 @@ pub fn text_input(
         .duration(DURATION_FEEDBACK_MS)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
         .focus(|s| s.bg(Palette::CARD).border_color(Palette::BORDER))
-        .text_size(px(13.0))
+        .text_size(px(Type::BODY))
         .text_color(move || theme().foreground)
 }
 
@@ -920,12 +1202,6 @@ pub fn format_bytes(bytes: u64) -> String {
 /// Formats integer counts compactly (`0`, `148`, `12.4k`).
 #[must_use]
 pub fn format_count(count: usize) -> String {
-    format_count_u64(count as u64)
-}
-
-/// Formats `u64` counters compactly (`0`, `148`, `12.4k`).
-#[must_use]
-pub fn format_count_u64(count: u64) -> String {
     if count >= 10_000 {
         format!("{:.1}k", count as f64 / 1000.0)
     } else {

@@ -153,6 +153,3 @@ pub const ICON_SPINNER: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewB
 
 /// Downward chevron for collapsed disclosure drawers.
 pub const ICON_CHEVRON_DOWN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 9.5L12 15l5.5-5.5"/></svg>"##;
-
-/// Upward chevron for expanded disclosure drawers.
-pub const ICON_CHEVRON_UP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 14.5L12 9l5.5 5.5"/></svg>"##;

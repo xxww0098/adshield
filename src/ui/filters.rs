@@ -635,14 +635,7 @@ fn subscription_tile(
                                 .gap_2()
                                 .child(
                                     view().flex_1().min_w(px(0.0)).child(
-                                        text(move || {
-                                            let row = get_row();
-                                            language
-                                                .get()
-                                                .resolve()
-                                                .preset_title(&row.id, &row.name)
-                                                .to_owned()
-                                        })
+                                        text(move || get_row().name)
                                         .truncate()
                                         .text_size(px(14.0))
                                         .font_weight(FontWeight::SEMIBOLD)
@@ -664,14 +657,7 @@ fn subscription_tile(
                                 )),
                         )
                         .child(
-                            text(move || {
-                                let row = get_row();
-                                language
-                                    .get()
-                                    .resolve()
-                                    .preset_description(&row.id, &row.description)
-                                    .to_owned()
-                            })
+                            text(move || get_row().description)
                             .text_size(px(12.0))
                             .text_color(Palette::TEXT_MUTED),
                         ),

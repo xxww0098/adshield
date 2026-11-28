@@ -517,29 +517,6 @@ pub fn icon_flip_on_change<T: PartialEq + Copy + 'static>(
     (rotate, scale, opacity)
 }
 
-/// Restrained secondary scale settle on supporting status medallions (e.g., VPN shield medallion)
-/// when protection toggles. Zero boot choreography, no-op under Reduce Motion.
-#[must_use]
-pub fn status_echo_scale(enabled: Signal<bool>) -> AnimatedValue {
-    let scale = animated_value(1.0);
-    let previous = Cell::new(enabled.get_untracked());
-
-    effect(move || {
-        let next = enabled.get();
-        if previous.replace(next) == next {
-            return;
-        }
-        if reduce_motion() {
-            scale.set(1.0);
-        } else {
-            scale.set(0.92);
-            let _ = scale.spring(1.0, control_spring());
-        }
-    });
-
-    scale
-}
-
 /// Smooth GPU-composited horizontal ratio (`scaleX` with `origin_left`) for proportional bars
 /// without animating layout width. Initializes immediately to the starting ratio.
 #[must_use]
