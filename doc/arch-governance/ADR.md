@@ -7,7 +7,7 @@
 
 ## ADR-001: Single Canonical Desktop Proxy (`adshield-proxy`) — Delete `adshield-dns::http_proxy`
 
-- **Status**: Accepted (Wave 2 execution)
+- **Status**: Implemented & Verified (Wave 2, Commit `5184dfa`, `#15`)
 - **Context**:
   - `crates/adshield-dns/src/http_proxy.rs` (`1,143` LOC) defines `HttpFilterProxy` (single-request plain HTTP + `Connection: close`) and `UpstreamProxy` / `DEFAULT_SYSTEM_PROXY_PORT`.
   - `HttpFilterProxy::start` has **zero production callers**; `src/state/` already migrated to `adshield_proxy::DesktopProxyServer` (`crates/adshield-proxy/src/lib.rs`).
@@ -21,7 +21,7 @@
 
 ## ADR-002: `ControlPlaneBackend` as the Canonical Runtime Lifecycle Boundary
 
-- **Status**: Accepted (Wave 3 execution)
+- **Status**: Implemented & Verified (Wave 3, Commit `a58d8fe`, `#29`)
 - **Context**:
   - `src/control_plane/` defines `ControlPlaneBackend` and 4 implementations (`DesktopProxyBackend`, `DesktopTunBackend`, `MacOsNetExtBackend`, `HeadlessControlPlaneFake`), plus `detect_preferred_tier`.
   - Currently `AppController` (`src/state/protection.rs`, `src/state/filters.rs`) completely bypasses `ControlPlaneBackend`, directly managing `http_proxy_server`, `local_server`, `tls_mitm_engine`, and `system_proxy`, while `ControlPlaneBackend` implementations are unused sync status stubs.
@@ -35,7 +35,7 @@
 
 ## ADR-003: Configuration & Enum SSOT (`adshield-proto` <-> `adshield-dns`)
 
-- **Status**: Accepted (Wave 2 execution)
+- **Status**: Implemented & Verified (Wave 2, Commit `5184dfa`, `#15`)
 - **Context**:
   - `BlockMode` (`adshield-dns/src/wire.rs:31-46`) duplicates `DnsBlockModeConfig` (`adshield-proto/src/config.rs:111-120`), requiring manual mapping in `src/state/mod.rs:1407-1415`.
   - `ResolverConfig` (`adshield-dns/src/resolver.rs:92-128`) duplicates ~12 fields of `DnsServiceConfig` (`adshield-proto/src/config.rs:125-156`). As a result, `crates/adshield-netext-ffi/src/c_abi.rs:90-103,164-176` manually copies fields and **silently omits** `adblock_block_mode` / `hosts_block_mode`.
@@ -49,7 +49,7 @@
 
 ## ADR-004: Workspace Dependency & Feature Graph Hygiene
 
-- **Status**: Accepted (Wave 2 execution)
+- **Status**: Implemented & Verified (Wave 2, Commit `5184dfa`, `#15`)
 - **Context**:
   - `jni` has version skew (`"0.21"` in root `Cargo.toml:119` vs `"0.22"` in `crates/adshield-ffi/Cargo.toml`).
   - `base64`, `bytes`, `http`, `quinn`, `ring`, `zeroize` are un-workspaced; `adshield-proxy` and `adshield-netext-ffi` use `{ path = ... }` instead of `.workspace = true`; `adshield-dns/Cargo.toml` declares `tokio` twice.
@@ -63,7 +63,7 @@
 
 ## ADR-005: `src/state/` Domain Cohesion & `helpers.rs` Dissolution
 
-- **Status**: Accepted (Wave 3 execution)
+- **Status**: Implemented & Verified (Wave 3, Commit `516e0e5`, `#22`)
 - **Context**:
   - `src/state/helpers.rs` (`928` LOC) is a non-cohesive grab-bag spanning persistence, DNS stamp formatting, subscription fetching, rule compilation, export text, toast timing, and GitHub updater semver logic.
   - `src/state/` also repeats `sdns` parsing (`mod.rs`, `settings.rs`, `protection.rs`), GitHub mirror candidate loops (`filters.rs` 3x + `helpers.rs` 5x), and `vpn.status` transition handlers (`mod.rs` 2x).
@@ -77,7 +77,7 @@
 
 ## ADR-006: `src/ui/` Design System SSOT, Logic Isolation & `src/i18n/` Modularization
 
-- **Status**: Accepted (Wave 4 execution)
+- **Status**: Implemented & Verified (Wave 4, Commits `fedc489` + `b0ac12b`, `#32` & `#38`)
 - **Context**:
   - `src/ui/*` (`8,923` LOC) contains duplicated modal scaffolds (`feedback.rs` 4x), pill/chip builders (`settings.rs` 4x, `protection.rs` 1x), toggle rows (`settings.rs`), inline scrims/colors/radii/typography, 4 dead symbols, a real color-swap bug (`settings.rs:2088-2110` `badge(fg, bg)`), and domain logic leaks (`RECOMMENDED_LIST_CATALOG`, `local://`, rule syntax classification, notification permission branching).
   - `src/i18n.rs` (`6,037` LOC) holds 405 methods in one file including 19 dead methods and 2 obsolete `preset_*` no-op stubs.
@@ -92,7 +92,7 @@
 
 ## ADR-007: Shared Network, Host, Glob & Cache-Stem Utility Canonicalization
 
-- **Status**: Accepted (Wave 2–3 execution)
+- **Status**: Implemented & Verified (Waves 2–3, Commits `5184dfa` + `d7eb9a3` + `516e0e5`, `#15`, `#18`, `#22`)
 - **Context**:
   - `is_loopback_*` is implemented 3 times (`http_proxy.rs:852`, `peel.rs:832`, `system_proxy.rs:399`) plus ad-hoc `.ip().is_loopback()` checks; `is_private_or_link_local` vs `is_local_or_private_host` diverge on `[]`/`.localhost`.
   - `parse_authority_host_port` is implemented 4 times (`http_proxy.rs`, `upstream.rs`, `stamp.rs`, `peel.rs`).
@@ -105,7 +105,7 @@
 
 ## ADR-008: Hot-Path Performance & Safety Hygiene
 
-- **Status**: Accepted (Wave 2 execution)
+- **Status**: Implemented & Verified (Wave 2, Commit `d7eb9a3`, `#18`)
 - **Context**:
   - `crates/adshield-proxy/src/filters.rs:1240` compiles `regex::Regex::new` inside per-request `apply_remove_params_to_uri`.
   - `crates/adshield-netext-ffi/src/h3_mitm.rs:320,384` uses `.unwrap()` in non-test production code.
