@@ -33,7 +33,12 @@ jobs:
         run: cargo test --workspace --all-features
 
       - name: Check WebAssembly target
-        run: cargo check --target wasm32-unknown-unknown -p adshield --lib
+        run: RUSTFLAGS="-D warnings" cargo check --target wasm32-unknown-unknown -p adshield --lib
+
+      - name: Check slim mobile & filter isolation
+        run: |
+          cargo check -p adshield-filter --no-default-features
+          cargo check -p adshield-ffi
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
