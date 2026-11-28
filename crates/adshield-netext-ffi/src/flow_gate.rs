@@ -14,7 +14,7 @@
 use std::{net::IpAddr, sync::Arc};
 
 use adshield_filter::{OwnedSnapshot, SnapshotVerdict};
-use adshield_proto::{FilteredAppEntry, ServiceConfig};
+use adshield_proto::{FilteredAppEntry, ServiceConfig, wildcard_glob_matches};
 use adshield_tls::{QuicInitialReassembler, QuicReassemblyOutcome, SslExclusionPolicy};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
@@ -298,37 +298,10 @@ fn is_app_in_filter_allowlist(app: &FlowAppMeta, allowlist: &[FilteredAppEntry])
             && entry
                 .path_globs
                 .iter()
-                .any(|glob| path_glob_matches(&glob.to_ascii_lowercase(), p))
+                .any(|glob| wildcard_glob_matches(&glob.to_ascii_lowercase(), p))
         {
             return true;
         }
     }
     false
-}
-
-fn path_glob_matches(pattern: &str, text: &str) -> bool {
-    let p = pattern.as_bytes();
-    let t = text.as_bytes();
-    let (mut pi, mut ti) = (0usize, 0usize);
-    let (mut star, mut match_idx) = (None, 0usize);
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == b'?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == b'*' {
-            star = Some(pi);
-            match_idx = ti;
-            pi += 1;
-        } else if let Some(s) = star {
-            pi = s + 1;
-            match_idx += 1;
-            ti = match_idx;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == b'*' {
-        pi += 1;
-    }
-    pi == p.len()
 }

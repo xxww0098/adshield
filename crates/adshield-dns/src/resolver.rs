@@ -45,6 +45,7 @@ use adshield_filter::{
     BlockReason, Decision, DnsRecordType, FilterEngine, domain_matches_suffix, normalize_domain,
     wildcard_matches,
 };
+use adshield_proto::{ServiceConfig, is_local_or_private_host};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -147,6 +148,35 @@ impl Default for ResolverConfig {
             query_logging_enabled: true,
             upstream_label: UPSTREAM_PRESETS[0].name.to_owned(),
         }
+    }
+}
+
+impl ResolverConfig {
+    /// Constructs a [`ResolverConfig`] initialized from [`ServiceConfig`].
+    #[must_use]
+    pub fn from_service_config(cfg: &ServiceConfig) -> Self {
+        let mut out = Self::default();
+        out.apply_service_config(cfg);
+        out
+    }
+
+    /// Synchronizes all shared DNS/filtering settings from [`ServiceConfig`] without overwriting
+    /// runtime-only fields (such as `upstream_label` or `negative_cache_enabled`).
+    pub fn apply_service_config(&mut self, cfg: &ServiceConfig) {
+        self.protection_enabled = cfg.protection_enabled;
+        self.block_mode = BlockMode::from(&cfg.dns.adblock_block_mode);
+        self.hosts_block_mode = Some(BlockMode::from(&cfg.dns.hosts_block_mode));
+        self.blocked_response_ttl_secs = cfg.dns.blocked_response_ttl_secs;
+        self.cname_uncloaking = cfg.dns.cname_uncloaking;
+        self.cache_enabled = cfg.dns.cache_enabled;
+        self.optimistic_cache = cfg.dns.optimistic_cache;
+        self.strip_ech_param = cfg.dns.strip_ech_param;
+        self.strip_h3_alpn = cfg.dns.strip_h3_alpn;
+        self.block_ipv6 = cfg.dns.block_ipv6;
+        self.enable_dnssec_ok = cfg.dns.enable_dnssec_ok;
+        self.sequoia_private_relay_workaround = cfg.dns.sequoia_private_relay_workaround;
+        self.fallback_domains.clone_from(&cfg.dns.fallback_domains);
+        self.query_logging_enabled = cfg.diagnostics.query_logging_enabled;
     }
 }
 
@@ -1117,31 +1147,4 @@ fn matches_fallback_domain(domain: &str, patterns: &[String]) -> bool {
         }
     }
     false
-}
-
-fn is_local_or_private_host(host: &str) -> bool {
-    let lower = host.to_ascii_lowercase();
-    if lower == "localhost"
-        || lower.ends_with(".localhost")
-        || lower.ends_with(".local")
-        || lower.ends_with(".internal")
-    {
-        return true;
-    }
-    match lower.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(v4)) => {
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
-        }
-        Ok(std::net::IpAddr::V6(v6)) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
-        }
-        Err(_) => false,
-    }
 }

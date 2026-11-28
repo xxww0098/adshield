@@ -939,7 +939,7 @@ impl AppController {
                             activation
                                 .chained_upstream
                                 .as_ref()
-                                .map(adshield_dns::UpstreamProxy::display_addr),
+                                .map(adshield_proto::UpstreamProxy::display_addr),
                         );
                         ctrl.system_proxy_error.set(None);
                     }

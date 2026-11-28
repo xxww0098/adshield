@@ -4,6 +4,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use adshield_filter::{DnsRecordType, normalize_domain};
+use adshield_proto::DnsBlockModeConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::error::DnsError;
@@ -54,6 +55,40 @@ impl BlockMode {
             Self::NxDomain => "NXDOMAIN",
             Self::Refused => "REFUSED",
             Self::CustomIp { .. } => "Custom IP",
+        }
+    }
+}
+
+impl From<&DnsBlockModeConfig> for BlockMode {
+    fn from(cfg: &DnsBlockModeConfig) -> Self {
+        match cfg {
+            DnsBlockModeConfig::NullIp => Self::NullIp,
+            DnsBlockModeConfig::NxDomain => Self::NxDomain,
+            DnsBlockModeConfig::Refused => Self::Refused,
+            DnsBlockModeConfig::CustomIp { ipv4, ipv6 } => Self::CustomIp {
+                ipv4: ipv4.trim().parse().unwrap_or(Ipv4Addr::UNSPECIFIED),
+                ipv6: ipv6.trim().parse().unwrap_or(Ipv6Addr::UNSPECIFIED),
+            },
+        }
+    }
+}
+
+impl From<DnsBlockModeConfig> for BlockMode {
+    fn from(cfg: DnsBlockModeConfig) -> Self {
+        Self::from(&cfg)
+    }
+}
+
+impl From<BlockMode> for DnsBlockModeConfig {
+    fn from(mode: BlockMode) -> Self {
+        match mode {
+            BlockMode::NullIp => Self::NullIp,
+            BlockMode::NxDomain => Self::NxDomain,
+            BlockMode::Refused => Self::Refused,
+            BlockMode::CustomIp { ipv4, ipv6 } => Self::CustomIp {
+                ipv4: ipv4.to_string(),
+                ipv6: ipv6.to_string(),
+            },
         }
     }
 }

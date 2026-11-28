@@ -228,7 +228,7 @@ impl DnsStamp {
     ) -> Result<UpstreamProtocol, StampError> {
         match self {
             Self::Plain { addr, .. } => {
-                let sock = parse_addr_with_default_port(addr, 53)
+                let sock = adshield_proto::parse_socket_with_default_port(addr, 53)
                     .ok_or(StampError::UnsupportedConversion("plain stamp missing IP"))?;
                 Ok(UpstreamProtocol::Udp {
                     addr: sock,
@@ -241,7 +241,7 @@ impl DnsStamp {
                 provider_name,
                 ..
             } => {
-                let sock = parse_addr_with_default_port(addr, 443)
+                let sock = adshield_proto::parse_socket_with_default_port(addr, 443)
                     .ok_or(StampError::UnsupportedConversion("DNSCrypt stamp missing IP"))?;
                 Ok(UpstreamProtocol::Dnscrypt {
                     addr: sock,
@@ -331,7 +331,7 @@ impl DnsStamp {
 
 fn collect_stamp_ips(addr: &str, stamp_ips: &[String], fallback: &[IpAddr]) -> Vec<IpAddr> {
     let mut out = Vec::new();
-    if let Some(sock) = parse_addr_with_default_port(addr, 443) {
+    if let Some(sock) = adshield_proto::parse_socket_with_default_port(addr, 443) {
         out.push(sock.ip());
     }
     for s in stamp_ips {
@@ -347,30 +347,9 @@ fn collect_stamp_ips(addr: &str, stamp_ips: &[String], fallback: &[IpAddr]) -> V
     out
 }
 
-fn parse_addr_with_default_port(raw: &str, default_port: u16) -> Option<SocketAddr> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Ok(sock) = trimmed.parse::<SocketAddr>() {
-        return Some(sock);
-    }
-    let unbracketed = trimmed.trim_matches(|c| c == '[' || c == ']');
-    if let Ok(ip) = unbracketed.parse::<IpAddr>() {
-        return Some(SocketAddr::new(ip, default_port));
-    }
-    None
-}
-
 fn split_host_and_port(raw: &str, default_port: u16) -> (String, u16) {
-    let trimmed = raw.trim();
-    if let Some((h, p)) = trimmed.rsplit_once(':')
-        && !h.contains(':')
-        && let Ok(port) = p.parse::<u16>()
-    {
-        return (h.to_owned(), port);
-    }
-    (trimmed.to_owned(), default_port)
+    adshield_proto::parse_authority_host_port(raw, default_port)
+        .unwrap_or_else(|_| (raw.trim().to_owned(), default_port))
 }
 
 fn read_u64_le(buf: &[u8], cursor: &mut usize) -> Result<u64, StampError> {

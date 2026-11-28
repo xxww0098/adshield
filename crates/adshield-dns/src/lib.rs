@@ -5,8 +5,6 @@ pub mod cache;
 #[cfg(all(feature = "dnscrypt", not(target_arch = "wasm32")))]
 pub mod dnscrypt;
 pub mod error;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod http_proxy;
 pub mod log_store;
 pub mod packet;
 pub mod resolver;
@@ -51,9 +49,6 @@ pub use crate::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::{
-    http_proxy::{
-        DEFAULT_MAX_PROXY_CONNECTIONS, DEFAULT_SYSTEM_PROXY_PORT, HttpFilterProxy, UpstreamProxy,
-    },
     server::{DEFAULT_MAX_INFLIGHT_QUERIES, LocalDnsServer},
     upstream::MultiUpstream,
 };

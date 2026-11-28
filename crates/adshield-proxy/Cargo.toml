@@ -13,16 +13,16 @@ default = []
 ech-aws-lc = ["adshield-tls/ech-aws-lc"]
 
 [dependencies]
-adshield-dns = { path = "../adshield-dns", features = ["full-http"] }
-adshield-filter = { path = "../adshield-filter", features = ["full-http"] }
+adshield-dns = { workspace = true, features = ["full-http"] }
+adshield-filter = { workspace = true, features = ["full-http"] }
 adshield-proto.workspace = true
 adshield-tls.workspace = true
 argon2 = "0.5"
-base64 = "0.22"
+base64.workspace = true
 brotli = { version = "7", default-features = false, features = ["std"] }
-bytes = "1"
+bytes.workspace = true
 flate2 = "1"
-http = "1"
+http.workspace = true
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "http2", "client", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "http1", "http2", "server-auto"] }
@@ -30,7 +30,7 @@ ipnet.workspace = true
 lol_html = "2"
 parking_lot.workspace = true
 regex.workspace = true
-ring = "0.17"
+ring.workspace = true
 rustc-hash.workspace = true
 rustls.workspace = true
 serde.workspace = true

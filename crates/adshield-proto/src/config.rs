@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 /// Current schema version for [`ServiceConfig`].
 pub const SERVICE_CONFIG_SCHEMA_VERSION: u32 = 1;
 
+/// Default preferred local port for AdShield's mixed HTTP/HTTPS/SOCKS5 system proxy.
+pub const DEFAULT_SYSTEM_PROXY_PORT: u16 = 17890;
+
 /// Default macOS NetworkExtension domain exclusions (user-editable).
 pub const DEFAULT_NE_EXCLUDE_DOMAINS: &[&str] = &["apple.com", "icloud.com"];
 
@@ -268,6 +271,57 @@ pub enum OutboundProxyKind {
     Https,
     Socks4,
     Socks5,
+}
+
+/// Existing upstream proxy detected before taking over system proxy settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpstreamProxy {
+    /// Upstream HTTP / HTTPS `CONNECT` proxy (including local mixed-port listeners).
+    Http { host: String, port: u16 },
+    /// Upstream SOCKS5-only proxy.
+    Socks5 { host: String, port: u16 },
+}
+
+impl UpstreamProxy {
+    /// Human-readable `host:port` display label.
+    #[must_use]
+    pub fn display_addr(&self) -> String {
+        match self {
+            Self::Http { host, port } | Self::Socks5 { host, port } => format!("{host}:{port}"),
+        }
+    }
+
+    /// Returns `true` when this upstream points to `local_port` on loopback.
+    #[must_use]
+    pub fn matches_local_port(&self, local_port: u16) -> bool {
+        let (host, port) = match self {
+            Self::Http { host, port } | Self::Socks5 { host, port } => (host.as_str(), *port),
+        };
+        port == local_port && crate::util::is_loopback_host(host)
+    }
+}
+
+impl From<UpstreamProxy> for OutboundProxyConfig {
+    fn from(up: UpstreamProxy) -> Self {
+        match up {
+            UpstreamProxy::Http { host, port } => Self {
+                enabled: true,
+                kind: OutboundProxyKind::Http,
+                host,
+                port,
+                username: None,
+                password: None,
+            },
+            UpstreamProxy::Socks5 { host, port } => Self {
+                enabled: true,
+                kind: OutboundProxyKind::Socks5,
+                host,
+                port,
+                username: None,
+                password: None,
+            },
+        }
+    }
 }
 
 /// Optional user-configured outbound proxy chain.

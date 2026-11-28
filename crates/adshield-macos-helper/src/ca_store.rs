@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use adshield_proto::hex_encode_upper;
 use adshield_tls::RootCaMaterial;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -82,7 +83,7 @@ impl RootCaStore {
         }
         match guard.as_ref() {
             Some(root) => {
-                let fp = hex_upper(&root.fingerprint_sha256());
+                let fp = hex_encode_upper(&root.fingerprint_sha256());
                 RootCaStatus {
                     installed_on_disk: true,
                     trusted_in_system_keychain: check_keychain_trust(&fp),
@@ -117,7 +118,7 @@ impl RootCaStore {
             }
         }
         let root = guard.as_ref().expect("root CA initialized");
-        let fp = hex_upper(&root.fingerprint_sha256());
+        let fp = hex_encode_upper(&root.fingerprint_sha256());
         let cert_path = self.ca_dir.join(ROOT_CERT_FILENAME);
 
         let trusted = if install_in_keychain {
@@ -179,7 +180,7 @@ impl RootCaStore {
         }
         let mut removed_any = false;
         if let Some(root) = guard.take() {
-            let fp = hex_upper(&root.fingerprint_sha256());
+            let fp = hex_encode_upper(&root.fingerprint_sha256());
             if remove_from_keychain {
                 let _ = remove_cert_from_system_keychain(&fp);
             }
@@ -262,15 +263,6 @@ fn write_file_mode(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> 
         f.sync_all()?;
     }
     Ok(())
-}
-
-fn hex_upper(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{b:02X}");
-    }
-    out
 }
 
 #[cfg(target_os = "macos")]

@@ -8,11 +8,11 @@ use std::{
 };
 
 use adshield_dns::{
-    BlockMode, DnsResolver, ResolverConfig, UpstreamProxy, build_query_packet, parse_message,
+    BlockMode, DnsResolver, ResolverConfig, build_query_packet, parse_message,
 };
 use adshield_filter::{DnsRecordType, FilterEngineBuilder};
 use adshield_proto::{
-    AntiDpiConfig, AntiDpiSplitStrategy, ServiceConfig,
+    AntiDpiConfig, AntiDpiSplitStrategy, ServiceConfig, UpstreamProxy,
 };
 use adshield_proxy::{
     ContentEncodingKind, DesktopProxyServer, HostNetworkContext, HttpRuleIndex, LocalParentalStore,

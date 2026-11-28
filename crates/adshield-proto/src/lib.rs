@@ -5,20 +5,27 @@ pub mod config;
 pub mod event;
 pub mod flags;
 pub mod ipc;
+pub mod util;
 
 pub use crate::{
     config::{
         AntiDpiConfig, AntiDpiSplitStrategy, AppFilterConfig, DEFAULT_DNS_EXCLUDE_APPS,
-        DEFAULT_FALLBACK_DOMAINS, DEFAULT_NE_EXCLUDE_DOMAINS, DiagnosticsConfig,
-        DnsBlockModeConfig, DnsServiceConfig, FilteredAppEntry, HttpsServiceConfig,
-        LocalParentalConfig, NetworkScopeConfig, OutboundProxyConfig, OutboundProxyKind,
-        SERVICE_CONFIG_SCHEMA_VERSION, ServiceConfig, StealthAndAntiDpiConfig, TcpKeepaliveConfig,
+        DEFAULT_FALLBACK_DOMAINS, DEFAULT_NE_EXCLUDE_DOMAINS, DEFAULT_SYSTEM_PROXY_PORT,
+        DiagnosticsConfig, DnsBlockModeConfig, DnsServiceConfig, FilteredAppEntry,
+        HttpsServiceConfig, LocalParentalConfig, NetworkScopeConfig, OutboundProxyConfig,
+        OutboundProxyKind, SERVICE_CONFIG_SCHEMA_VERSION, ServiceConfig, StealthAndAntiDpiConfig,
+        TcpKeepaliveConfig, UpstreamProxy,
     },
     event::{AppliedRuleRef, EventAction, EventProtocol, FilteringEvent},
     flags::{ResourceTypeFlags, RuleTypeFlags},
     ipc::{
         ControlCommand, ControlError, ControlResponse, IPC_PROTOCOL_MAJOR, IPC_PROTOCOL_MINOR,
         RuntimeStatus, RuntimeTier, SnapshotDescriptor, XpcHandshake,
+    },
+    util::{
+        fnv1a_64, hex_encode, hex_encode_upper, is_local_or_private_host, is_loopback_host,
+        is_private_or_link_local, parse_authority_host_port, parse_socket_with_default_port,
+        wildcard_glob_matches, wildcard_star_matches,
     },
 };
 

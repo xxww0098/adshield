@@ -13,7 +13,7 @@ use std::{
     sync::Mutex,
 };
 
-use adshield_proto::{ResourceTypeFlags, RuleTypeFlags};
+use adshield_proto::{ResourceTypeFlags, RuleTypeFlags, fnv1a_64, hex_encode};
 use ipnet::IpNet;
 use regex::{Regex, RegexBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -98,9 +98,7 @@ impl SnapshotHeader {
     /// Returns lowercase hex string of the BLAKE3 digest.
     #[must_use]
     pub fn blake3_hex(&self) -> String {
-        blake3::Hash::from_bytes(self.blake3_digest)
-            .to_hex()
-            .to_string()
+        hex_encode(&self.blake3_digest)
     }
 }
 
@@ -1160,15 +1158,6 @@ fn check_range(
         return Err(SnapshotError::CorruptLayout("section out of bounds"));
     }
     Ok(())
-}
-
-fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
 }
 
 fn read_u16_le(buf: &[u8], off: usize) -> u16 {

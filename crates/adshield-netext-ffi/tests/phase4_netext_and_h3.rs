@@ -11,7 +11,7 @@ use adshield_netext_ffi::{
     ChannelUdpSocket, FlowAppMeta, FlowGate, FlowGateDecision, NetExtEngine, ReconfigState,
     ReconfigStateMachine, SnapshotContainer, UdpDatagramAction, c_abi, run_h3_mitm_session,
 };
-use adshield_proto::{FilteredAppEntry, ServiceConfig};
+use adshield_proto::{DnsBlockModeConfig, FilteredAppEntry, ServiceConfig};
 use adshield_proxy::{FilterPipeline, HostNetworkContext, HttpRuleIndex};
 use adshield_tls::{RootCaMaterial, TlsMitmEngine};
 use bytes::{Buf, Bytes};
@@ -469,4 +469,56 @@ impl rustls::server::ResolvesServerCert for TestResolver {
     ) -> Option<Arc<rustls::sign::CertifiedKey>> {
         Some(Arc::clone(&self.0))
     }
+}
+
+#[test]
+fn netext_apply_config_propagates_dns_block_modes_and_ttl() {
+    let tmp = std::env::temp_dir().join(format!(
+        "adshield-netext-cfg-prop-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let engine = NetExtEngine::boot(&tmp).expect("boot netext engine");
+
+    let mut cfg = ServiceConfig {
+        protection_enabled: true,
+        ..ServiceConfig::default()
+    };
+    cfg.dns.adblock_block_mode = DnsBlockModeConfig::NxDomain;
+    cfg.dns.hosts_block_mode = DnsBlockModeConfig::Refused;
+    cfg.dns.blocked_response_ttl_secs = 120;
+
+    engine
+        .apply_config(cfg, &HostNetworkContext::default())
+        .expect("apply_config");
+
+    let rc = engine.pipeline_ctx().resolver.config();
+    assert!(rc.protection_enabled);
+    assert_eq!(rc.block_mode, adshield_dns::BlockMode::NxDomain);
+    assert_eq!(rc.hosts_block_mode, Some(adshield_dns::BlockMode::Refused));
+    assert_eq!(rc.blocked_response_ttl_secs, 120);
+
+    // CustomIp round-trip check
+    let mut cfg2 = ServiceConfig {
+        protection_enabled: true,
+        ..ServiceConfig::default()
+    };
+    cfg2.dns.adblock_block_mode = DnsBlockModeConfig::CustomIp {
+        ipv4: "198.51.100.9".to_owned(),
+        ipv6: "2001:db8::9".to_owned(),
+    };
+    engine
+        .apply_config(cfg2, &HostNetworkContext::default())
+        .expect("apply_config custom ip");
+
+    let rc2 = engine.pipeline_ctx().resolver.config();
+    assert_eq!(
+        rc2.block_mode,
+        adshield_dns::BlockMode::CustomIp {
+            ipv4: Ipv4Addr::new(198, 51, 100, 9),
+            ipv6: "2001:db8::9".parse::<Ipv6Addr>().unwrap(),
+        }
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp);
 }

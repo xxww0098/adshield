@@ -14,7 +14,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use adshield_dns::UpstreamProxy;
+use adshield_proto::{UpstreamProxy, is_loopback_host};
 use nsh_core::{JsonValue, fake::Fake};
 use serde::{Deserialize, Serialize};
 
@@ -394,11 +394,6 @@ pub fn networksetup_info_is_active(stdout: &str) -> bool {
         }
     }
     false
-}
-
-fn is_loopback_host(host: &str) -> bool {
-    let h = host.trim().trim_matches(|c| c == '[' || c == ']');
-    h.eq_ignore_ascii_case("localhost") || h == "127.0.0.1" || h == "::1"
 }
 
 /// Validates that a proxy host is a safe IPv4/IPv6 literal or DNS hostname without whitespace,

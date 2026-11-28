@@ -21,19 +21,22 @@ full-http = ["adshield-filter/full-http"]
 
 [dependencies]
 adshield-filter.workspace = true
+adshield-proto.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 tokio = { version = "1", default-features = false, features = ["sync"] }
-tracing.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-bytes = { version = "1", optional = true }
+bytes = { workspace = true, optional = true }
 h2 = { version = "0.4", optional = true }
-http = { version = "1", optional = true }
-quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"], optional = true }
-ring = { version = "0.17", optional = true }
+http = { workspace = true, optional = true }
+quinn = { workspace = true, optional = true }
+ring = { workspace = true, optional = true }
 rustls.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
+tracing.workspace = true
 webpki-roots.workspace = true

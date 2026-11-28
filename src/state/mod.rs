@@ -18,7 +18,7 @@ use adshield_dns::{
 #[cfg(not(target_arch = "wasm32"))]
 use adshield_dns::LocalDnsServer;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-use adshield_dns::DEFAULT_SYSTEM_PROXY_PORT;
+use adshield_proto::DEFAULT_SYSTEM_PROXY_PORT;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use adshield_proxy::{DesktopProxyServer, HttpRuleIndex};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -1404,15 +1404,7 @@ impl AppController {
     /// schema exchanged with the macOS System Extension and cross-platform data-plane backends.
     #[must_use]
     pub fn build_service_config(&self) -> adshield_proto::ServiceConfig {
-        let block_mode = match self.block_mode.get_untracked() {
-            BlockMode::NullIp => adshield_proto::DnsBlockModeConfig::NullIp,
-            BlockMode::NxDomain => adshield_proto::DnsBlockModeConfig::NxDomain,
-            BlockMode::Refused => adshield_proto::DnsBlockModeConfig::Refused,
-            BlockMode::CustomIp { ipv4, ipv6 } => adshield_proto::DnsBlockModeConfig::CustomIp {
-                ipv4: ipv4.to_string(),
-                ipv6: ipv6.to_string(),
-            },
-        };
+        let block_mode = adshield_proto::DnsBlockModeConfig::from(self.block_mode.get_untracked());
         let mut cfg = adshield_proto::ServiceConfig {
             protection_enabled: self.protection_enabled.get_untracked(),
             ..adshield_proto::ServiceConfig::default()

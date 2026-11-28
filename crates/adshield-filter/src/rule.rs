@@ -3,6 +3,7 @@
 
 use std::{fmt, str::FromStr};
 
+use adshield_proto::wildcard_star_matches;
 use serde::{Deserialize, Serialize};
 
 /// Maximum length of a single DNS label per RFC 1035.
@@ -1018,34 +1019,7 @@ fn parse_modifiers(raw_mods: &str) -> ModifierParseResult {
 /// Evaluates an ASCII glob pattern containing `*` wildcards against `domain`.
 #[must_use]
 pub fn wildcard_matches(pattern: &str, domain: &str) -> bool {
-    let p = pattern.as_bytes();
-    let s = domain.as_bytes();
-    let (mut pi, mut si) = (0usize, 0usize);
-    let mut star_pi: Option<usize> = None;
-    let mut star_si = 0usize;
-
-    while si < s.len() {
-        if pi < p.len() && p[pi] == s[si] {
-            pi += 1;
-            si += 1;
-        } else if pi < p.len() && p[pi] == b'*' {
-            star_pi = Some(pi);
-            pi += 1;
-            star_si = si;
-        } else if let Some(sp) = star_pi {
-            pi = sp + 1;
-            star_si += 1;
-            si = star_si;
-        } else {
-            return false;
-        }
-    }
-
-    while pi < p.len() && p[pi] == b'*' {
-        pi += 1;
-    }
-
-    pi == p.len()
+    wildcard_star_matches(pattern, domain)
 }
 
 /// Evaluates an anchored domain-boundary wildcard (`||ads*.example.com^`) against `domain`,

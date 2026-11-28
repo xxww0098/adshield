@@ -17,20 +17,20 @@ default = []
 ech-aws-lc = ["adshield-proxy/ech-aws-lc", "adshield-tls/ech-aws-lc"]
 
 [dependencies]
-adshield-dns = { path = "../adshield-dns", features = ["doh-h2", "doq", "dnscrypt", "full-http"] }
-adshield-filter = { path = "../adshield-filter", features = ["full-http"] }
+adshield-dns = { workspace = true, features = ["doh-h2", "doq", "dnscrypt", "full-http"] }
+adshield-filter = { workspace = true, features = ["full-http"] }
 adshield-proto.workspace = true
 adshield-proxy.workspace = true
 adshield-tls.workspace = true
-bytes = "1"
+bytes.workspace = true
 h3 = "0.0.8"
 h3-quinn = "0.0.10"
-http = "1"
+http.workspace = true
 parking_lot.workspace = true
-quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+quinn.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-zeroize = { version = "1", features = ["derive"] }
+zeroize.workspace = true

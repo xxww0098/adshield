@@ -12,10 +12,10 @@ workspace = true
 default = []
 # Desktop / macOS SysExt full HTTP/network/cosmetic rule parser and flat immutable snapshot engine.
 # Kept strictly opt-in so iOS (<15 MiB RAM), Android APK, and WASM builds remain compact.
-full-http = ["dep:adshield-proto", "dep:blake3", "dep:ipnet", "dep:memmap2"]
+full-http = ["dep:blake3", "dep:ipnet", "dep:memmap2"]
 
 [dependencies]
-adshield-proto = { workspace = true, optional = true }
+adshield-proto.workspace = true
 blake3 = { workspace = true, optional = true }
 ipnet = { workspace = true, optional = true }
 regex.workspace = true

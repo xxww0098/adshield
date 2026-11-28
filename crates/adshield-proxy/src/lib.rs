@@ -13,9 +13,9 @@ pub mod scriptlets;
 
 use std::{net::SocketAddr, sync::Arc};
 
-use adshield_dns::{DnsResolver, UpstreamProxy};
+use adshield_dns::DnsResolver;
 use adshield_proto::{
-    FilteringEvent, OutboundProxyConfig, OutboundProxyKind, ServiceConfig,
+    FilteringEvent, OutboundProxyConfig, ServiceConfig, UpstreamProxy,
 };
 use adshield_tls::TlsMitmEngine;
 use parking_lot::RwLock;
@@ -131,7 +131,7 @@ impl DesktopProxyServer {
         let local_addr = listener.local_addr()?;
 
         let sanitized_upstream =
-            upstream_proxy.filter(|up| !matches_self_port(up, local_addr.port()));
+            upstream_proxy.filter(|up| !up.matches_local_port(local_addr.port()));
         let chained_upstream = Arc::new(RwLock::new(sanitized_upstream));
 
         let filters = Arc::new(FilterPipeline::new(config, rules));
@@ -218,14 +218,15 @@ impl DesktopProxyServer {
         let slot = Arc::clone(&self.chained_upstream);
         let port = self.local_addr.port();
         Box::new(move |up| {
-            *slot.write() = up.filter(|u| !matches_self_port(u, port));
+            *slot.write() = up.filter(|u| !u.matches_local_port(port));
         })
     }
 
     /// Dynamically updates the chained upstream proxy (ignoring self-loop ports).
     pub fn set_upstream_proxy(&self, upstream_proxy: Option<UpstreamProxy>) {
+        let port = self.local_addr.port();
         *self.chained_upstream.write() =
-            upstream_proxy.filter(|u| !matches_self_port(u, self.local_addr.port()));
+            upstream_proxy.filter(|u| !u.matches_local_port(port));
     }
 
     /// Hot-updates the runtime [`ServiceConfig`] without restarting or dropping connections.
@@ -293,26 +294,7 @@ fn build_dialer_for_conn(
         .clone()
         .filter(|p| p.enabled);
 
-    let outbound_proxy = explicit_outbound.or_else(|| {
-        chained.map(|up| match up {
-            UpstreamProxy::Http { host, port } => OutboundProxyConfig {
-                enabled: true,
-                kind: OutboundProxyKind::Http,
-                host,
-                port,
-                username: None,
-                password: None,
-            },
-            UpstreamProxy::Socks5 { host, port } => OutboundProxyConfig {
-                enabled: true,
-                kind: OutboundProxyKind::Socks5,
-                host,
-                port,
-                username: None,
-                password: None,
-            },
-        })
-    });
+    let outbound_proxy = explicit_outbound.or_else(|| chained.map(OutboundProxyConfig::from));
 
     OutboundDialer::new(OutboundDialPolicy {
         outbound_proxy,
@@ -321,13 +303,4 @@ fn build_dialer_for_conn(
         allow_loopback_targets: cfg.network.filter_loopback_connections || allow_loopback_for_tests,
         self_listen_port: Some(self_port),
     })
-}
-
-fn matches_self_port(up: &UpstreamProxy, local_port: u16) -> bool {
-    let (host, port) = match up {
-        UpstreamProxy::Http { host, port } | UpstreamProxy::Socks5 { host, port } => {
-            (host.as_str(), *port)
-        }
-    };
-    port == local_port && is_loopback_name(host)
 }

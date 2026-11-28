@@ -87,20 +87,7 @@ impl NetExtEngine {
 
         let resolver = Arc::new(DnsResolver::with_default_upstream(
             Arc::new(FilterEngine::empty()),
-            ResolverConfig {
-                protection_enabled: initial_cfg.protection_enabled,
-                cname_uncloaking: initial_cfg.dns.cname_uncloaking,
-                cache_enabled: initial_cfg.dns.cache_enabled,
-                optimistic_cache: initial_cfg.dns.optimistic_cache,
-                strip_ech_param: initial_cfg.dns.strip_ech_param,
-                strip_h3_alpn: initial_cfg.dns.strip_h3_alpn,
-                block_ipv6: initial_cfg.dns.block_ipv6,
-                enable_dnssec_ok: initial_cfg.dns.enable_dnssec_ok,
-                sequoia_private_relay_workaround: initial_cfg.dns.sequoia_private_relay_workaround,
-                fallback_domains: initial_cfg.dns.fallback_domains.clone(),
-                query_logging_enabled: initial_cfg.diagnostics.query_logging_enabled,
-                ..ResolverConfig::default()
-            },
+            ResolverConfig::from_service_config(&initial_cfg),
         ));
         let tls = Arc::new(TlsMitmEngine::new());
         let filters = Arc::new(FilterPipeline::new(
@@ -161,19 +148,9 @@ impl NetExtEngine {
         self.container.save_config(&cfg).map_err(|e| e.to_string())?;
         self.flow_gate.set_config(cfg.clone());
         self.pipeline_ctx.filters.set_config(cfg.clone());
-        self.pipeline_ctx.resolver.update_config(|rc| {
-            rc.protection_enabled = cfg.protection_enabled;
-            rc.cname_uncloaking = cfg.dns.cname_uncloaking;
-            rc.cache_enabled = cfg.dns.cache_enabled;
-            rc.optimistic_cache = cfg.dns.optimistic_cache;
-            rc.strip_ech_param = cfg.dns.strip_ech_param;
-            rc.strip_h3_alpn = cfg.dns.strip_h3_alpn;
-            rc.block_ipv6 = cfg.dns.block_ipv6;
-            rc.enable_dnssec_ok = cfg.dns.enable_dnssec_ok;
-            rc.sequoia_private_relay_workaround = cfg.dns.sequoia_private_relay_workaround;
-            rc.fallback_domains = cfg.dns.fallback_domains.clone();
-            rc.query_logging_enabled = cfg.diagnostics.query_logging_enabled;
-        });
+        self.pipeline_ctx
+            .resolver
+            .update_config(|rc| rc.apply_service_config(&cfg));
         let plan = self.reconfig.apply_network_reconfig(&cfg, host_ctx);
         if plan.close_active_udp_flows {
             self.flow_gate.prune_quic_buffers();

@@ -37,6 +37,7 @@ use tokio::{
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
 use crate::{error::DnsError, stamp::DnsStamp};
+use adshield_proto::{parse_authority_host_port, parse_socket_with_default_port};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::wire::DNS_HEADER_LEN;
 
@@ -300,40 +301,12 @@ pub fn parse_upstream_uri(
 }
 
 fn split_authority(authority: &str, default_port: u16) -> Result<(String, u16), DnsError> {
-    let trimmed = authority.trim();
-    if trimmed.is_empty() {
-        return Err(DnsError::Upstream("missing upstream host".into()));
-    }
-    if let Some(rest) = trimmed.strip_prefix('[') {
-        let (host, after) = rest
-            .split_once(']')
-            .ok_or_else(|| DnsError::Upstream("unclosed IPv6 bracket".into()))?;
-        let port = if let Some(p) = after.strip_prefix(':') {
-            p.parse::<u16>()
-                .map_err(|_| DnsError::Upstream("invalid upstream port".into()))?
-        } else {
-            default_port
-        };
-        return Ok((host.to_owned(), port));
-    }
-    if let Some((h, p)) = trimmed.rsplit_once(':')
-        && !h.contains(':')
-        && let Ok(port) = p.parse::<u16>()
-    {
-        return Ok((h.to_owned(), port));
-    }
-    Ok((trimmed.to_owned(), default_port))
+    parse_authority_host_port(authority, default_port).map_err(|e| DnsError::Upstream(e.into()))
 }
 
 fn parse_socket_with_default(raw: &str, default_port: u16) -> Result<SocketAddr, DnsError> {
-    if let Ok(sock) = raw.parse::<SocketAddr>() {
-        return Ok(sock);
-    }
-    let clean = raw.trim_matches(|c| c == '[' || c == ']');
-    let ip: IpAddr = clean
-        .parse()
-        .map_err(|_| DnsError::Upstream(format!("invalid IP address `{raw}`")))?;
-    Ok(SocketAddr::new(ip, default_port))
+    parse_socket_with_default_port(raw, default_port)
+        .ok_or_else(|| DnsError::Upstream(format!("invalid IP address `{raw}`")))
 }
 
 fn resolve_bootstrap(host: &str, bootstrap_ips: &[IpAddr]) -> Result<(IpAddr, Vec<IpAddr>), DnsError> {

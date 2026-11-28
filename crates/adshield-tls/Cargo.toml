@@ -14,9 +14,10 @@ default = []
 ech-aws-lc = ["rustls/aws_lc_rs", "tokio-rustls/aws_lc_rs"]
 
 [dependencies]
+adshield-proto.workspace = true
 parking_lot.workspace = true
 rcgen = { version = "0.13", default-features = false, features = ["ring", "crypto", "pem", "x509-parser"] }
-ring = "0.17"
+ring.workspace = true
 rustls.workspace = true
 rustls-pki-types = "1"
 rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
@@ -26,4 +27,4 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 webpki-roots.workspace = true
 x509-parser = "0.17"
-zeroize = { version = "1", features = ["derive"] }
+zeroize.workspace = true

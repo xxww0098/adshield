@@ -41,6 +41,7 @@ name = "adshield-dns"
 version = "0.0.2"
 dependencies = [
  "adshield-filter",
+ "adshield-proto",
  "bytes",
  "h2",
  "http",
@@ -193,6 +194,7 @@ dependencies = [
 name = "adshield-tls"
 version = "0.0.2"
 dependencies = [
+ "adshield-proto",
  "parking_lot",
  "rcgen",
  "ring",

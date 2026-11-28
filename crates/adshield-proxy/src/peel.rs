@@ -14,7 +14,10 @@ use std::{
     time::Duration,
 };
 
-use adshield_proto::{OutboundProxyConfig, OutboundProxyKind, TcpKeepaliveConfig};
+use adshield_proto::{
+    OutboundProxyConfig, OutboundProxyKind, TcpKeepaliveConfig, is_loopback_host,
+    is_private_or_link_local, parse_authority_host_port as proto_parse_authority,
+};
 use base64::Engine as _;
 use socket2::{SockRef, TcpKeepalive};
 use tokio::{
@@ -430,29 +433,7 @@ pub fn parse_authority_host_port(
     authority: &str,
     default_port: u16,
 ) -> Result<(String, u16), ProxyError> {
-    let trimmed = authority.trim();
-    if trimmed.is_empty() {
-        return Err(ProxyError::Protocol("empty authority".into()));
-    }
-    if let Some(rest) = trimmed.strip_prefix('[') {
-        let (ip, after) = rest
-            .split_once(']')
-            .ok_or_else(|| ProxyError::Protocol("unclosed IPv6 bracket".into()))?;
-        let port = if let Some(p) = after.strip_prefix(':') {
-            p.parse::<u16>()
-                .map_err(|_| ProxyError::Protocol("invalid IPv6 port".into()))?
-        } else {
-            default_port
-        };
-        return Ok((ip.to_owned(), port));
-    }
-    if let Some((host, p)) = trimmed.rsplit_once(':')
-        && !host.contains(':')
-        && let Ok(port) = p.parse::<u16>()
-    {
-        return Ok((host.to_ascii_lowercase(), port));
-    }
-    Ok((trimmed.to_ascii_lowercase(), default_port))
+    proto_parse_authority(authority, default_port).map_err(|e| ProxyError::Protocol(e.into()))
 }
 
 /// Dynamic upstream transport stream (either plain TCP or TLS-over-TCP for HTTPS outbound proxies).
@@ -830,28 +811,5 @@ fn configure_tcp_socket(stream: &TcpStream, keepalive: &TcpKeepaliveConfig) {
 /// Returns `true` if `host` refers to localhost or a loopback IP literal.
 #[must_use]
 pub fn is_loopback_name(host: &str) -> bool {
-    let h = host.trim().trim_end_matches('.');
-    if h.eq_ignore_ascii_case("localhost") || h.ends_with(".localhost") {
-        return true;
-    }
-    h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
-}
-
-fn is_private_or_link_local(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.is_multicast()
-                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xC0) == 64) // CGNAT 100.64/10
-        }
-        IpAddr::V6(v6) => {
-            v6.is_unspecified()
-                || v6.is_multicast()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
-                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
-        }
-    }
+    is_loopback_host(host)
 }
