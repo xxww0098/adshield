@@ -1,0 +1,959 @@
+//! Protection lifecycle, privacy consent gating, deep links, and desktop proxy/DNS control.
+
+use super::*;
+
+impl AppController {
+    /// Toggles local encrypted DNS privacy protection from the on-screen Protection hero card.
+    pub fn toggle_protection(&self) {
+        self.toggle_protection_inner(false);
+    }
+
+    /// Toggles local encrypted DNS privacy protection from external triggers (global hotkey, menu, tray, deep link)
+    /// and confirms via a brief Status toast.
+    pub fn toggle_protection_from_shell(&self) {
+        self.toggle_protection_inner(true);
+    }
+
+    /// Records explicit user acceptance of the Privacy & Data-Handling Disclosure and executes
+    /// the gated protection or local-proxy action that requested consent.
+    pub fn accept_privacy_consent_and_enable(&self) {
+        self.privacy_consent_accepted.set(true);
+        self.show_privacy_consent_modal.set(false);
+        self.persist();
+        let pending = self.pending_consent_action.take();
+        match pending {
+            Some(ConsentPendingAction::EnableProtection { show_toast }) => {
+                if !self.protection_enabled.get_untracked() {
+                    self.toggle_protection_inner(show_toast);
+                }
+            }
+            Some(ConsentPendingAction::StartLocalProxy { from_shell }) => {
+                self.toggle_local_dns_proxy_inner(from_shell);
+            }
+            None => {
+                if !self.protection_enabled.get_untracked() {
+                    self.toggle_protection_inner(false);
+                }
+            }
+        }
+    }
+
+    /// Dismisses the Privacy & Data-Handling Disclosure modal without activating protection.
+    pub fn cancel_privacy_consent(&self) {
+        self.show_privacy_consent_modal.set(false);
+        self.pending_consent_action.set(None);
+    }
+
+    /// Opens the Privacy & Data-Handling Disclosure modal for review from Settings.
+    pub fn open_privacy_disclosure(&self) {
+        self.pending_consent_action.set(None);
+        self.show_privacy_consent_modal.set(true);
+    }
+
+    /// Opens the scrollable in-app Open-Source Licenses & Notices viewer modal.
+    pub fn open_open_source_notices(&self) {
+        self.show_open_source_notices_modal.set(true);
+    }
+
+    /// Closes the in-app Open-Source Licenses & Notices viewer modal.
+    pub fn close_open_source_notices(&self) {
+        self.show_open_source_notices_modal.set(false);
+    }
+
+    /// Requests toggling Layer 2 desktop HTTPS MITM filtering.
+    ///
+    /// Enabling HTTPS MITM for the first time NEVER generates or installs a Root CA silently:
+    /// it opens the separate Layer 2 risk confirmation wizard (`show_https_mitm_wizard_modal`).
+    pub fn request_toggle_https_mitm(&self) {
+        let currently_on = self.https_mitm_enabled.get_untracked();
+        if currently_on {
+            self.https_mitm_enabled.set(false);
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            self.tls_mitm_engine.clear_intermediate_ca();
+            self.persist();
+            self.push_desktop_service_config();
+            self.show_status_toast(self.lang_untracked().notice_https_mitm_disabled());
+            haptic(Haptic::Selection);
+            return;
+        }
+        if !self.https_mitm_consent_accepted.get_untracked() {
+            self.show_https_mitm_wizard_modal.set(true);
+            return;
+        }
+        self.activate_https_mitm_layer2();
+    }
+
+    /// Confirms the explicit Layer 2 HTTPS MITM Risk & Certificate Wizard and activates local TLS filtering.
+    pub fn confirm_https_mitm_wizard(&self) {
+        self.https_mitm_consent_accepted.set(true);
+        self.show_https_mitm_wizard_modal.set(false);
+        self.activate_https_mitm_layer2();
+    }
+
+    /// Cancels the Layer 2 HTTPS MITM wizard without generating any CA or enabling TLS interception.
+    pub fn cancel_https_mitm_wizard(&self) {
+        self.show_https_mitm_wizard_modal.set(false);
+    }
+
+    fn activate_https_mitm_layer2(&self) {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            if !self.tls_mitm_engine.is_mitm_ready()
+                && !crate::system_proxy::is_headless_fake()
+                && let Ok(root_ca) = RootCaMaterial::generate_local_personal_ca()
+                && let Ok(inter) = root_ca.mint_intermediate_ca(DEFAULT_INTERMEDIATE_CA_TTL)
+            {
+                self.tls_mitm_engine.install_intermediate_ca(inter);
+            }
+            self.tls_mitm_engine
+                .set_exclusion_policy(SslExclusionPolicy::from_rules(
+                    self.ssl_exclusions.get_untracked(),
+                    std::iter::empty(),
+                ));
+        }
+        self.https_mitm_enabled.set(true);
+        self.persist();
+        self.push_desktop_service_config();
+        self.show_status_toast(self.lang_untracked().notice_https_mitm_enabled());
+        haptic(Haptic::Selection);
+    }
+
+    /// Pushes live desktop `ServiceConfig` updates (DNS SVCB/ECH/H3 flags, fallback domains,
+    /// HTTPS MITM, Stealth, AntiDPI, SSL exclusions, HAR) to both [`DnsResolver`] and any active
+    /// [`DesktopProxyServer`] / [`TlsMitmEngine`] without restarting connections.
+    pub fn push_desktop_service_config(&self) {
+        let https_mitm = self.https_mitm_enabled.get_untracked()
+            && self.https_mitm_consent_accepted.get_untracked();
+        let strip_ech = https_mitm && self.https_strip_ech.get_untracked();
+        let strip_h3 = https_mitm && !self.https_filter_http3.get_untracked();
+        let sequoia_relay = self.dns_sequoia_private_relay.get_untracked();
+        let fallback_domains = self.dns_fallback_domains.get_untracked();
+
+        self.resolver.update_config(|cfg| {
+            cfg.strip_ech_param = strip_ech;
+            cfg.strip_h3_alpn = strip_h3;
+            cfg.sequoia_private_relay_workaround = sequoia_relay;
+            cfg.fallback_domains = fallback_domains;
+        });
+
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            self.tls_mitm_engine
+                .set_exclusion_policy(SslExclusionPolicy::from_rules(
+                    self.ssl_exclusions.get_untracked(),
+                    std::iter::empty(),
+                ));
+            let cfg = self.build_service_config();
+            if let Some(proxy) = self.http_proxy_server.borrow().as_ref() {
+                proxy.set_config(cfg);
+            }
+        }
+    }
+
+    fn toggle_protection_inner(&self, show_toast: bool) {
+        let prev = self.protection_enabled.get_untracked();
+        let next = !prev;
+        if next && !self.privacy_consent_accepted.get_untracked() {
+            self.pending_consent_action
+                .set(Some(ConsentPendingAction::EnableProtection { show_toast }));
+            self.show_privacy_consent_modal.set(true);
+            self.show_main_window();
+            return;
+        }
+        let seq = self.toggle_seq.get().wrapping_add(1);
+        self.toggle_seq.set(seq);
+        tracing::info!(
+            enabled = next,
+            from_shell = show_toast,
+            "Protection state toggled"
+        );
+
+        self.protection_enabled.set(next);
+        self.vpn_error.set(None);
+        self.resolver.update_config(|cfg| {
+            cfg.protection_enabled = next;
+        });
+        haptic(Haptic::Impact(if next {
+            HapticImpact::Medium
+        } else {
+            HapticImpact::Light
+        }));
+        self.persist();
+
+        // Always sync latest config & active rules BEFORE requesting the native tunnel start/stop.
+        self.push_vpn_config_sync();
+        if self.platform.is_desktop {
+            self.sync_desktop_system_proxy(next);
+        }
+        self.sync_mobile_status_notification(false);
+
+        if show_toast {
+            let lang = self.lang_untracked();
+            self.show_status_toast(lang.notice_shield_toggled(next));
+        }
+
+        // On real Android APKs with the embedded in-process `AdShieldVpnService`, drive the
+        // system VPN consent dialog and TUN lifecycle directly via JNI instead of `host_call`.
+        if crate::mobile_platform::is_embedded_android_vpn_supported() {
+            if next {
+                self.start_embedded_android_vpn(seq, prev, false);
+            } else {
+                let _ = crate::mobile_platform::android_stop_vpn();
+            }
+            return;
+        }
+
+        // Notify native iOS/Android embedding shell if present (standalone returns `Unavailable`).
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            let call_res =
+                host_call("vpn.setEnabled", serde_json::json!({ "enabled": next })).await;
+            let rejection_reason: Option<String> = match call_res {
+                Ok(val) => {
+                    let explicitly_failed =
+                        val.get("ok").and_then(nsh_core::JsonValue::as_bool) == Some(false);
+                    let mismatched_enabled = val
+                        .get("enabled")
+                        .and_then(nsh_core::JsonValue::as_bool)
+                        .is_some_and(|actual| actual != next);
+                    if explicitly_failed || mismatched_enabled {
+                        let detail = val
+                            .get("error")
+                            .or_else(|| val.get("reason"))
+                            .or_else(|| val.get("message"))
+                            .and_then(nsh_core::JsonValue::as_str)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| {
+                                ctrl.lang_untracked()
+                                    .default_vpn_rejected_reason()
+                                    .to_owned()
+                            });
+                        Some(detail)
+                    } else {
+                        None
+                    }
+                }
+                // Standalone desktop / headless mode has no native embedding host; keep local toggle.
+                Err(HostError::Unavailable) => None,
+                Err(err) => Some(err.to_string()),
+            };
+
+            if let Some(reason) = rejection_reason
+                && ctrl.toggle_seq.get() == seq
+            {
+                tracing::warn!(reason = %reason, "Native host rejected protection toggle");
+                ctrl.protection_enabled.set(prev);
+                ctrl.resolver.update_config(|cfg| {
+                    cfg.protection_enabled = prev;
+                });
+                ctrl.persist();
+                ctrl.push_vpn_config_sync();
+                ctrl.sync_mobile_status_notification(false);
+                haptic(Haptic::Notification(HapticNotification::Error));
+                let lang = ctrl.lang_untracked();
+                let msg = lang.notice_vpn_rejected(&reason);
+                ctrl.vpn_error.set(Some(msg.clone()));
+                ctrl.send_os_notification_if_backgrounded(
+                    "vpn.error",
+                    lang.notif_vpn_rejected_title(),
+                    &msg,
+                );
+            }
+        }));
+    }
+
+    /// Requests Android VPN consent (if not already granted) and launches the embedded in-process
+    /// `AdShieldVpnService`. If consent is denied or startup fails, truthfully reverts the shield
+    /// state and surfaces an actionable error banner instead of falsely reporting "Running".
+    pub(super) fn start_embedded_android_vpn(&self, seq: u64, revert_to: bool, delay_consent: bool) {
+        let bypass = self.bypassed_apps.get_untracked();
+        let (title, body) = self.build_mobile_status_notif_copy();
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            #[cfg(not(target_arch = "wasm32"))]
+            if delay_consent && !crate::mobile_platform::android_is_vpn_prepared() {
+                // Give Android's `AppActivity` a brief moment to finish resuming before
+                // presenting the OS "Connection request" VPN consent dialog on cold launch.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = delay_consent;
+
+            let rejection_reason: Option<String> =
+                match crate::mobile_platform::android_prepare_and_start_vpn(bypass, title, body)
+                    .await
+                {
+                    Ok(true) => None,
+                    Ok(false) => Some(
+                        ctrl.lang_untracked()
+                            .android_vpn_permission_denied_reason()
+                            .to_owned(),
+                    ),
+                    Err(err) => Some(err),
+                };
+
+            if ctrl.toggle_seq.get() != seq {
+                return;
+            }
+
+            if let Some(reason) = rejection_reason {
+                tracing::warn!(reason = %reason, "Android embedded VpnService start rejected");
+                ctrl.protection_enabled.set(revert_to);
+                ctrl.resolver.update_config(|cfg| {
+                    cfg.protection_enabled = revert_to;
+                });
+                ctrl.persist();
+                ctrl.sync_mobile_status_notification(false);
+                haptic(Haptic::Notification(HapticNotification::Error));
+                let lang = ctrl.lang_untracked();
+                let msg = lang.notice_vpn_rejected(&reason);
+                ctrl.vpn_error.set(Some(msg.clone()));
+                ctrl.send_os_notification_if_backgrounded(
+                    "vpn.error",
+                    lang.notif_vpn_rejected_title(),
+                    &msg,
+                );
+            } else {
+                ctrl.vpn_error.set(None);
+                ctrl.sync_mobile_status_notification(false);
+            }
+        }));
+    }
+
+    /// Evaluates `domain_input` (plain domain or `http(s)://...` URL) against the live Rust
+    /// filter engine and records domain lookups in the query log.
+    pub fn inspect_domain_text(&self, domain_input: &str) {
+        let trimmed = domain_input.trim();
+        let lang = self.lang_untracked();
+        if trimmed.is_empty() {
+            self.domain_input_error
+                .set(Some(lang.notice_enter_domain().to_owned()));
+            return;
+        }
+
+        // Support inspecting full HTTP/HTTPS tracker URLs (e.g. `https://tracker-path.example.invalid/telemetry/beacon.js`)
+        // and bare `host/path` or `host?query` inputs in addition to standard RFC 1035 domain names.
+        if trimmed.contains("://") || trimmed.contains('/') || trimmed.contains('?') {
+            #[cfg(not(target_arch = "wasm32"))]
+            let started = std::time::Instant::now();
+            let engine = self.resolver.engine();
+            if let Some(raw_decision) = engine.try_evaluate_url(trimmed) {
+                let decision = if self.protection_enabled.get_untracked() {
+                    raw_decision
+                } else {
+                    Decision::Allowed { matched_rule: None }
+                };
+                let (outcome, matched_rule, list_id) = match decision {
+                    Decision::Blocked { matched_rule } => (
+                        QueryOutcome::Blocked,
+                        Some(matched_rule.raw),
+                        Some(matched_rule.list_id),
+                    ),
+                    Decision::Allowed { matched_rule } => (
+                        QueryOutcome::Allowed,
+                        matched_rule.as_ref().map(|r| r.raw.clone()),
+                        matched_rule.map(|r| r.list_id),
+                    ),
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let latency_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                #[cfg(target_arch = "wasm32")]
+                let latency_us = 0;
+
+                if outcome.is_blocked() {
+                    haptic(Haptic::Notification(HapticNotification::Warning));
+                } else {
+                    haptic(Haptic::Notification(HapticNotification::Success));
+                }
+                self.last_inspection.set(Some(DomainInspection {
+                    domain: trimmed.to_owned(),
+                    record_type: DnsRecordType::A,
+                    outcome,
+                    matched_rule,
+                    list_id,
+                    latency_us,
+                }));
+                self.domain_input_error.set(None);
+                return;
+            }
+        }
+
+        match self.resolver.inspect_domain(trimmed, DnsRecordType::A) {
+            Ok(result) => {
+                if result.outcome.is_blocked() {
+                    haptic(Haptic::Notification(HapticNotification::Warning));
+                } else {
+                    haptic(Haptic::Notification(HapticNotification::Success));
+                }
+                self.last_inspection.set(Some(result));
+                self.refresh_telemetry();
+                self.domain_input_error.set(None);
+            }
+            Err(_) => {
+                self.domain_input_error
+                    .set(Some(lang.notice_invalid_domain(trimmed)));
+            }
+        }
+    }
+
+    /// Evaluates whatever domain is currently in `test_domain_input`.
+    pub fn inspect_current_input(&self) {
+        let input = self.test_domain_input.get_untracked();
+        self.inspect_domain_text(&input);
+    }
+
+
+    /// Toggles OS Launch-at-Login on desktop platforms (`SMAppService`, Windows `Run`, Linux XDG).
+    pub fn toggle_launch_at_login(&self) {
+        let prev = self.launch_at_login.get_untracked();
+        let next = !prev;
+        self.launch_at_login.set(next);
+        self.launch_login_error.set(None);
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            match set_launch_at_login(next).await {
+                Ok(()) => {}
+                Err(err) => {
+                    ctrl.launch_at_login.set(prev);
+                    ctrl.launch_login_error.set(Some(
+                        ctrl.lang_untracked()
+                            .notice_launch_at_login_failed(&err.to_string()),
+                    ));
+                }
+            }
+        }));
+    }
+
+    /// Handles `adshield://`, `abp:subscribe`, and `sdns://` URL scheme deep links across mobile & desktop.
+    ///
+    /// Pure tab navigation (`filters`, `activity`, `settings`) opens immediately.
+    /// Mutating or sensitive actions (`toggle`, `pause`, `resume`, `check`, `add-list`,
+    /// `abp:subscribe`, `sdns://`) never execute silently — they queue [`PendingDeepLink`] for
+    /// explicit user confirmation.
+    pub fn handle_deep_link(&self, url: &str) {
+        let trimmed = url.trim();
+        let lower = trimmed.to_ascii_lowercase();
+
+        // 1. `sdns://...` DNS Stamp deep link (validates stamp, always requires explicit confirmation).
+        if lower.starts_with("sdns://") {
+            let fallback_ips = [
+                std::net::IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1)),
+                std::net::IpAddr::V4(std::net::Ipv4Addr::new(9, 9, 9, 9)),
+            ];
+            match adshield_dns::DnsStamp::parse(trimmed) {
+                Ok(parsed)
+                    if parsed
+                        .to_upstream_protocol(&fallback_ips)
+                        .is_ok_and(|p| p.is_supported_in_this_build()) =>
+                {
+                    let summary = helpers::summarize_dns_stamp(&parsed);
+                    self.pending_deep_link
+                        .set(Some(PendingDeepLink::ApplyDnsStamp {
+                            stamp: trimmed.to_owned(),
+                            summary,
+                        }));
+                    self.show_main_window();
+                }
+                _ => {
+                    self.show_status_toast(self.lang_untracked().notice_invalid_sdns_stamp());
+                    self.show_main_window();
+                }
+            }
+            return;
+        }
+
+        // 2. `abp:subscribe?location=<https-url>&title=<name>` (or `abp://subscribe?...`).
+        if lower.starts_with("abp:") {
+            let rest = &trimmed[4..];
+            let rest = rest.trim_start_matches('/');
+            let (action, query) = rest.split_once('?').unwrap_or((rest, ""));
+            if !action.trim_end_matches('/').eq_ignore_ascii_case("subscribe") {
+                return;
+            }
+            let params: BTreeMap<String, String> = query
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .map(|(k, v)| (k.to_ascii_lowercase(), percent_decode_simple(v)))
+                .collect();
+            if let Some(list_url) = params.get("location").or_else(|| params.get("url")) {
+                if let Some(validated_url) = validate_custom_subscription_url(list_url) {
+                    let list_name = params
+                        .get("title")
+                        .or_else(|| params.get("name"))
+                        .map(|n| n.trim())
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| derive_subscription_name_from_url(&validated_url));
+                    self.pending_deep_link
+                        .set(Some(PendingDeepLink::AddSubscription {
+                            name: list_name,
+                            url: validated_url,
+                        }));
+                    self.show_main_window();
+                } else {
+                    self.active_tab.set(AppTab::Filters);
+                    self.filter_subtab.set(FilterSubTab::Subscriptions);
+                    self.sub_input_error.set(Some(
+                        self.lang_untracked().notice_invalid_sub_input().to_owned(),
+                    ));
+                    self.show_main_window();
+                }
+            }
+            return;
+        }
+
+        // 3. `adshield://...` native app actions.
+        if !lower.starts_with("adshield://") {
+            return;
+        }
+        let rest = &trimmed["adshield://".len()..];
+        let (action, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let params: BTreeMap<String, String> = query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(k, v)| (k.to_ascii_lowercase(), percent_decode_simple(v)))
+            .collect();
+
+        match action.trim_end_matches('/').to_ascii_lowercase().as_str() {
+            "toggle" => {
+                self.pending_deep_link
+                    .set(Some(PendingDeepLink::ToggleProtection {
+                        currently_enabled: self.protection_enabled.get_untracked(),
+                    }));
+                self.show_main_window();
+            }
+            "pause" => {
+                if self.protection_enabled.get_untracked() {
+                    self.pending_deep_link
+                        .set(Some(PendingDeepLink::PauseProtection));
+                    self.show_main_window();
+                }
+            }
+            "resume" => {
+                if !self.protection_enabled.get_untracked() {
+                    self.pending_deep_link
+                        .set(Some(PendingDeepLink::ResumeProtection));
+                    self.show_main_window();
+                }
+            }
+            "filters" => {
+                self.active_tab.set(AppTab::Filters);
+                self.show_main_window();
+            }
+            "activity" => {
+                self.active_tab.set(AppTab::Activity);
+                self.show_main_window();
+                self.refresh_telemetry();
+            }
+            "settings" => {
+                self.active_tab.set(AppTab::Settings);
+                self.show_main_window();
+            }
+            "check" => {
+                if let Some(domain) = params
+                    .get("domain")
+                    .map(|d| d.trim())
+                    .filter(|d| !d.is_empty())
+                {
+                    self.pending_deep_link
+                        .set(Some(PendingDeepLink::CheckDomain {
+                            domain: domain.to_owned(),
+                        }));
+                    self.show_main_window();
+                }
+            }
+            "add-list" => {
+                if let Some(list_url) = params.get("url") {
+                    if let Some(validated_url) = validate_custom_subscription_url(list_url) {
+                        let list_name = params
+                            .get("name")
+                            .map(|n| n.trim())
+                            .filter(|n| !n.is_empty())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| derive_subscription_name_from_url(&validated_url));
+                        self.pending_deep_link
+                            .set(Some(PendingDeepLink::AddSubscription {
+                                name: list_name,
+                                url: validated_url,
+                            }));
+                        self.show_main_window();
+                    } else {
+                        self.active_tab.set(AppTab::Filters);
+                        self.filter_subtab.set(FilterSubTab::Subscriptions);
+                        self.sub_input_error.set(Some(
+                            self.lang_untracked().notice_invalid_sub_input().to_owned(),
+                        ));
+                        self.show_main_window();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Executes the currently queued [`PendingDeepLink`] after explicit user confirmation.
+    pub fn confirm_pending_deep_link(&self) {
+        let Some(pending) = self.pending_deep_link.get_untracked() else {
+            return;
+        };
+        self.pending_deep_link.set(None);
+        match pending {
+            PendingDeepLink::ToggleProtection { .. } => self.toggle_protection_from_shell(),
+            PendingDeepLink::PauseProtection => {
+                if self.protection_enabled.get_untracked() {
+                    self.toggle_protection_from_shell();
+                }
+            }
+            PendingDeepLink::ResumeProtection => {
+                if !self.protection_enabled.get_untracked() {
+                    self.toggle_protection_from_shell();
+                }
+            }
+            PendingDeepLink::CheckDomain { domain } => {
+                self.active_tab.set(AppTab::Protection);
+                self.show_diagnostics.set(true);
+                self.test_domain_input.set(domain.clone());
+                self.inspect_domain_text(&domain);
+            }
+            PendingDeepLink::AddSubscription { name, url } => {
+                self.active_tab.set(AppTab::Filters);
+                self.filter_subtab.set(FilterSubTab::Subscriptions);
+                self.new_sub_name.set(name);
+                self.new_sub_url.set(url);
+                self.add_custom_subscription();
+            }
+            PendingDeepLink::ApplyDnsStamp { stamp, summary } => {
+                self.active_tab.set(AppTab::Settings);
+                self.show_advanced_settings.set(true);
+                self.apply_custom_dns_stamp(&stamp, Some(&summary));
+            }
+        }
+    }
+
+    /// Discards any pending deep-link action without modifying application state.
+    pub fn cancel_pending_deep_link(&self) {
+        self.pending_deep_link.set(None);
+    }
+
+    /// Returns an OS-specific command to point desktop system DNS at the running local proxy.
+    #[must_use]
+    pub fn system_dns_command(&self) -> Option<(&'static str, String)> {
+        let addr = self
+            .local_proxy_addr
+            .get()
+            .unwrap_or_else(|| "127.0.0.1:5353".to_owned());
+        let port = addr.rsplit_once(':').map_or("5353", |(_, p)| p);
+        match self.platform.os {
+            Os::MacOs => Some((
+                "macOS (dig / scutil)",
+                format!(
+                    "dig @127.0.0.1 -p {port} tracker-test.example.invalid  # or set Wi-Fi DNS to 127.0.0.1"
+                ),
+            )),
+            Os::Windows => Some((
+                "Windows (PowerShell)",
+                format!(
+                    "Resolve-DnsName tracker-test.example.invalid -Server 127.0.0.1  # local proxy on :{port}"
+                ),
+            )),
+            Os::Linux => Some((
+                "Linux (dig / resolvectl)",
+                format!(
+                    "dig @127.0.0.1 -p {port} tracker-test.example.invalid  # resolvectl dns eth0 127.0.0.1"
+                ),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Copies the desktop system DNS verification command to the clipboard.
+    pub fn copy_system_dns_command(&self) {
+        if let Some((label, cmd)) = self.system_dns_command() {
+            drop(set_clipboard(cmd));
+            haptic(Haptic::Notification(HapticNotification::Success));
+            self.show_status_toast(self.lang_untracked().notice_copied_dns_cmd(label));
+        }
+    }
+
+    /// Starts or stops the real in-process local UDP DNS proxy from Settings.
+    pub fn toggle_local_dns_proxy(&self) {
+        self.toggle_local_dns_proxy_inner(false);
+    }
+
+    /// Starts or stops the local UDP DNS proxy from external menu/tray triggers.
+    pub fn toggle_local_dns_proxy_from_shell(&self) {
+        self.toggle_local_dns_proxy_inner(true);
+    }
+
+    fn toggle_local_dns_proxy_inner(&self, from_shell: bool) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = from_shell;
+            self.proxy_error.set(Some(
+                self.lang_untracked()
+                    .notice_local_proxy_native_only()
+                    .to_owned(),
+            ));
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.local_server.borrow().is_some() {
+                let server = self.local_server.borrow_mut().take();
+                self.local_proxy_addr.set(None);
+                self.proxy_error.set(None);
+                if let Some(srv) = server {
+                    drop(self.spawn_root(async move {
+                        srv.stop().await;
+                    }));
+                }
+                if from_shell {
+                    self.show_status_toast(self.lang_untracked().notice_proxy_stopped());
+                }
+                return;
+            }
+
+            if self.starting_proxy.get() {
+                return;
+            }
+            if !self.privacy_consent_accepted.get_untracked() {
+                self.pending_consent_action
+                    .set(Some(ConsentPendingAction::StartLocalProxy { from_shell }));
+                self.show_privacy_consent_modal.set(true);
+                self.show_main_window();
+                return;
+            }
+            self.starting_proxy.set(true);
+            self.proxy_error.set(None);
+            let lang = self.lang_untracked();
+            let progress_id = self.show_progress_toast(lang.toast_starting_proxy());
+
+            let ctrl = self.clone();
+            let resolver = Arc::clone(&self.resolver);
+            drop(self.spawn_root(async move {
+                let result = LocalDnsServer::start(
+                    SocketAddr::from(([127, 0, 0, 1], 0)),
+                    Arc::clone(&resolver),
+                )
+                .await;
+                ctrl.starting_proxy.set(false);
+                match result {
+                    Ok(server) => {
+                        let addr = server.local_addr().to_string();
+                        *ctrl.local_server.borrow_mut() = Some(server);
+                        ctrl.local_proxy_addr.set(Some(addr.clone()));
+                        ctrl.proxy_error.set(None);
+                        let msg = ctrl.lang_untracked().notice_proxy_listening(&addr);
+                        let dur = status_toast_duration_ms(&msg);
+                        ctrl.morph_toast(progress_id, msg, ToastKind::Status, dur, true);
+                    }
+                    Err(err) => {
+                        tracing::error!(error = %err, "Failed to start local UDP DNS proxy");
+                        ctrl.dismiss_toast_by_id(progress_id);
+                        ctrl.proxy_error.set(Some(
+                            ctrl.lang_untracked()
+                                .notice_proxy_start_failed(&err.to_string()),
+                        ));
+                    }
+                }
+            }));
+        }
+    }
+
+    /// Retries automatic desktop system proxy takeover from the Home inline error banner.
+    pub fn retry_desktop_system_proxy(&self) {
+        if self.platform.is_desktop && self.protection_enabled.get_untracked() {
+            self.system_proxy_error.set(None);
+            self.sync_desktop_system_proxy(true);
+        }
+    }
+
+    /// Starts or stops AdShield's built-in mixed HTTP/1.1 Keep-Alive, HTTP/2, HTTPS `CONNECT`,
+    /// and SOCKS5 filtering proxy (`adshield-proxy::DesktopProxyServer`), applying or cleanly
+    /// restoring OS system proxy settings on desktop platforms.
+    pub fn sync_desktop_system_proxy(&self, enable: bool) {
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        {
+            let _ = enable;
+        }
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            if !self.platform.is_desktop {
+                return;
+            }
+            let seq = self.system_proxy_seq.get().wrapping_add(1);
+            self.system_proxy_seq.set(seq);
+
+            if !enable {
+                let server = self.http_proxy_server.borrow_mut().take();
+                self.system_proxy_addr.set(None);
+                self.system_proxy_active.set(false);
+                self.chained_upstream_proxy.set(None);
+                self.system_proxy_error.set(None);
+                if let Some(srv) = server {
+                    drop(self.spawn_root(async move {
+                        srv.stop().await;
+                    }));
+                }
+                if crate::system_proxy::is_headless_fake() {
+                    crate::system_proxy::restore_system_proxy();
+                } else {
+                    drop(self.spawn_root(async move {
+                        let _ =
+                            tokio::task::spawn_blocking(crate::system_proxy::restore_system_proxy)
+                                .await;
+                    }));
+                }
+                return;
+            }
+
+            let ctrl = self.clone();
+            let resolver = Arc::clone(&self.resolver);
+            let tls_engine = Arc::clone(&self.tls_mitm_engine);
+            let service_cfg = self.build_service_config();
+            let http_rules = self.build_desktop_http_rule_index();
+            drop(self.spawn_root(async move {
+                let (port, addr_str, newly_started) =
+                    if let Some(existing) = ctrl.http_proxy_server.borrow().as_ref() {
+                        existing.set_config(service_cfg);
+                        existing.set_rules(http_rules);
+                        let a = existing.local_addr();
+                        (a.port(), a.to_string(), None)
+                    } else {
+                        let start_res = if crate::system_proxy::is_headless_fake() {
+                            DesktopProxyServer::start(
+                                SocketAddr::from(([127, 0, 0, 1], 0)),
+                                Arc::clone(&resolver),
+                                Arc::clone(&tls_engine),
+                                service_cfg,
+                                http_rules,
+                                None,
+                            )
+                            .await
+                        } else {
+                            match DesktopProxyServer::start(
+                                SocketAddr::from(([127, 0, 0, 1], DEFAULT_SYSTEM_PROXY_PORT)),
+                                Arc::clone(&resolver),
+                                Arc::clone(&tls_engine),
+                                service_cfg.clone(),
+                                Arc::clone(&http_rules),
+                                None,
+                            )
+                            .await
+                            {
+                                Ok(srv) => Ok(srv),
+                                Err(_) => {
+                                    DesktopProxyServer::start(
+                                        SocketAddr::from(([127, 0, 0, 1], 0)),
+                                        Arc::clone(&resolver),
+                                        Arc::clone(&tls_engine),
+                                        service_cfg,
+                                        http_rules,
+                                        None,
+                                    )
+                                    .await
+                                }
+                            }
+                        };
+
+                        match start_res {
+                            Ok(srv) => {
+                                let a = srv.local_addr();
+                                (a.port(), a.to_string(), Some(srv))
+                            }
+                            Err(err) => {
+                                tracing::error!(error = %err, "Failed to bind desktop HTTP/SOCKS filter proxy");
+                                if ctrl.system_proxy_seq.get() == seq {
+                                    let lang = ctrl.lang_untracked();
+                                    ctrl.system_proxy_active.set(false);
+                                    ctrl.system_proxy_error.set(Some(
+                                        lang.notice_system_proxy_failed(
+                                            "127.0.0.1",
+                                            &err.to_string(),
+                                        ),
+                                    ));
+                                }
+                                return;
+                            }
+                        }
+                    };
+
+                if ctrl.system_proxy_seq.get() != seq {
+                    if let Some(srv) = newly_started {
+                        srv.stop().await;
+                    }
+                    return;
+                }
+                if let Some(srv) = newly_started {
+                    *ctrl.http_proxy_server.borrow_mut() = Some(srv);
+                }
+                ctrl.system_proxy_addr.set(Some(addr_str.clone()));
+
+                let setter = ctrl
+                    .http_proxy_server
+                    .borrow()
+                    .as_ref()
+                    .map(DesktopProxyServer::upstream_setter);
+
+                let activation_res = if crate::system_proxy::is_headless_fake() {
+                    crate::system_proxy::enable_system_proxy(port, |up| {
+                        if let Some(set_up) = setter {
+                            set_up(up);
+                        }
+                    })
+                } else {
+                    tokio::task::spawn_blocking(move || {
+                        crate::system_proxy::enable_system_proxy(port, |up| {
+                            if let Some(set_up) = setter {
+                                set_up(up);
+                            }
+                        })
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err("system proxy worker aborted".to_owned()))
+                };
+
+                if ctrl.system_proxy_seq.get() != seq {
+                    if activation_res.is_ok() {
+                        if crate::system_proxy::is_headless_fake() {
+                            crate::system_proxy::restore_system_proxy();
+                        } else {
+                            let _ = tokio::task::spawn_blocking(
+                                crate::system_proxy::restore_system_proxy,
+                            )
+                            .await;
+                        }
+                    }
+                    return;
+                }
+
+                match activation_res {
+                    Ok(activation) => {
+                        tracing::debug!(
+                            os_configured = activation.os_configured,
+                            has_chained_upstream = activation.chained_upstream.is_some(),
+                            "Desktop system proxy synchronized"
+                        );
+                        ctrl.system_proxy_active.set(activation.os_configured);
+                        ctrl.chained_upstream_proxy.set(
+                            activation
+                                .chained_upstream
+                                .as_ref()
+                                .map(adshield_dns::UpstreamProxy::display_addr),
+                        );
+                        ctrl.system_proxy_error.set(None);
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = %err, "Failed to activate desktop OS system proxy");
+                        ctrl.system_proxy_active.set(false);
+                        ctrl.chained_upstream_proxy.set(None);
+                        let lang = ctrl.lang_untracked();
+                        ctrl.system_proxy_error
+                            .set(Some(lang.notice_system_proxy_failed(&addr_str, &err)));
+                    }
+                }
+            }));
+        }
+    }
+
+}

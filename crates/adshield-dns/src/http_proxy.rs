@@ -1,14 +1,14 @@
 //! Mixed local HTTP / HTTPS `CONNECT` / SOCKS5 filtering proxy backed by [`DnsResolver`].
 //!
-//! Designed for zero-certificate desktop ad blocking (macOS, Windows, Linux):
+//! Designed for zero-certificate desktop privacy filtering (macOS, Windows, Linux):
 //! - Inspects the destination hostname (and plain HTTP URL path) against the active
 //!   [`adshield_filter::FilterEngine`] without TLS MITM or root certificates.
 //! - Rejects blocked ad/tracker connections immediately with `403 Forbidden` (HTTP/CONNECT)
 //!   or SOCKS5 `0x02` (connection not allowed by ruleset) and streams every block/allow
 //!   event into [`DnsResolver`]'s live query log.
-//! - Supports transparent **upstream proxy chaining** (e.g. forwarding allowed traffic
-//!   to an existing FlClash / Clash / Surge proxy on `127.0.0.1:7890`), with automatic
-//!   fallback to direct TCP if the upstream proxy stops running.
+//! - Supports transparent **upstream proxy chaining** (forwarding allowed traffic
+//!   to an existing local HTTP or SOCKS5 proxy), failing closed with `502 Bad Gateway`
+//!   or a SOCKS5 error if the configured upstream proxy is unavailable.
 
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -43,10 +43,10 @@ const CLIENT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Timeout while dialing an upstream target or chained upstream proxy.
 const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 
-/// Existing upstream proxy detected before AdShield took over system proxy settings.
+/// Existing upstream proxy detected before taking over system proxy settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpstreamProxy {
-    /// Upstream HTTP / HTTPS `CONNECT` proxy (including Clash/FlClash mixed-port listeners).
+    /// Upstream HTTP / HTTPS `CONNECT` proxy (including local mixed-port listeners).
     Http { host: String, port: u16 },
     /// Upstream SOCKS5-only proxy.
     Socks5 { host: String, port: u16 },
@@ -98,11 +98,10 @@ impl HttpFilterProxy {
         let local_addr = listener.local_addr()?;
 
         // Never allow chaining into our own listening port (prevents infinite loops).
-        let sanitized_upstream =
-            upstream_proxy.filter(|up| !up.matches_local_port(local_addr));
-        tracing::info!(
-            %local_addr,
-            upstream = ?sanitized_upstream.as_ref().map(UpstreamProxy::display_addr),
+        let sanitized_upstream = upstream_proxy.filter(|up| !up.matches_local_port(local_addr));
+        tracing::debug!(
+            port = local_addr.port(),
+            has_upstream = sanitized_upstream.is_some(),
             "HTTP/HTTPS/SOCKS5 filter proxy started"
         );
         let upstream = Arc::new(RwLock::new(sanitized_upstream));
@@ -195,7 +194,10 @@ impl HttpFilterProxy {
         if let Some(handle) = self.handle.take() {
             let _ = handle.await;
         }
-        tracing::info!(local_addr = %self.local_addr, "HTTP/HTTPS/SOCKS5 filter proxy stopped");
+        tracing::debug!(
+            port = self.local_addr.port(),
+            "HTTP/HTTPS/SOCKS5 filter proxy stopped"
+        );
     }
 }
 
@@ -428,8 +430,7 @@ async fn handle_http(
             return;
         }
 
-        let verdict =
-            resolver.evaluate_proxy_target(&host, None, DnsRecordType::A, &route_label);
+        let verdict = resolver.evaluate_proxy_target(&host, None, DnsRecordType::A, &route_label);
         if verdict.blocked {
             let _ = write_http_error(&mut client, "403 Forbidden").await;
             return;
@@ -477,53 +478,68 @@ async fn handle_http(
         return;
     }
 
-    // Chain through upstream HTTP proxy if present (preserving FlClash rules for HTTP requests);
-    // fall back seamlessly to direct connection if the upstream proxy is offline.
-    if let Some(UpstreamProxy::Http {
-        host: up_host,
-        port: up_port,
-    }) = upstream.as_ref()
-        && let Ok(Ok(mut remote)) = timeout(
-            UPSTREAM_CONNECT_TIMEOUT,
-            TcpStream::connect((up_host.as_str(), *up_port)),
-        )
-        .await
-    {
-        let _ = remote.set_nodelay(true);
-        let rewritten = rebuild_http_request(method, &full_url, version, &headers, true);
-        if remote.write_all(rewritten.as_bytes()).await.is_ok()
-            && (trailing.is_empty() || remote.write_all(&trailing).await.is_ok())
-        {
-            let _ = tokio::io::copy_bidirectional(&mut client, &mut remote).await;
-            return;
-        }
-    }
-
-    // Direct (or SOCKS5 upstream) plain HTTP forwarding.
-    let remote_res = match upstream.as_ref() {
-        Some(UpstreamProxy::Socks5 {
+    // Chain through the configured upstream proxy (fail-closed: never silently bypass an
+    // unreachable upstream proxy by falling back to direct TCP).
+    match upstream.as_ref() {
+        Some(UpstreamProxy::Http {
             host: up_host,
             port: up_port,
-        }) => connect_via_socks5(up_host, *up_port, &host, port)
+        }) => {
+            let Ok(Ok(mut remote)) = timeout(
+                UPSTREAM_CONNECT_TIMEOUT,
+                TcpStream::connect((up_host.as_str(), *up_port)),
+            )
             .await
-            .ok(),
-        _ => None,
-    };
-
-    let mut remote = if let Some(s) = remote_res {
-        s
-    } else {
-        match timeout(
-            UPSTREAM_CONNECT_TIMEOUT,
-            TcpStream::connect((host.as_str(), port)),
-        )
-        .await
-        {
-            Ok(Ok(s)) => s,
-            _ => {
+            else {
+                let _ = write_http_error(&mut client, "502 Bad Gateway").await;
+                return;
+            };
+            let _ = remote.set_nodelay(true);
+            let rewritten = rebuild_http_request(method, &full_url, version, &headers, true);
+            if remote.write_all(rewritten.as_bytes()).await.is_err() {
                 let _ = write_http_error(&mut client, "502 Bad Gateway").await;
                 return;
             }
+            if !trailing.is_empty() && remote.write_all(&trailing).await.is_err() {
+                let _ = write_http_error(&mut client, "502 Bad Gateway").await;
+                return;
+            }
+            let _ = tokio::io::copy_bidirectional(&mut client, &mut remote).await;
+            return;
+        }
+        Some(UpstreamProxy::Socks5 {
+            host: up_host,
+            port: up_port,
+        }) => {
+            let Ok(mut remote) = connect_via_socks5(up_host, *up_port, &host, port).await else {
+                let _ = write_http_error(&mut client, "502 Bad Gateway").await;
+                return;
+            };
+            let _ = remote.set_nodelay(true);
+            let rewritten = rebuild_http_request(method, &origin_path, version, &headers, false);
+            if remote.write_all(rewritten.as_bytes()).await.is_err() {
+                return;
+            }
+            if !trailing.is_empty() && remote.write_all(&trailing).await.is_err() {
+                return;
+            }
+            let _ = tokio::io::copy_bidirectional(&mut client, &mut remote).await;
+            return;
+        }
+        None => {}
+    }
+
+    // Direct plain HTTP forwarding (only when no chained upstream proxy is configured).
+    let mut remote = match timeout(
+        UPSTREAM_CONNECT_TIMEOUT,
+        TcpStream::connect((host.as_str(), port)),
+    )
+    .await
+    {
+        Ok(Ok(s)) => s,
+        _ => {
+            let _ = write_http_error(&mut client, "502 Bad Gateway").await;
+            return;
         }
     };
     let _ = remote.set_nodelay(true);
@@ -538,15 +554,15 @@ async fn handle_http(
     let _ = tokio::io::copy_bidirectional(&mut client, &mut remote).await;
 }
 
-/// Connects to `(host, port)`, chaining through `upstream` when configured and healthy,
-/// or falling back seamlessly to direct TCP if the upstream proxy is unavailable.
+/// Connects to `(host, port)`, chaining strictly through `upstream` when configured (fail-closed:
+/// returns an error rather than falling back to direct TCP if the chained proxy fails).
 async fn connect_tunnel_target(
     host: &str,
     port: u16,
     upstream: Option<&UpstreamProxy>,
 ) -> std::io::Result<TcpStream> {
     if let Some(up) = upstream {
-        let chained = match up {
+        return match up {
             UpstreamProxy::Http {
                 host: up_host,
                 port: up_port,
@@ -556,17 +572,9 @@ async fn connect_tunnel_target(
                 port: up_port,
             } => connect_via_socks5(up_host, *up_port, host, port).await,
         };
-        if let Ok(stream) = chained {
-            return Ok(stream);
-        }
     }
 
-    match timeout(
-        UPSTREAM_CONNECT_TIMEOUT,
-        TcpStream::connect((host, port)),
-    )
-    .await
-    {
+    match timeout(UPSTREAM_CONNECT_TIMEOUT, TcpStream::connect((host, port))).await {
         Ok(res) => res,
         Err(_) => Err(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
@@ -586,7 +594,12 @@ async fn connect_via_http_proxy(
         TcpStream::connect((proxy_host, proxy_port)),
     )
     .await
-    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "upstream proxy connect timeout"))??;
+    .map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "upstream proxy connect timeout",
+        )
+    })??;
     let _ = stream.set_nodelay(true);
 
     let authority = if target_host.contains(':') {
@@ -595,9 +608,12 @@ async fn connect_via_http_proxy(
         format!("{target_host}:{target_port}")
     };
     let connect_req = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n");
-    timeout(UPSTREAM_CONNECT_TIMEOUT, stream.write_all(connect_req.as_bytes()))
-        .await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "upstream write timeout"))??;
+    timeout(
+        UPSTREAM_CONNECT_TIMEOUT,
+        stream.write_all(connect_req.as_bytes()),
+    )
+    .await
+    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "upstream write timeout"))??;
 
     // Read upstream CONNECT status header block.
     let mut resp = Vec::with_capacity(256);
@@ -605,7 +621,9 @@ async fn connect_via_http_proxy(
     loop {
         let n = timeout(UPSTREAM_CONNECT_TIMEOUT, stream.read(&mut byte))
             .await
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "upstream read timeout"))??;
+            .map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::TimedOut, "upstream read timeout")
+            })??;
         if n == 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
@@ -659,7 +677,9 @@ async fn connect_via_socks5(
     let mut choice = [0u8; 2];
     timeout(UPSTREAM_CONNECT_TIMEOUT, stream.read_exact(&mut choice))
         .await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "upstream SOCKS5 handshake"))??;
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "upstream SOCKS5 handshake")
+        })??;
     if choice != [0x05, 0x00] {
         return Err(std::io::Error::other("upstream SOCKS5 rejected no-auth"));
     }
@@ -695,7 +715,9 @@ async fn connect_via_socks5(
     let mut rep = [0u8; 4];
     timeout(UPSTREAM_CONNECT_TIMEOUT, stream.read_exact(&mut rep))
         .await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "upstream SOCKS5 reply"))??;
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "upstream SOCKS5 reply")
+        })??;
     if rep[0] != 0x05 || rep[1] != 0x00 {
         return Err(std::io::Error::other("upstream SOCKS5 CONNECT failed"));
     }
@@ -829,8 +851,7 @@ fn parse_http_target(
 
 fn is_loopback_host(host: &str) -> bool {
     let h = host.trim().trim_matches(|c| c == '[' || c == ']');
-    h.eq_ignore_ascii_case("localhost")
-        || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    h.eq_ignore_ascii_case("localhost") || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn is_self_target(host: &str, port: u16, local_addr: SocketAddr) -> bool {
@@ -848,10 +869,10 @@ mod tests {
     fn test_resolver() -> Arc<DnsResolver> {
         let mut builder = FilterEngineBuilder::new();
         builder.add_subscription_list(
-            "test-ads",
-            "||ads.example.test^\n\
-             ||reading.snssdk.com/api/ad/\n\
-             @@||reading.snssdk.com/reading/bookapi/\n",
+            "test-trackers",
+            "||tracker.example.test^\n\
+             ||content.example.test/api/telemetry/\n\
+             @@||content.example.test/api/content/\n",
         );
         let engine = builder.build().expect("compile test engine");
         Arc::new(DnsResolver::with_default_upstream(
@@ -861,20 +882,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn blocks_ad_connect_and_allows_clean_connect_and_socks5() {
+    async fn blocks_tracker_connect_and_allows_clean_connect_and_socks5() {
         let resolver = test_resolver();
 
-        // Start a mock upstream HTTP proxy (simulating FlClash on 127.0.0.1:7890)
-        // that accepts CONNECT and echoes back `"CHAINED_OK:<authority>"`.
-        let mock_flclash = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        // Start a mock upstream HTTP proxy that accepts CONNECT and echoes `"CHAINED_OK:<authority>"`.
+        let mock_upstream = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
             .await
             .expect("bind mock upstream");
-        let flclash_addr = mock_flclash.local_addr().expect("mock addr");
-        let flclash_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let hits_clone = Arc::clone(&flclash_hits);
+        let upstream_addr = mock_upstream.local_addr().expect("mock addr");
+        let upstream_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits_clone = Arc::clone(&upstream_hits);
 
-        let flclash_task = tokio::spawn(async move {
-            while let Ok((mut s, _)) = mock_flclash.accept().await {
+        let upstream_task = tokio::spawn(async move {
+            while let Ok((mut s, _)) = mock_upstream.accept().await {
                 let hits = Arc::clone(&hits_clone);
                 tokio::spawn(async move {
                     let mut buf = [0u8; 1024];
@@ -896,9 +916,7 @@ mod tests {
                         if let Ok(m) = s.read(&mut payload).await
                             && m > 0
                         {
-                            let _ = s
-                                .write_all(format!("CHAINED_OK:{target}").as_bytes())
-                                .await;
+                            let _ = s.write_all(format!("CHAINED_OK:{target}").as_bytes()).await;
                         }
                     } else {
                         let body = format!("HTTP_CHAINED:{target}");
@@ -917,31 +935,35 @@ mod tests {
             Arc::clone(&resolver),
             Some(UpstreamProxy::Http {
                 host: "127.0.0.1".to_owned(),
-                port: flclash_addr.port(),
+                port: upstream_addr.port(),
             }),
         )
         .await
         .expect("start filter proxy");
 
-        // 1. Blocked HTTPS CONNECT -> returns 403 Forbidden WITHOUT ever hitting FlClash!
+        // 1. Blocked HTTPS CONNECT -> returns 403 Forbidden WITHOUT hitting upstream proxy!
         let mut c1 = TcpStream::connect(proxy.local_addr())
             .await
             .expect("connect proxy");
-        c1.write_all(b"CONNECT ads.example.test:443 HTTP/1.1\r\nHost: ads.example.test:443\r\n\r\n")
-            .await
-            .expect("write");
+        c1.write_all(
+            b"CONNECT tracker.example.test:443 HTTP/1.1\r\nHost: tracker.example.test:443\r\n\r\n",
+        )
+        .await
+        .expect("write");
         let mut r1 = Vec::new();
         c1.read_to_end(&mut r1).await.expect("read");
         assert!(String::from_utf8_lossy(&r1).starts_with("HTTP/1.1 403 Forbidden"));
-        assert_eq!(flclash_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(upstream_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
 
-        // 2. Allowed HTTPS CONNECT -> chains seamlessly through mock FlClash!
+        // 2. Allowed HTTPS CONNECT -> chains seamlessly through mock upstream proxy!
         let mut c2 = TcpStream::connect(proxy.local_addr())
             .await
             .expect("connect proxy");
-        c2.write_all(b"CONNECT clean.example.test:443 HTTP/1.1\r\nHost: clean.example.test:443\r\n\r\n")
-            .await
-            .expect("write");
+        c2.write_all(
+            b"CONNECT clean.example.test:443 HTTP/1.1\r\nHost: clean.example.test:443\r\n\r\n",
+        )
+        .await
+        .expect("write");
         let mut hdr_buf = [0u8; 64];
         let n = c2.read(&mut hdr_buf).await.expect("read 200");
         assert!(String::from_utf8_lossy(&hdr_buf[..n]).starts_with("HTTP/1.1 200"));
@@ -952,14 +974,14 @@ mod tests {
             String::from_utf8_lossy(&body[..m]),
             "CHAINED_OK:clean.example.test:443"
         );
-        assert_eq!(flclash_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(upstream_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
 
-        // 3. Plain HTTP shared-host URL path rule: ad splash path blocked, drama API path chained!
+        // 3. Plain HTTP shared-host URL path rule: telemetry path blocked, content API path chained!
         let mut c3 = TcpStream::connect(proxy.local_addr())
             .await
             .expect("connect proxy");
         c3.write_all(
-            b"GET http://reading.snssdk.com/api/ad/v1/splash HTTP/1.1\r\nHost: reading.snssdk.com\r\n\r\n",
+            b"GET http://content.example.test/api/telemetry/v1/ping HTTP/1.1\r\nHost: content.example.test\r\n\r\n",
         )
         .await
         .expect("write");
@@ -971,13 +993,16 @@ mod tests {
             .await
             .expect("connect proxy");
         c4.write_all(
-            b"GET http://reading.snssdk.com/reading/bookapi/detail HTTP/1.1\r\nHost: reading.snssdk.com\r\n\r\n",
+            b"GET http://content.example.test/api/content/detail HTTP/1.1\r\nHost: content.example.test\r\n\r\n",
         )
         .await
         .expect("write");
         let mut r4 = Vec::new();
         c4.read_to_end(&mut r4).await.expect("read");
-        assert!(String::from_utf8_lossy(&r4).contains("HTTP_CHAINED:http://reading.snssdk.com/reading/bookapi/detail"));
+        assert!(
+            String::from_utf8_lossy(&r4)
+                .contains("HTTP_CHAINED:http://content.example.test/api/content/detail")
+        );
 
         // 4. SOCKS5 blocked domain -> returns 0x02 (not allowed by ruleset) without hitting upstream!
         let mut c5 = TcpStream::connect(proxy.local_addr())
@@ -987,7 +1012,7 @@ mod tests {
         let mut g = [0u8; 2];
         c5.read_exact(&mut g).await.expect("greet reply");
         assert_eq!(g, [0x05, 0x00]);
-        let dom = b"ads.example.test";
+        let dom = b"tracker.example.test";
         let mut sreq = vec![0x05, 0x01, 0x00, 0x03, dom.len() as u8];
         sreq.extend_from_slice(dom);
         sreq.extend_from_slice(&443u16.to_be_bytes());
@@ -1002,6 +1027,117 @@ mod tests {
         assert_eq!(stats.allowed_queries, 2);
 
         proxy.stop().await;
-        flclash_task.abort();
+        upstream_task.abort();
+    }
+
+    #[tokio::test]
+    async fn fails_closed_when_chained_upstream_proxy_is_unreachable() {
+        let resolver = test_resolver();
+
+        // Bind a live local target server that MUST NEVER be contacted directly when
+        // a chained upstream proxy is configured and unreachable.
+        let direct_target = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .await
+            .expect("bind direct target");
+        let direct_target_addr = direct_target.local_addr().expect("target addr");
+        let direct_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let direct_hits_srv = Arc::clone(&direct_hits);
+        let target_task = tokio::spawn(async move {
+            while let Ok((mut s, _)) = direct_target.accept().await {
+                direct_hits_srv.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = s
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nLEAKED")
+                    .await;
+            }
+        });
+
+        // Allocate a guaranteed-closed port for the dead chained upstream proxy.
+        let closed = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .await
+            .expect("bind temp");
+        let dead_upstream_port = closed.local_addr().unwrap().port();
+        drop(closed);
+
+        let proxy = HttpFilterProxy::start(
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            Arc::clone(&resolver),
+            Some(UpstreamProxy::Http {
+                host: "127.0.0.1".to_owned(),
+                port: dead_upstream_port,
+            }),
+        )
+        .await
+        .expect("start proxy with dead upstream");
+
+        // 1. Plain HTTP MUST return 502 Bad Gateway and NEVER bypass to direct target!
+        let mut c_http = TcpStream::connect(proxy.local_addr()).await.unwrap();
+        let req = format!(
+            "GET http://127.0.0.1:{}/secret HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+            direct_target_addr.port(),
+            direct_target_addr.port()
+        );
+        c_http.write_all(req.as_bytes()).await.unwrap();
+        let mut r_http = Vec::new();
+        c_http.read_to_end(&mut r_http).await.unwrap();
+        assert!(
+            String::from_utf8_lossy(&r_http).starts_with("HTTP/1.1 502 Bad Gateway"),
+            "expected 502 Bad Gateway on dead HTTP upstream, got: {}",
+            String::from_utf8_lossy(&r_http)
+        );
+
+        // 2. HTTPS CONNECT MUST return 502 Bad Gateway and NEVER bypass to direct target!
+        let mut c_conn = TcpStream::connect(proxy.local_addr()).await.unwrap();
+        let conn_req = format!(
+            "CONNECT 127.0.0.1:{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+            direct_target_addr.port(),
+            direct_target_addr.port()
+        );
+        c_conn.write_all(conn_req.as_bytes()).await.unwrap();
+        let mut r_conn = Vec::new();
+        c_conn.read_to_end(&mut r_conn).await.unwrap();
+        assert!(
+            String::from_utf8_lossy(&r_conn).starts_with("HTTP/1.1 502 Bad Gateway"),
+            "expected 502 Bad Gateway on dead CONNECT upstream, got: {}",
+            String::from_utf8_lossy(&r_conn)
+        );
+
+        // 3. SOCKS5 MUST return error reply (0x04) and NEVER bypass to direct target!
+        let mut c_socks = TcpStream::connect(proxy.local_addr()).await.unwrap();
+        c_socks.write_all(&[0x05, 0x01, 0x00]).await.unwrap();
+        let mut g = [0u8; 2];
+        c_socks.read_exact(&mut g).await.unwrap();
+        assert_eq!(g, [0x05, 0x00]);
+        let mut sreq = vec![0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1];
+        sreq.extend_from_slice(&direct_target_addr.port().to_be_bytes());
+        c_socks.write_all(&sreq).await.unwrap();
+        let mut srep = [0u8; 10];
+        c_socks.read_exact(&mut srep).await.unwrap();
+        assert_eq!(
+            srep[1], 0x04,
+            "expected SOCKS5 error reply when upstream is down"
+        );
+
+        // 4. Same fail-closed behavior for dead SOCKS5 upstream proxy on plain HTTP.
+        proxy.set_upstream_proxy(Some(UpstreamProxy::Socks5 {
+            host: "127.0.0.1".to_owned(),
+            port: dead_upstream_port,
+        }));
+        let mut c_http_s5 = TcpStream::connect(proxy.local_addr()).await.unwrap();
+        c_http_s5.write_all(req.as_bytes()).await.unwrap();
+        let mut r_http_s5 = Vec::new();
+        c_http_s5.read_to_end(&mut r_http_s5).await.unwrap();
+        assert!(
+            String::from_utf8_lossy(&r_http_s5).starts_with("HTTP/1.1 502 Bad Gateway"),
+            "expected 502 Bad Gateway on dead SOCKS5 upstream"
+        );
+
+        assert_eq!(
+            direct_hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "fail-closed proxy must NEVER connect directly to target when chained upstream fails"
+        );
+
+        proxy.stop().await;
+        target_task.abort();
     }
 }

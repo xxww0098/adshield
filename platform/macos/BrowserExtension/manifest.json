@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "AdShield Browser Assistant",
+  "version": "0.0.2",
+  "description": "Isolated-world local companion for AdShield desktop filtering (zero telemetry, zero page-injected tokens).",
+  "permissions": [
+    "nativeMessaging",
+    "activeTab",
+    "tabs"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "AdShield Browser Assistant",
+    "default_popup": "popup.html"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "assistant@adshield.local",
+      "strict_min_version": "121.0"
+    }
+  }
+}

@@ -1,0 +1,102 @@
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  margin: 0;
+  width: 310px;
+  background: Canvas;
+  color: CanvasText;
+}
+
+.shell {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.18);
+}
+
+.badge.active {
+  background: rgba(22, 163, 74, 0.18);
+  color: #16a34a;
+}
+
+.card {
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(127, 127, 127, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.72;
+}
+
+.host {
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.muted {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.actions,
+.row {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(127, 127, 127, 0.35);
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+}
+
+button {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(127, 127, 127, 0.32);
+  background: rgba(127, 127, 127, 0.12);
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

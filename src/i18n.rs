@@ -303,14 +303,14 @@ impl Lang {
         match (self, active) {
             (Self::En, true) => "Protection Active",
             (Self::En, false) => "Protection Paused",
-            (Self::ZhHans, true) => "广告拦截已开启",
-            (Self::ZhHans, false) => "广告拦截已暂停",
-            (Self::ZhHant, true) => "廣告封鎖已開啟",
-            (Self::ZhHant, false) => "廣告封鎖已暫停",
-            (Self::Ja, true) => "広告ブロック有効",
-            (Self::Ja, false) => "広告ブロック停止中",
-            (Self::Ko, true) => "광고 차단 활성화",
-            (Self::Ko, false) => "광고 차단 일시정지",
+            (Self::ZhHans, true) => "隐私防护已开启",
+            (Self::ZhHans, false) => "隐私防护已暂停",
+            (Self::ZhHant, true) => "隱私防護已開啟",
+            (Self::ZhHant, false) => "隱私防護已暫停",
+            (Self::Ja, true) => "プライバシー保護が有効",
+            (Self::Ja, false) => "プライバシー保護を一時停止",
+            (Self::Ko, true) => "개인정보 보호 활성화",
+            (Self::Ko, false) => "개인정보 보호 일시정지",
         }
     }
 
@@ -333,31 +333,31 @@ impl Lang {
     #[must_use]
     pub const fn hero_subtitle(self, active: bool) -> &'static str {
         match (self, active) {
-            (Self::En, true) => "Blocking app, web & video ads.",
-            (Self::En, false) => "Tap to enable ad blocking.",
-            (Self::ZhHans, true) => "自动拦截应用、网页与视频广告",
-            (Self::ZhHans, false) => "点击右侧按钮开启广告拦截",
-            (Self::ZhHant, true) => "自動封鎖應用、網頁與影音廣告",
-            (Self::ZhHant, false) => "點擊右側按鈕開啟廣告封鎖",
-            (Self::Ja, true) => "アプリ・Web・動画広告を自動ブロック",
-            (Self::Ja, false) => "右のボタンで広告ブロックを開始",
-            (Self::Ko, true) => "앱·웹·동영상 광고 자동 차단 중",
-            (Self::Ko, false) => "오른쪽 버튼으로 광고 차단 켜기",
+            (Self::En, true) => "Local encrypted DNS & tracker firewall active.",
+            (Self::En, false) => "Tap to enable local encrypted DNS privacy protection.",
+            (Self::ZhHans, true) => "本地加密 DNS 与追踪防火墙正在运行",
+            (Self::ZhHans, false) => "点击右侧按钮开启本地加密 DNS 隐私防护",
+            (Self::ZhHant, true) => "本機加密 DNS 與追蹤防火牆正在執行",
+            (Self::ZhHant, false) => "點擊右側按鈕開啟本機加密 DNS 隱私防護",
+            (Self::Ja, true) => "ローカル暗号化 DNS とトラッカー保護が動作中",
+            (Self::Ja, false) => "右のボタンでローカル暗号化 DNS 保護を開始",
+            (Self::Ko, true) => "로컬 암호화 DNS 및 추적 방화벽 동작 중",
+            (Self::Ko, false) => "오른쪽 버튼으로 로컬 암호화 DNS 보호 켜기",
         }
     }
 
     #[must_use]
     pub const fn hero_ready_tag(self, active: bool) -> &'static str {
         match (self, active) {
-            (Self::En, true) => "Auto-configured",
+            (Self::En, true) => "On-device",
             (Self::En, false) => "Ready to start",
-            (Self::ZhHans, true) => "开箱即用",
+            (Self::ZhHans, true) => "本机过滤",
             (Self::ZhHans, false) => "等待开启",
-            (Self::ZhHant, true) => "開箱即用",
+            (Self::ZhHant, true) => "本機過濾",
             (Self::ZhHant, false) => "等待開啟",
-            (Self::Ja, true) => "自動設定済み",
+            (Self::Ja, true) => "端末内処理",
             (Self::Ja, false) => "待機中",
-            (Self::Ko, true) => "자동 설정됨",
+            (Self::Ko, true) => "기기 내 처리",
             (Self::Ko, false) => "대기 중",
         }
     }
@@ -365,16 +365,16 @@ impl Lang {
     #[must_use]
     pub const fn data_saved_hint(self, blocked: u64) -> &'static str {
         match (self, blocked > 0) {
-            (Self::En, false) => "Ad traffic avoided automatically",
-            (Self::En, true) => "Blocked ad & tracker payloads",
-            (Self::ZhHans, false) => "开启后自动减少广告流量消耗",
-            (Self::ZhHans, true) => "已为您省去多余广告加载",
-            (Self::ZhHant, false) => "開啟後自動減少廣告流量消耗",
-            (Self::ZhHant, true) => "已為您省去多餘廣告載入",
-            (Self::Ja, false) => "広告読み込みを自動で削減",
-            (Self::Ja, true) => "広告とトラッカー通信を削減",
-            (Self::Ko, false) => "광고 데이터 소모를 자동으로 절감",
-            (Self::Ko, true) => "광고 및 추적 요청 차단 완료",
+            (Self::En, false) => "Tracker traffic avoided locally",
+            (Self::En, true) => "Blocked tracker & telemetry payloads",
+            (Self::ZhHans, false) => "开启后自动减少追踪器与遥测流量消耗",
+            (Self::ZhHans, true) => "已为您减少冗余追踪与遥测连接",
+            (Self::ZhHant, false) => "開啟後自動減少追蹤器與遙測流量消耗",
+            (Self::ZhHant, true) => "已為您減少冗餘追蹤與遙測連線",
+            (Self::Ja, false) => "トラッカー通信を端末内で自動削減",
+            (Self::Ja, true) => "トラッカーとテレメトリ通信を削減",
+            (Self::Ko, false) => "추적기 및 텔레메트리 트래픽 자동 절감",
+            (Self::Ko, true) => "추적기 및 텔레메트리 요청 차단 완료",
         }
     }
 
@@ -404,34 +404,38 @@ impl Lang {
     pub fn fmt_desktop_proxy_active(self, addr: &str, chained_upstream: Option<&str>) -> String {
         match (self, chained_upstream) {
             (Self::En, Some(up)) => format!(
-                "System proxy active ({addr}), automatically chained to your existing proxy ({up}) so FlClash / Clash keeps working."
+                "System proxy active ({addr}), chained to your existing local proxy ({up})."
             ),
             (Self::En, None) => {
-                format!("System proxy active ({addr}) — blocking ads across browsers and apps.")
+                format!("System proxy active ({addr}) — filtering trackers and telemetry locally.")
             }
             (Self::ZhHans, Some(up)) => format!(
-                "已自动接管系统代理（{addr}），并串联原代理（{up}），FlClash 等代理软件可正常共存。"
+                "已自动接管系统代理（{addr}），并串联现有本地代理（{up}），保持原有网络链路兼容。"
             ),
             (Self::ZhHans, None) => {
-                format!("已自动接管系统代理（{addr}），浏览器与应用广告正在实时拦截。")
+                format!("已自动接管系统代理（{addr}），本地隐私与追踪过滤正在实时运行。")
             }
             (Self::ZhHant, Some(up)) => format!(
-                "已自動接管系統代理（{addr}），並串聯原代理（{up}），FlClash 等代理軟體可正常共存。"
+                "已自動接管系統代理（{addr}），並串聯現有本機代理（{up}），維持原有網路鏈路相容。"
             ),
             (Self::ZhHant, None) => {
-                format!("已自動接管系統代理（{addr}），瀏覽器與應用廣告正在即時封鎖。")
+                format!("已自動接管系統代理（{addr}），本機隱私與追蹤過濾正在即時執行。")
             }
             (Self::Ja, Some(up)) => format!(
-                "システムプロキシ有効（{addr}）。既存プロキシ（{up}）へ自動連携し FlClash 等と共存します。"
+                "システムプロキシ有効（{addr}）。既存のローカルプロキシ（{up}）へ自動連携しています。"
             ),
             (Self::Ja, None) => {
-                format!("システムプロキシ有効（{addr}）— ブラウザとアプリの広告をリアルタイム遮断中。")
+                format!(
+                    "システムプロキシ有効（{addr}）— トラッカーとテレメトリをローカルで保護中。"
+                )
             }
             (Self::Ko, Some(up)) => format!(
-                "시스템 프록시 활성({addr}). 기존 프록시({up})와 자동 연동되어 FlClash 등과 함께 동작합니다."
+                "시스템 프록시 활성({addr}). 기존 로컬 프록시({up})와 자동 연동되어 동작합니다."
             ),
             (Self::Ko, None) => {
-                format!("시스템 프록시 활성({addr}) — 브라우저와 앱 광고를 실시간 차단 중입니다.")
+                format!(
+                    "시스템 프록시 활성({addr}) — 추적기 및 텔레메트리를 로컬에서 실시간 필터링 중입니다."
+                )
             }
         }
     }
@@ -504,78 +508,185 @@ impl Lang {
     pub const fn simple_platform_note(self, os: Os) -> &'static str {
         match (self, os) {
             (Self::En, Os::Ios) => {
-                "Filters ads across apps and Safari on-device with zero manual setup."
+                "Local encrypted DNS privacy firewall & Safari Content Blocker running 100% on-device."
             }
             (Self::En, Os::Android) => {
-                "Filters ads across apps and browsers on-device with no root required."
+                "Local non-root encrypted DNS privacy firewall filtering trackers on-device."
             }
             (Self::En, Os::MacOs | Os::Linux | Os::Windows) => {
-                "Ad-blocking engine ready with quiet background tray controls."
+                "On-device encrypted DNS & tracker firewall ready with quiet system tray controls."
             }
             (Self::En, Os::Web) => {
-                "In-browser filter engine ready to inspect domains and export rules."
+                "In-browser filter engine ready to inspect domains and export Safari / DNS profiles."
             }
 
-            (Self::ZhHans, Os::Ios) => "已通过本机安全通道与 Safari 自动拦截广告，无需手动配置。",
-            (Self::ZhHans, Os::Android) => "已在本机自动拦截应用与网页广告，免 Root 即开即用。",
+            (Self::ZhHans, Os::Ios) => {
+                "本地加密 DNS 隐私防火墙与 Safari 内容拦截器完全在设备端运行。"
+            }
+            (Self::ZhHans, Os::Android) => {
+                "免 Root 本机加密 DNS 隐私防火墙，在设备端本地过滤追踪器。"
+            }
             (Self::ZhHans, Os::MacOs | Os::Linux | Os::Windows) => {
-                "本机过滤引擎已就绪，支持菜单栏 / 系统托盘一键开关。"
+                "本机隐私过滤引擎已就绪，支持菜单栏 / 系统托盘一键开关。"
             }
-            (Self::ZhHans, Os::Web) => "内置过滤引擎已就绪，可随时测试网址或导出规则。",
+            (Self::ZhHans, Os::Web) => {
+                "本地过滤引擎已就绪，可随时检测域名或导出 Safari / DNS 配置文件。"
+            }
 
-            (Self::ZhHant, Os::Ios) => "已透過本機安全通道與 Safari 自動封鎖廣告，無需手動設定。",
-            (Self::ZhHant, Os::Android) => "已在本機自動封鎖應用與網頁廣告，免 Root 即開即用。",
+            (Self::ZhHant, Os::Ios) => {
+                "本機加密 DNS 隱私防火牆與 Safari 內容封鎖器完全於裝置端執行。"
+            }
+            (Self::ZhHant, Os::Android) => {
+                "免 Root 本機加密 DNS 隱私防火牆，於裝置端本地過濾追蹤器。"
+            }
             (Self::ZhHant, Os::MacOs | Os::Linux | Os::Windows) => {
-                "本機過濾引擎已就緒，支援選單列 / 系統匣一鍵開關。"
+                "本機隱私過濾引擎已就緒，支援選單列 / 系統匣一鍵開關。"
             }
-            (Self::ZhHant, Os::Web) => "內建過濾引擎已就緒，可隨時測試網址或匯出規則。",
+            (Self::ZhHant, Os::Web) => {
+                "本機過濾引擎已就緒，可隨時檢測網域或匯出 Safari / DNS 設定檔。"
+            }
 
-            (Self::Ja, Os::Ios) => "端末内の安全な通信と Safari 拡張で広告を自動ブロックします。",
-            (Self::Ja, Os::Android) => "Root 不要でアプリとブラウザの広告を端末内で自動ブロックします。",
+            (Self::Ja, Os::Ios) => {
+                "ローカル暗号化 DNS プライバシー保護と Safari コンテンツブロッカーが端末内で動作します。"
+            }
+            (Self::Ja, Os::Android) => {
+                "Root 不要のローカル暗号化 DNS プライバシーファイアウォールが端末内で保護します。"
+            }
             (Self::Ja, Os::MacOs | Os::Linux | Os::Windows) => {
-                "ローカル保護エンジン準備完了。トレイからワンクリックで切替可能。"
+                "ローカルプライバシー保護エンジン準備完了。トレイからワンクリックで切替可能。"
             }
-            (Self::Ja, Os::Web) => "ブラウザ上でルール検査とエクスポートをすぐに利用できます。",
+            (Self::Ja, Os::Web) => {
+                "ブラウザ上でルール検査と Safari / DNS プロファイル出力を利用できます。"
+            }
 
-            (Self::Ko, Os::Ios) => "기기 내 로컬 필터링과 Safari 확장으로 광고를 자동 차단합니다.",
-            (Self::Ko, Os::Android) => "루팅 없이 앱과 브라우저의 광고를 기기에서 바로 차단합니다.",
+            (Self::Ko, Os::Ios) => {
+                "로컬 암호화 DNS 개인정보 방화벽과 Safari 콘텐츠 차단기가 기기 내에서 100% 동작합니다."
+            }
+            (Self::Ko, Os::Android) => {
+                "루팅 없는 로컬 암호화 DNS 개인정보 방화벽이 기기 내에서 추적기를 필터링합니다."
+            }
             (Self::Ko, Os::MacOs | Os::Linux | Os::Windows) => {
-                "로컬 광고 차단 엔진이 준비되었으며 시스템 트레이에서 간편하게 제어할 수 있습니다."
+                "로컬 개인정보 보호 엔진이 준비되었으며 시스템 트레이에서 간편하게 제어할 수 있습니다."
             }
-            (Self::Ko, Os::Web) => "브라우저 내 필터 엔진으로 도메인 검사 및 규칙 내보내기가 가능합니다.",
+            (Self::Ko, Os::Web) => {
+                "브라우저 내 필터 엔진으로 도메인 검사 및 Safari / DNS 프로필 내보내기가 가능합니다."
+            }
         }
     }
 
     #[must_use]
-    pub const fn shield_pillar_ads(self) -> &'static str {
+    pub const fn shield_pillar_encrypted_dns(self) -> &'static str {
         match self {
-            Self::En => "Web & App Ads",
-            Self::ZhHans => "网页与应用广告",
-            Self::ZhHant => "網頁與應用廣告",
-            Self::Ja => "Web・アプリ広告",
-            Self::Ko => "웹·앱 광고",
+            Self::En => "Encrypted DNS & CNAME Engine",
+            Self::ZhHans => "加密 DNS 与 CNAME 反伪装引擎",
+            Self::ZhHant => "加密 DNS 與 CNAME 反偽裝引擎",
+            Self::Ja => "暗号化 DNS・CNAME 検査エンジン",
+            Self::Ko => "암호화 DNS 및 CNAME 검사 엔진",
         }
     }
 
     #[must_use]
-    pub const fn shield_pillar_video(self) -> &'static str {
+    pub const fn shield_pillar_url_sources(self) -> &'static str {
         match self {
-            Self::En => "Video & Short-Drama",
-            Self::ZhHans => "视频与短剧去广告",
-            Self::ZhHant => "影音與短劇去廣告",
-            Self::Ja => "動画・ショート動画広告",
-            Self::Ko => "동영상·숏드라마 광고",
+            Self::En => "HTTPS & Local Filter Sources",
+            Self::ZhHans => "HTTPS 链接源与本地规则",
+            Self::ZhHant => "HTTPS 連結來源與本機規則",
+            Self::Ja => "HTTPS・ローカルフィルタソース",
+            Self::Ko => "HTTPS 및 로컬 필터 소스",
         }
     }
 
     #[must_use]
-    pub const fn shield_pillar_privacy(self) -> &'static str {
+    pub const fn shield_pillar_custom_rules(self) -> &'static str {
         match self {
-            Self::En => "Privacy & Trackers",
-            Self::ZhHans => "隐私防追踪",
-            Self::ZhHant => "隱私防追蹤",
-            Self::Ja => "プライバシー保護",
-            Self::Ko => "개인정보 추적 차단",
+            Self::En => "Custom Allow & Block Rules",
+            Self::ZhHans => "自定义放行与拦截规则",
+            Self::ZhHant => "自訂放行與封鎖規則",
+            Self::Ja => "カスタム許可・ブロックルール",
+            Self::Ko => "사용자 허용 및 차단 규칙",
+        }
+    }
+
+    #[must_use]
+    pub fn fmt_pillar_sources_badge(self, synced: usize, total: usize) -> String {
+        if total == 0 {
+            return match self {
+                Self::En => "0 sources".to_owned(),
+                Self::ZhHans => "0 个来源".to_owned(),
+                Self::ZhHant => "0 個來源".to_owned(),
+                Self::Ja => "0 ソース".to_owned(),
+                Self::Ko => "소스 0개".to_owned(),
+            };
+        }
+        match self {
+            Self::En => format!("{synced}/{total} active"),
+            Self::ZhHans => format!("{synced}/{total} 生效"),
+            Self::ZhHant => format!("{synced}/{total} 生效"),
+            Self::Ja => format!("{synced}/{total} 有効"),
+            Self::Ko => format!("{synced}/{total} 활성"),
+        }
+    }
+
+    #[must_use]
+    pub fn fmt_pillar_custom_rules_badge(self, count: usize) -> String {
+        if count == 0 {
+            return match self {
+                Self::En => "0 rules".to_owned(),
+                Self::ZhHans => "0 条规则".to_owned(),
+                Self::ZhHant => "0 條規則".to_owned(),
+                Self::Ja => "0 件".to_owned(),
+                Self::Ko => "규칙 0개".to_owned(),
+            };
+        }
+        match self {
+            Self::En => format!("{count} rules"),
+            Self::ZhHans => format!("{count} 条规则"),
+            Self::ZhHant => format!("{count} 條規則"),
+            Self::Ja => format!("{count} 件"),
+            Self::Ko => format!("규칙 {count}개"),
+        }
+    }
+
+    #[must_use]
+    pub const fn protection_no_rules_title(self) -> &'static str {
+        match self {
+            Self::En => "Encrypted DNS ready · 0 filter rules",
+            Self::ZhHans => "加密 DNS 已就绪 · 当前 0 条过滤规则",
+            Self::ZhHant => "加密 DNS 已就緒 · 目前 0 條過濾規則",
+            Self::Ja => "暗号化 DNS 準備完了 · フィルタ 0 件",
+            Self::Ko => "암호화 DNS 준비됨 · 필터 규칙 0개",
+        }
+    }
+
+    #[must_use]
+    pub const fn protection_no_rules_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "No blocklists are bundled. Add an HTTPS rule source URL, import a local rule file, or add custom rules to start filtering."
+            }
+            Self::ZhHans => {
+                "应用不内置任何拦截规则。前往添加 HTTPS 规则链接源、导入本地文件或编写自定义规则即可开始过滤。"
+            }
+            Self::ZhHant => {
+                "應用程式不內建任何封鎖規則。前往新增 HTTPS 規則連結來源、匯入本機檔案或撰寫自訂規則即可開始過濾。"
+            }
+            Self::Ja => {
+                "ブロックリストは同梱されていません。HTTPS ルール URL の追加、ローカル読込、またはカスタムルールでフィルタを開始できます。"
+            }
+            Self::Ko => {
+                "내장 차단 목록이 포함되어 있지 않습니다. HTTPS 규칙 소스 URL 추가, 로컬 파일 가져오기 또는 사용자 규칙으로 필터링을 시작하세요."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_add_rule_source(self) -> &'static str {
+        match self {
+            Self::En => "Add Rule Source URL",
+            Self::ZhHans => "添加规则链接源",
+            Self::ZhHant => "新增規則連結來源",
+            Self::Ja => "ルール URL を追加",
+            Self::Ko => "규칙 URL 추가",
         }
     }
 
@@ -583,21 +694,21 @@ impl Lang {
     pub const fn diagnostics_toggle_title(self) -> &'static str {
         match self {
             Self::En => "Rule test & diagnostics",
-            Self::ZhHans => "网址检测与拦截实测",
-            Self::ZhHant => "網址檢測與封鎖實測",
-            Self::Ja => "ドメイン検査とテスト",
-            Self::Ko => "웹사이트 검사 및 테스트",
+            Self::ZhHans => "域名检测与规则诊断",
+            Self::ZhHant => "網域檢測與規則診斷",
+            Self::Ja => "ドメイン検査と診断",
+            Self::Ko => "도메인 검사 및 진단",
         }
     }
 
     #[must_use]
     pub const fn diagnostics_toggle_subtitle(self) -> &'static str {
         match self {
-            Self::En => "Check whether a website is blocked or run the video ad test",
-            Self::ZhHans => "测试某个网站是否会被拦截，或运行视频平台拦截实测",
-            Self::ZhHant => "測試某個網站是否會被封鎖，或執行影音平台封鎖實測",
-            Self::Ja => "サイトのブロック確認や動画広告テストを実行",
-            Self::Ko => "특정 사이트 차단 여부 확인 및 동영상 광고 테스트 실행",
+            Self::En => "Check whether a domain or URL matches your local filter rules",
+            Self::ZhHans => "检测任意域名或链接是否命中本地隐私过滤规则",
+            Self::ZhHant => "檢測任意網域或連結是否命中本機隱私過濾規則",
+            Self::Ja => "ドメインや URL がローカルフィルタに一致するか確認",
+            Self::Ko => "도메인 또는 URL이 로컬 필터 규칙과 일치하는지 확인",
         }
     }
 
@@ -806,14 +917,14 @@ impl Lang {
                 "System tray, global shortcut (Ctrl+Shift+A), and native file dialogs. Start the local UDP DNS proxy in Settings to filter system DNS."
             }
             (Self::En, Os::Web) => {
-                "In-browser filter compiler, live domain inspector, and Safari / iOS DNS / Shadowrocket rule exporter."
+                "In-browser filter compiler, live domain inspector, and Safari / iOS encrypted DNS profile exporter."
             }
 
             (Self::ZhHans, Os::Ios) => {
                 "本地 VPN DNS 防火墙（<15 MiB 内存限制）+ Safari 内容拦截 JSON + 加密 .mobileconfig 描述文件。"
             }
             (Self::ZhHans, Os::Android) => {
-                "系统级 IPv4/IPv6 本地 TUN DNS 拦截，覆盖全部应用并支持按应用分流绕过。"
+                "系统级 IPv4/IPv6 本地 TUN DNS 过滤，支持按应用分流绕过。"
             }
             (Self::ZhHans, Os::MacOs) => {
                 "菜单栏托盘、全局快捷键（Cmd+Shift+A）与规则导出；在设置中启动本地 UDP DNS 代理即可过滤系统流量。"
@@ -825,14 +936,14 @@ impl Lang {
                 "系统托盘、全局快捷键（Ctrl+Shift+A）与文件对话框；在设置中启动本地 UDP DNS 代理即可过滤系统流量。"
             }
             (Self::ZhHans, Os::Web) => {
-                "浏览器内完整运行过滤引擎、实时域名检测与 Safari / iOS / Shadowrocket 规则导出。"
+                "浏览器内完整运行过滤引擎、实时域名检测与 Safari / iOS 加密 DNS 配置导出。"
             }
 
             (Self::ZhHant, Os::Ios) => {
                 "本機 VPN DNS 防火牆（<15 MiB 記憶體限制）+ Safari 內容封鎖 JSON + 加密 .mobileconfig 描述檔。"
             }
             (Self::ZhHant, Os::Android) => {
-                "系統級 IPv4/IPv6 本機 TUN DNS 攔截，涵蓋所有應用程式並支援逐應用分流繞過。"
+                "系統級 IPv4/IPv6 本機 TUN DNS 過濾，支援逐應用分流繞過。"
             }
             (Self::ZhHant, Os::MacOs) => {
                 "選單列系統匣、全域快捷鍵（Cmd+Shift+A）與規則匯出；在設定中啟動本機 UDP DNS 代理即可過濾系統流量。"
@@ -844,14 +955,14 @@ impl Lang {
                 "系統匣、全域快捷鍵（Ctrl+Shift+A）與檔案對話方塊；在設定中啟動本機 UDP DNS 代理即可過濾系統流量。"
             }
             (Self::ZhHant, Os::Web) => {
-                "瀏覽器內完整執行過濾引擎、即時網域檢測與 Safari / iOS / Shadowrocket 規則匯出。"
+                "瀏覽器內完整執行過濾引擎、即時網域檢測與 Safari / iOS 加密 DNS 設定匯出。"
             }
 
             (Self::Ja, Os::Ios) => {
                 "ローカル VPN DNS ファイアウォール（15 MiB 未満）＋ Safari コンテンツブロッカー JSON ＋ 暗号化 .mobileconfig。"
             }
             (Self::Ja, Os::Android) => {
-                "全アプリ対応の IPv4/IPv6 ローカル TUN DNS フィルタリングとアプリ別スプリットトンネル。"
+                "IPv4/IPv6 ローカル TUN DNS フィルタリングとアプリ別スプリットトンネル。"
             }
             (Self::Ja, Os::MacOs) => {
                 "メニューバー常駐とショートカット (Cmd+Shift+A)。設定でローカル UDP DNS プロキシを起動するとシステム DNS を保護できます。"
@@ -863,14 +974,14 @@ impl Lang {
                 "システムトレイとショートカット (Ctrl+Shift+A)。設定でローカル UDP DNS プロキシを起動するとシステム DNS を保護できます。"
             }
             (Self::Ja, Os::Web) => {
-                "ブラウザ上で動作するフィルタエンジン、ドメイン検査、Safari / iOS / Shadowrocket 出力。"
+                "ブラウザ上で動作するフィルタエンジン、ドメイン検査、Safari / iOS 暗号化 DNS 出力。"
             }
 
             (Self::Ko, Os::Ios) => {
                 "로컬 VPN DNS 방화벽 (15 MiB 미만) + Safari 콘텐츠 차단기 JSON + 암호화 .mobileconfig 프로필."
             }
             (Self::Ko, Os::Android) => {
-                "모든 앱을 보호하는 IPv4/IPv6 로컬 TUN DNS 차단 및 앱별 분할 터널링 예외 지원."
+                "IPv4/IPv6 로컬 TUN DNS 필터링 및 앱별 분할 터널링 예외 지원."
             }
             (Self::Ko, Os::MacOs) => {
                 "메뉴 막대 트레이 및 전역 단축키(Cmd+Shift+A). 설정에서 로컬 UDP DNS 프록시를 시작하면 시스템 DNS를 필터링합니다."
@@ -882,7 +993,7 @@ impl Lang {
                 "시스템 트레이 및 전역 단축키(Ctrl+Shift+A). 설정에서 로컬 UDP DNS 프록시를 시작하면 시스템 DNS를 필터링합니다."
             }
             (Self::Ko, Os::Web) => {
-                "브라우저 내 필터 엔진, 실시간 도메인 검사 및 Safari / iOS / Shadowrocket 규칙 내보내기."
+                "브라우저 내 필터 엔진, 실시간 도메인 검사 및 Safari / iOS 암호화 DNS 내보내기."
             }
         }
     }
@@ -963,11 +1074,11 @@ impl Lang {
     #[must_use]
     pub const fn rule_inspector_placeholder(self) -> &'static str {
         match self {
-            Self::En => "Test domain (e.g. ads.google.com)",
-            Self::ZhHans => "输入测试域名（如 ads.google.com）",
-            Self::ZhHant => "輸入測試網域（如 ads.google.com）",
-            Self::Ja => "ドメインを入力（例: ads.google.com）",
-            Self::Ko => "도메인 입력 (예: ads.google.com)",
+            Self::En => "Test domain (e.g. tracker-test.example.invalid)",
+            Self::ZhHans => "输入测试域名（如 tracker-test.example.invalid）",
+            Self::ZhHant => "輸入測試網域（如 tracker-test.example.invalid）",
+            Self::Ja => "ドメインを入力（例: tracker-test.example.invalid）",
+            Self::Ko => "도메인 입력 (예: tracker-test.example.invalid)",
         }
     }
 
@@ -1053,7 +1164,7 @@ impl Lang {
                 Self::Ja => "カスタムルール",
                 Self::Ko => "사용자 규칙",
             },
-            Some(id) => adshield_filter::preset_by_id(id).map_or(id, |p| p.name),
+            Some(id) => id,
             None => match self {
                 Self::En => "Filter engine",
                 Self::ZhHans => "过滤引擎",
@@ -1197,6 +1308,7 @@ impl Lang {
         self,
         count: &str,
         synced_live: bool,
+        is_local: bool,
         synced_via: Option<&str>,
     ) -> String {
         if synced_live && let Some(channel) = synced_via {
@@ -1208,17 +1320,31 @@ impl Lang {
                 Self::Ko => format!("규칙 {count}개 ({channel} 가속)"),
             };
         }
+        if is_local {
+            return match (self, synced_live) {
+                (Self::En, true) => format!("{count} rules (local file)"),
+                (Self::En, false) => "Local file — re-import to load rules".to_owned(),
+                (Self::ZhHans, true) => format!("{count} 条规则（本地文件）"),
+                (Self::ZhHans, false) => "本地文件 — 请重新导入以加载规则".to_owned(),
+                (Self::ZhHant, true) => format!("{count} 條規則（本機檔案）"),
+                (Self::ZhHant, false) => "本機檔案 — 請重新匯入以載入規則".to_owned(),
+                (Self::Ja, true) => format!("{count} ルール（ローカル）"),
+                (Self::Ja, false) => "ローカルファイル — 再読込が必要です".to_owned(),
+                (Self::Ko, true) => format!("규칙 {count}개 (로컬 파일)"),
+                (Self::Ko, false) => "로컬 파일 — 규칙을 불러오려면 다시 가져오세요".to_owned(),
+            };
+        }
         match (self, synced_live) {
-            (Self::En, true) => format!("{count} rules (live)"),
-            (Self::En, false) => format!("{count} rules (built-in)"),
-            (Self::ZhHans, true) => format!("{count} 条规则（在线同步）"),
-            (Self::ZhHans, false) => format!("{count} 条规则（内置离线）"),
-            (Self::ZhHant, true) => format!("{count} 條規則（線上同步）"),
-            (Self::ZhHant, false) => format!("{count} 條規則（內建離線）"),
-            (Self::Ja, true) => format!("{count} ルール（オンライン同期）"),
-            (Self::Ja, false) => format!("{count} ルール（内蔵）"),
-            (Self::Ko, true) => format!("규칙 {count}개 (온라인 동기화)"),
-            (Self::Ko, false) => format!("규칙 {count}개 (내장)"),
+            (Self::En, true) => format!("{count} rules (synced)"),
+            (Self::En, false) => "Not synced yet — tap Refresh".to_owned(),
+            (Self::ZhHans, true) => format!("{count} 条规则（已在线同步）"),
+            (Self::ZhHans, false) => "尚未同步 — 点击更新规则拉取".to_owned(),
+            (Self::ZhHant, true) => format!("{count} 條規則（已線上同步）"),
+            (Self::ZhHant, false) => "尚未同步 — 點擊更新規則拉取".to_owned(),
+            (Self::Ja, true) => format!("{count} ルール（同期済み）"),
+            (Self::Ja, false) => "未同期 — リスト更新で取得".to_owned(),
+            (Self::Ko, true) => format!("규칙 {count}개 (동기화됨)"),
+            (Self::Ko, false) => "동기화되지 않음 — 새로고침을 누르세요".to_owned(),
         }
     }
 
@@ -1244,6 +1370,12 @@ impl Lang {
 
             (_, GithubMirrorMode::JsDelivr) => "jsDelivr",
             (_, GithubMirrorMode::GhProxy) => "GHProxy",
+
+            (Self::En, GithubMirrorMode::Custom) => "Custom",
+            (Self::ZhHans, GithubMirrorMode::Custom) => "自定义",
+            (Self::ZhHant, GithubMirrorMode::Custom) => "自訂",
+            (Self::Ja, GithubMirrorMode::Custom) => "カスタム",
+            (Self::Ko, GithubMirrorMode::Custom) => "사용자 지정",
 
             (Self::En, GithubMirrorMode::Direct) => "Direct",
             (Self::ZhHans, GithubMirrorMode::Direct) => "直连",
@@ -1278,34 +1410,49 @@ impl Lang {
     pub const fn github_accel_hint(self, mode: GithubMirrorMode) -> &'static str {
         match (self, mode) {
             (Self::En, GithubMirrorMode::Direct) => {
-                "Downloads directly from GitHub without mirrors. Switch to Smart if syncing fails."
+                "Downloads public GitHub lists directly over HTTPS without mirrors. Switch to Smart if GitHub is slow or unreachable."
+            }
+            (Self::En, GithubMirrorMode::Custom) => {
+                "Routes public GitHub lists exclusively through your custom HTTPS mirror prefix with direct HTTPS fallback. URLs with tokens or Gists always stay Direct."
             }
             (Self::En, _) => {
-                "Routes GitHub filter downloads through fast CDN mirrors with automatic failover when GitHub is slow or blocked."
+                "Routes public GitHub subscriptions through GHProxy mirrors & jsDelivr CDN edges with automatic failover and direct HTTPS fallback. Tokenized/query URLs and Gists always stay Direct."
             }
             (Self::ZhHans, GithubMirrorMode::Direct) => {
-                "当前为 GitHub 直连模式（不使用镜像）。若同步失败，请切换为「智能加速」。"
+                "当前为 GitHub HTTPS 直连模式（不经加速镜像）。若同步较慢或失败，请切换为「智能加速」。"
+            }
+            (Self::ZhHans, GithubMirrorMode::Custom) => {
+                "仅通过您配置的自定义 HTTPS 镜像前缀拉取公开 GitHub 规则并保留直连回退；含参数、凭据或 Gist 链接始终直连。"
             }
             (Self::ZhHans, _) => {
-                "当 GitHub 访问较慢或受限时，自动通过 CDN 与加速镜像下载规则并在故障时切换节点。"
+                "自动调度 GHProxy 镜像与 jsDelivr 多节点 CDN 加速下载公开 GitHub 规则并支持故障自动切换与直连回退；含参数、凭据或 Gist 链接始终保持 HTTPS 直连。"
             }
             (Self::ZhHant, GithubMirrorMode::Direct) => {
-                "目前為 GitHub 直連模式（不使用鏡像）。若同步失敗，請切換為「智慧加速」。"
+                "目前為 GitHub HTTPS 直連模式（不經加速鏡像）。若同步較慢或失敗，請切換為「智慧加速」。"
+            }
+            (Self::ZhHant, GithubMirrorMode::Custom) => {
+                "僅透過您設定的自訂 HTTPS 鏡像前綴拉取公開 GitHub 規則並保留直連備援；含參數、憑證或 Gist 連結一律直連。"
             }
             (Self::ZhHant, _) => {
-                "當 GitHub 連線較慢或受限時，自動透過 CDN 與加速鏡像下載規則並在異常時切換節點。"
+                "自動調度 GHProxy 鏡像與 jsDelivr 多節點 CDN 加速下載公開 GitHub 規則並支援故障切換與直連備援；含參數、憑證或 Gist 連結一律保持 HTTPS 直連。"
             }
             (Self::Ja, GithubMirrorMode::Direct) => {
-                "ミラーを使わず GitHub へ直接接続します。同期に失敗する場合はスマートへ切り替えてください。"
+                "ミラーを使わず HTTPS で GitHub へ直接接続します。同期が遅い場合は「スマート」へ切り替えてください。"
+            }
+            (Self::Ja, GithubMirrorMode::Custom) => {
+                "カスタム HTTPS ミラー経由で公開 GitHub リポジトリを取得し、障害時は直接接続します。トークン付き URL や Gist は常に直接接続します。"
             }
             (Self::Ja, _) => {
-                "GitHub の購読取得を CDN やミラー経由で高速化し、障害時は自動で別経路へ切り替えます。"
+                "GHProxy ミラーと jsDelivr CDN を使い公開 GitHub リストを高速取得し、障害時は直接接続へ自動切替します。トークン付き URL や Gist は常に直接接続します。"
             }
             (Self::Ko, GithubMirrorMode::Direct) => {
-                "미러 없이 GitHub에 직접 연결합니다. 동기화에 실패하면 스마트 모드로 전환하세요."
+                "미러 없이 HTTPS로 GitHub에 직접 연결합니다. 동기화가 느리면 '스마트'로 전환하세요."
+            }
+            (Self::Ko, GithubMirrorMode::Custom) => {
+                "사용자 HTTPS 미러 접두사를 통해 공개 GitHub 목록을 가져오며 실패 시 직접 연결합니다. 토큰/쿼리 URL 및 Gist는 항상 직접 연결합니다."
             }
             (Self::Ko, _) => {
-                "GitHub 접속이 느리거나 제한될 때 CDN 및 가속 미러로 자동 라우팅하며 장애 시 자동 전환합니다."
+                "GHProxy 미러와 jsDelivr CDN을 자동 조합해 공개 GitHub 규칙을 빠르게 동기화하고 장애 시 직접 연결로 폴백합니다. 토큰/쿼리 URL 및 Gist는 항상 직접 연결합니다."
             }
         }
     }
@@ -1313,11 +1460,11 @@ impl Lang {
     #[must_use]
     pub const fn custom_mirror_label(self) -> &'static str {
         match self {
-            Self::En => "Custom mirror URL (optional)",
-            Self::ZhHans => "自定义镜像地址（可选）",
-            Self::ZhHant => "自訂鏡像網址（選填）",
-            Self::Ja => "カスタムミラー URL（任意）",
-            Self::Ko => "사용자 지정 미러 URL (선택)",
+            Self::En => "Custom HTTPS mirror URL (optional)",
+            Self::ZhHans => "自定义 HTTPS 镜像地址（可选）",
+            Self::ZhHant => "自訂 HTTPS 鏡像網址（選填）",
+            Self::Ja => "カスタム HTTPS ミラー URL（任意）",
+            Self::Ko => "사용자 지정 HTTPS 미러 URL (선택)",
         }
     }
 
@@ -1343,44 +1490,40 @@ impl Lang {
         }
     }
 
-    /// Localizes built-in subscription category badges while keeping custom tags intact.
+    /// Localizes filter source category badges while keeping unknown tags intact.
     #[must_use]
     pub fn category_label(self, raw: &str) -> &str {
         match (self, raw) {
             (Self::En, _) => raw,
-            (Self::ZhHans, "Ads") => "广告",
-            (Self::ZhHans, "Video") => "视频",
-            (Self::ZhHans, "CN Mobile") => "中文移动",
-            (Self::ZhHans, "Trackers") => "追踪器",
-            (Self::ZhHans, "Security" | "Malware") => "安全防护",
+            (Self::ZhHans, "General") => "通用",
+            (Self::ZhHans, "Privacy") => "隐私防护",
+            (Self::ZhHans, "Security") => "安全防护",
             (Self::ZhHans, "Social") => "社交追踪",
+            (Self::ZhHans, "URL") => "链接源",
             (Self::ZhHans, "Custom") => "自定义",
             (Self::ZhHans, "Local") => "本地文件",
 
-            (Self::ZhHant, "Ads") => "廣告",
-            (Self::ZhHant, "Video") => "影音",
-            (Self::ZhHant, "CN Mobile") => "中文行動",
-            (Self::ZhHant, "Trackers") => "追蹤器",
-            (Self::ZhHant, "Security" | "Malware") => "安全防護",
+            (Self::ZhHant, "General") => "通用",
+            (Self::ZhHant, "Privacy") => "隱私防護",
+            (Self::ZhHant, "Security") => "安全防護",
             (Self::ZhHant, "Social") => "社群追蹤",
+            (Self::ZhHant, "URL") => "連結來源",
             (Self::ZhHant, "Custom") => "自訂",
             (Self::ZhHant, "Local") => "本機檔案",
 
-            (Self::Ja, "Ads") => "広告",
-            (Self::Ja, "Video") => "動画",
-            (Self::Ja, "CN Mobile") => "中国モバイル",
-            (Self::Ja, "Trackers") => "トラッカー",
-            (Self::Ja, "Security" | "Malware") => "脅威対策",
+            (Self::Ja, "General") => "全般",
+            (Self::Ja, "Privacy") => "プライバシー",
+            (Self::Ja, "Security") => "脅威対策",
             (Self::Ja, "Social") => "SNS",
+            (Self::Ja, "URL") => "URL",
             (Self::Ja, "Custom") => "カスタム",
             (Self::Ja, "Local") => "ローカル",
 
-            (Self::Ko, "Ads") => "광고",
-            (Self::Ko, "Video") => "동영상",
-            (Self::Ko, "CN Mobile") => "중국 모바일",
-            (Self::Ko, "Trackers") => "추적기",
-            (Self::Ko, "Security" | "Malware") => "보안",
+            (Self::Ko, "General") => "일반",
+            (Self::Ko, "Privacy") => "개인정보",
+            (Self::Ko, "Security") => "보안",
             (Self::Ko, "Social") => "소셜",
+            (Self::Ko, "URL") => "URL",
             (Self::Ko, "Custom") => "사용자 지정",
             (Self::Ko, "Local") => "로컬 파일",
 
@@ -1388,81 +1531,88 @@ impl Lang {
         }
     }
 
-    /// Localizes built-in preset display titles so non-English users immediately recognize each switch.
+    /// Returns the display title for a user filter source.
     #[must_use]
-    pub fn preset_title<'a>(self, id: &str, fallback: &'a str) -> &'a str {
-        match (self, id) {
-            (Self::En, _) => fallback,
-            (Self::ZhHans, "adguard-dns") => "综合广告拦截 (AdGuard)",
-            (Self::ZhHans, "video-ads-shield") => "视频与短剧去广告",
-            (Self::ZhHans, "anti-ad-cn") => "中文应用开屏去广告 (Anti-AD)",
-            (Self::ZhHans, "oisd-small") => "轻量防误杀规则 (OISD)",
-            (Self::ZhHans, "stevenblack-hosts") => "常用网页广告 Hosts",
-            (Self::ZhHans, "cname-trackers") => "隐蔽追踪器拦截 (CNAME)",
-            (Self::ZhHans, "malware-shield") => "恶意网站与钓鱼防护",
-            (Self::ZhHans, "social-trackers") => "社交平台跨站追踪拦截",
+    pub fn preset_title<'a>(self, _id: &str, fallback: &'a str) -> &'a str {
+        fallback
+    }
 
-            (Self::ZhHant, "adguard-dns") => "綜合廣告封鎖 (AdGuard)",
-            (Self::ZhHant, "video-ads-shield") => "影音與短劇去廣告",
-            (Self::ZhHant, "anti-ad-cn") => "中文應用開屏去廣告 (Anti-AD)",
-            (Self::ZhHant, "oisd-small") => "輕量防誤殺規則 (OISD)",
-            (Self::ZhHant, "stevenblack-hosts") => "常用網頁廣告 Hosts",
-            (Self::ZhHant, "cname-trackers") => "隱蔽追蹤器封鎖 (CNAME)",
-            (Self::ZhHant, "malware-shield") => "惡意網站與釣魚防護",
-            (Self::ZhHant, "social-trackers") => "社群平台跨站追蹤封鎖",
-
-            (Self::Ja, "adguard-dns") => "総合広告ブロック (AdGuard)",
-            (Self::Ja, "video-ads-shield") => "動画・ショート動画広告ブロック",
-            (Self::Ja, "anti-ad-cn") => "中国モバイル広告ブロック (Anti-AD)",
-            (Self::Ja, "oisd-small") => "軽量・誤検知防止リスト (OISD)",
-            (Self::Ja, "stevenblack-hosts") => "定番 Web 広告 Hosts",
-            (Self::Ja, "cname-trackers") => "隠蔽トラッカー対策 (CNAME)",
-            (Self::Ja, "malware-shield") => "悪質サイト・フィッシング対策",
-            (Self::Ja, "social-trackers") => "SNS クロスサイト追跡ブロック",
-
-            (Self::Ko, "adguard-dns") => "통합 광고 차단 (AdGuard)",
-            (Self::Ko, "video-ads-shield") => "동영상·숏드라마 광고 차단",
-            (Self::Ko, "anti-ad-cn") => "중국 모바일 앱 광고 차단 (Anti-AD)",
-            (Self::Ko, "oisd-small") => "경량 오탐 방지 목록 (OISD)",
-            (Self::Ko, "stevenblack-hosts") => "표준 웹 광고 Hosts",
-            (Self::Ko, "cname-trackers") => "위장 추적기 차단 (CNAME)",
-            (Self::Ko, "malware-shield") => "피싱·악성 사이트 차단",
-            (Self::Ko, "social-trackers") => "소셜 추적 픽셀 차단",
-
-            _ => fallback,
+    #[must_use]
+    pub fn fmt_lists_ready_subtitle(self, total_rules: &str, has_rules: bool) -> String {
+        match (self, has_rules) {
+            (Self::En, true) => {
+                format!("{total_rules} active rules from your HTTPS sources & custom rules")
+            }
+            (Self::En, false) => {
+                "0 active rules · Encrypted DNS active — add an HTTPS rule URL below".to_owned()
+            }
+            (Self::ZhHans, true) => {
+                format!("共 {total_rules} 条生效规则 · 来自您的 HTTPS 链接源与自定义规则")
+            }
+            (Self::ZhHans, false) => {
+                "当前 0 条规则 · 加密 DNS 已就绪，请在下方添加 HTTPS 规则链接".to_owned()
+            }
+            (Self::ZhHant, true) => {
+                format!("共 {total_rules} 條生效規則 · 來自您的 HTTPS 連結來源與自訂規則")
+            }
+            (Self::ZhHant, false) => {
+                "目前 0 條規則 · 加密 DNS 已就緒，請在下方新增 HTTPS 規則連結".to_owned()
+            }
+            (Self::Ja, true) => {
+                format!("有効ルール {total_rules} 件 · 購読 URL とカスタムルールから適用中")
+            }
+            (Self::Ja, false) => {
+                "有効ルール 0 件 · 暗号化 DNS 準備完了 — 下から HTTPS ルール URL を追加".to_owned()
+            }
+            (Self::Ko, true) => {
+                format!("활성 규칙 {total_rules}개 · HTTPS 소스 및 사용자 규칙 적용 중")
+            }
+            (Self::Ko, false) => {
+                "활성 규칙 0개 · 암호화 DNS 준비됨 — 아래에서 HTTPS 규칙 URL 추가".to_owned()
+            }
         }
     }
 
     #[must_use]
-    pub fn fmt_lists_ready_subtitle(self, total_rules: &str) -> String {
+    pub const fn filters_empty_title(self) -> &'static str {
         match self {
-            Self::En => format!("{total_rules} active rules · defaults work out of the box"),
-            Self::ZhHans => format!("共 {total_rules} 条生效规则 · 已预置推荐规则，开箱即用"),
-            Self::ZhHant => format!("共 {total_rules} 條生效規則 · 已預置推薦規則，開箱即用"),
-            Self::Ja => format!("有効ルール {total_rules} 件 · おすすめ設定済み"),
-            Self::Ko => format!("활성 규칙 {total_rules}개 · 추천 규칙 기본 적용"),
+            Self::En => "No filter sources added yet",
+            Self::ZhHans => "尚未添加规则链接源",
+            Self::ZhHant => "尚未新增規則連結來源",
+            Self::Ja => "フィルタソースがまだありません",
+            Self::Ko => "추가된 필터 소스가 없습니다",
         }
     }
 
     #[must_use]
-    pub const fn add_custom_list_toggle_title(self) -> &'static str {
+    pub const fn filters_empty_desc(self) -> &'static str {
         match self {
-            Self::En => "Add custom list or import file",
-            Self::ZhHans => "添加自定义订阅 / 导入本地文件",
-            Self::ZhHant => "新增自訂訂閱 / 匯入本機檔案",
-            Self::Ja => "カスタムリスト追加・ファイル読込",
-            Self::Ko => "사용자 목록 추가 / 파일 가져오기",
+            Self::En => {
+                "AdShield ships with zero built-in blocklists. Paste any trusted https:// filter list URL above to sync immediately, import a local file, or write custom rules."
+            }
+            Self::ZhHans => {
+                "AdShield 不内置任何拦截规则列表。在上方粘贴受信任的 https:// 规则链接即可自动拉取生效，也可导入本地规则文件或编写自定义规则。"
+            }
+            Self::ZhHant => {
+                "AdShield 不內建任何封鎖規則清單。在上方貼上受信任的 https:// 規則連結即可自動拉取生效，亦可匯入本機規則檔案或撰寫自訂規則。"
+            }
+            Self::Ja => {
+                "AdShield にはブロックリストが同梱されていません。上に信頼できる https:// フィルタ URL を貼り付けて同期するか、ローカル読込・カスタムルールをご利用ください。"
+            }
+            Self::Ko => {
+                "AdShield에는 내장 차단 목록이 포함되어 있지 않습니다. 위에 신뢰할 수 있는 https:// 필터 URL을 붙여넣어 바로 동기화하거나 로컬 파일 가져오기·사용자 규칙을 이용하세요."
+            }
         }
     }
 
     #[must_use]
-    pub const fn add_custom_list_toggle_subtitle(self) -> &'static str {
+    pub const fn btn_write_custom_rules(self) -> &'static str {
         match self {
-            Self::En => "Optional — add your own rule URL or import a local file",
-            Self::ZhHans => "可选 — 添加第三方规则链接或导入本地规则文件",
-            Self::ZhHant => "選填 — 新增第三方規則連結或匯入本機規則檔案",
-            Self::Ja => "任意 — 外部購読 URL の追加やローカルファイルの読み込み",
-            Self::Ko => "선택 — 외부 규칙 URL 추가 또는 로컬 규칙 파일 가져오기",
+            Self::En => "Custom Rules",
+            Self::ZhHans => "编写自定义规则",
+            Self::ZhHant => "撰寫自訂規則",
+            Self::Ja => "カスタムルール",
+            Self::Ko => "사용자 규칙 작성",
         }
     }
 
@@ -1488,119 +1638,10 @@ impl Lang {
         }
     }
 
-    /// Localizes curated subscription descriptions by stable preset ID, plus custom/local rows.
+    /// Returns the source description for a subscription row (sanitized URL or local file info).
     #[must_use]
-    pub fn preset_description<'a>(self, id: &str, fallback: &'a str) -> &'a str {
-        if id.starts_with("custom-") {
-            return match self {
-                Self::En => "Custom remote filter list",
-                Self::ZhHans => "自定义远程规则订阅",
-                Self::ZhHant => "自訂遠端規則訂閱",
-                Self::Ja => "カスタムリモート購読リスト",
-                Self::Ko => "사용자 지정 원격 필터 목록",
-            };
-        }
-        if id.starts_with("local-") {
-            return match self {
-                Self::En => "Imported local rule file",
-                Self::ZhHans => "导入的本地规则文件",
-                Self::ZhHant => "匯入的本機規則檔案",
-                Self::Ja => "読み込んだローカルルールファイル",
-                Self::Ko => "가져온 로컬 규칙 파일",
-            };
-        }
-        match (self, id) {
-            (Self::En, _) => fallback,
-            (Self::ZhHans, "adguard-dns") => {
-                "AdGuard 官方开源 DNS 过滤列表，整合 EasyList、EasyPrivacy 与移动端广告规则。"
-            }
-            (Self::ZhHans, "video-ads-shield") => {
-                "内置视频与短剧广告核心防护，覆盖红果短视频、抖音、快手、B站、腾讯视频、爱奇艺、优酷、芒果TV、YouTube 与 TikTok。"
-            }
-            (Self::ZhHans, "anti-ad-cn") => {
-                "拦截中文移动 App 开屏广告、穿山甲、腾讯优量汇、百度移动联盟及行为追踪。"
-            }
-            (Self::ZhHans, "oisd-small") => {
-                "低误杀轻量域名列表，专为 iOS 15 MiB 隧道内存与日常移动使用优化。"
-            }
-            (Self::ZhHans, "stevenblack-hosts") => {
-                "经典 AdAway / Pi-hole Hosts 广告与追踪器拦截合集。"
-            }
-            (Self::ZhHans, "cname-trackers") => {
-                "识别并拦截伪装为第一方域名的 CNAME 追踪别名（Eulerian、Adobe、Criteo 等）。"
-            }
-            (Self::ZhHans, "malware-shield") => "拦截钓鱼网站、恶意软件分发及挖矿脚本域名。",
-            (Self::ZhHans, "social-trackers") => "拦截跨站社交追踪像素与遥测信标。",
-
-            (Self::ZhHant, "adguard-dns") => {
-                "AdGuard 官方開源 DNS 過濾清單，整合 EasyList、EasyPrivacy 與行動廣告規則。"
-            }
-            (Self::ZhHant, "video-ads-shield") => {
-                "內建影音與短劇廣告核心防護，涵蓋紅果短影音、抖音、快手、B站、騰訊視頻、愛奇藝、優酷、芒果TV、YouTube 與 TikTok。"
-            }
-            (Self::ZhHant, "anti-ad-cn") => {
-                "封鎖中文行動 App 開屏廣告、穿山甲、騰訊廣告聯盟、百度行動聯盟與追蹤。"
-            }
-            (Self::ZhHant, "oisd-small") => {
-                "低誤殺輕量網域清單，專為 iOS 15 MiB 隧道記憶體與日常使用最佳化。"
-            }
-            (Self::ZhHant, "stevenblack-hosts") => {
-                "經典 AdAway / Pi-hole Hosts 廣告與追蹤器封鎖合集。"
-            }
-            (Self::ZhHant, "cname-trackers") => {
-                "辨識並封鎖偽裝為第一方網域的 CNAME 追蹤別名（Eulerian、Adobe、Criteo 等）。"
-            }
-            (Self::ZhHant, "malware-shield") => "封鎖釣魚網站、惡意軟體散佈與挖礦網域。",
-            (Self::ZhHant, "social-trackers") => "封鎖跨站社群追蹤像素與遙測信標。",
-
-            (Self::Ja, "adguard-dns") => {
-                "EasyList・EasyPrivacy・モバイル広告を統合した AdGuard 公式オープンソース DNS フィルタ。"
-            }
-            (Self::Ja, "video-ads-shield") => {
-                "紅果ショート動画・Douyin・Kuaishou・Bilibili・Tencent Video・iQIYI・Youku・MangoTV・YouTube・TikTok 向け内蔵動画広告シールド。"
-            }
-            (Self::Ja, "anti-ad-cn") => {
-                "中国モバイルアプリの起動画面広告・Pangle・Tencent GDT・Baidu 広告を遮断。"
-            }
-            (Self::Ja, "oisd-small") => {
-                "誤検知を抑えた軽量リスト。iOS の 15 MiB メモリ制限に最適化。"
-            }
-            (Self::Ja, "stevenblack-hosts") => {
-                "AdAway / Pi-hole 定番の広告・トラッカー遮断 Hosts リスト。"
-            }
-            (Self::Ja, "cname-trackers") => {
-                "ファーストパーティ偽装 CNAME トラッカー（Eulerian、Adobe、Criteo 等）を遮断。"
-            }
-            (Self::Ja, "malware-shield") => {
-                "フィッシング・マルウェア配布・クリプトマイニングのドメインを遮断。"
-            }
-            (Self::Ja, "social-trackers") => {
-                "クロスサイト SNS トラッキングピクセルやテレメトリを遮断。"
-            }
-
-            (Self::Ko, "adguard-dns") => {
-                "EasyList, EasyPrivacy 및 모바일 광고를 통합한 공식 오픈소스 AdGuard DNS 필터."
-            }
-            (Self::Ko, "video-ads-shield") => {
-                "홍궈 숏드라마, Douyin, Kuaishou, Bilibili, Tencent Video, iQIYI, Youku, MangoTV, YouTube, TikTok용 내장 동영상 광고 차단 보호."
-            }
-            (Self::Ko, "anti-ad-cn") => {
-                "중국 모바일 앱 스플래시 광고, Pangle, Tencent GDT, Baidu 광고 및 추적 차단."
-            }
-            (Self::Ko, "oisd-small") => {
-                "오탐을 줄이고 iOS 15 MiB 메모리 한도에 최적화한 경량 도메인 목록."
-            }
-            (Self::Ko, "stevenblack-hosts") => {
-                "AdAway / Pi-hole 표준 Hosts 광고 및 추적기 차단 목록."
-            }
-            (Self::Ko, "cname-trackers") => {
-                "자사 도메인으로 위장한 CNAME 추적 별칭(Eulerian, Adobe, Criteo 등) 해제 및 차단."
-            }
-            (Self::Ko, "malware-shield") => "피싱, 악성코드 배포 및 암호화폐 채굴 도메인 차단.",
-            (Self::Ko, "social-trackers") => "교차 사이트 소셜 추적 픽셀 및 텔레메트리 비콘 차단.",
-
-            _ => fallback,
-        }
+    pub fn preset_description<'a>(self, _id: &str, fallback: &'a str) -> &'a str {
+        fallback
     }
 
     #[must_use]
@@ -1617,55 +1658,55 @@ impl Lang {
     #[must_use]
     pub const fn add_remote_sub_title(self) -> &'static str {
         match self {
-            Self::En => "Add remote filter list",
-            Self::ZhHans => "添加远程规则列表",
-            Self::ZhHant => "新增遠端規則清單",
-            Self::Ja => "リモート購読リストを追加",
-            Self::Ko => "원격 필터 목록 추가",
+            Self::En => "Add Filter Source URL",
+            Self::ZhHans => "添加 HTTPS 规则链接源",
+            Self::ZhHant => "新增 HTTPS 規則連結來源",
+            Self::Ja => "フィルタソース URL を追加",
+            Self::Ko => "필터 소스 URL 추가",
         }
     }
 
     #[must_use]
     pub const fn sub_name_label(self) -> &'static str {
         match self {
-            Self::En => "List name",
-            Self::ZhHans => "列表名称",
-            Self::ZhHant => "清單名稱",
-            Self::Ja => "リスト名",
-            Self::Ko => "목록 이름",
+            Self::En => "Display name (optional)",
+            Self::ZhHans => "显示名称（可选）",
+            Self::ZhHant => "顯示名稱（選填）",
+            Self::Ja => "表示名（任意）",
+            Self::Ko => "표시 이름 (선택)",
         }
     }
 
     #[must_use]
     pub const fn sub_name_placeholder(self) -> &'static str {
         match self {
-            Self::En => "e.g. EasyPrivacy",
-            Self::ZhHans => "例如 EasyPrivacy",
-            Self::ZhHant => "例如 EasyPrivacy",
-            Self::Ja => "例: EasyPrivacy",
-            Self::Ko => "예: EasyPrivacy",
+            Self::En => "Optional — auto-derived from URL",
+            Self::ZhHans => "留空将自动从链接提取名称",
+            Self::ZhHant => "留空將自動從連結擷取名稱",
+            Self::Ja => "空欄時は URL から自動設定",
+            Self::Ko => "비워 두면 URL에서 자동 생성",
         }
     }
 
     #[must_use]
     pub const fn sub_url_label(self) -> &'static str {
         match self {
-            Self::En => "Filter list URL",
-            Self::ZhHans => "规则订阅链接",
-            Self::ZhHant => "規則訂閱網址",
-            Self::Ja => "フィルタリスト URL",
-            Self::Ko => "필터 목록 URL",
+            Self::En => "Filter source URL (https://)",
+            Self::ZhHans => "规则订阅链接（https://）",
+            Self::ZhHant => "規則訂閱連結（https://）",
+            Self::Ja => "フィルタソース URL（https://）",
+            Self::Ko => "필터 소스 URL (https://)",
         }
     }
 
     #[must_use]
     pub const fn btn_add_list(self) -> &'static str {
         match self {
-            Self::En => "Add List",
-            Self::ZhHans => "添加列表",
-            Self::ZhHant => "新增清單",
-            Self::Ja => "リストを追加",
-            Self::Ko => "목록 추가",
+            Self::En => "Add & Sync",
+            Self::ZhHans => "添加并同步",
+            Self::ZhHant => "新增並同步",
+            Self::Ja => "追加して同期",
+            Self::Ko => "추가 및 동기화",
         }
     }
 
@@ -1728,19 +1769,19 @@ impl Lang {
     pub const fn custom_rule_syntax_hint(self) -> &'static str {
         match self {
             Self::En => {
-                "Enter any domain name to block or allow. Advanced AdGuard, Hosts, Shadowrocket, cosmetic, and /regex/ syntax is also supported."
+                "Enter any domain name to block or allow. Standard domain-anchor (||example.com^), Hosts, domain ruleset, cosmetic, and /regex/ syntax is also supported."
             }
             Self::ZhHans => {
-                "直接输入网站域名即可快速生效；同时兼容 AdGuard、Hosts、Shadowrocket、页面隐藏与正则语法。"
+                "直接输入网站域名即可快速生效；同时兼容标准域名锚点（||example.com^）、Hosts、域名规则集、页面样式与正则语法。"
             }
             Self::ZhHant => {
-                "直接輸入網站網域即可快速生效；同時相容 AdGuard、Hosts、Shadowrocket、元素隱藏與正規式語法。"
+                "直接輸入網站網域即可快速生效；同時相容標準網域錨點（||example.com^）、Hosts、網域規則集、元素樣式與正規式語法。"
             }
             Self::Ja => {
-                "ドメイン名を入力するだけで適用されます。AdGuard・Hosts・Shadowrocket・装飾・正規表現構文にも対応。"
+                "ドメイン名を入力するだけで適用されます。標準ドメインアンカー（||example.com^）・Hosts・ドメインルールセット・装飾・正規表現構文にも対応。"
             }
             Self::Ko => {
-                "도메인 이름만 입력해도 바로 적용됩니다. AdGuard, Hosts, Shadowrocket, 요소 차단 및 정규식 문법도 지원합니다."
+                "도메인 이름만 입력해도 바로 적용됩니다. 표준 도메인 앵커(||example.com^), Hosts, 도메인 규칙셋, 요소 숨김 및 정규식 문법도 지원합니다."
             }
         }
     }
@@ -1796,43 +1837,24 @@ impl Lang {
     #[must_use]
     pub const fn export_header(self) -> &'static str {
         match self {
-            Self::En => "iOS Safari, DNS Profile & Shadowrocket",
-            Self::ZhHans => "iOS Safari、加密 DNS 描述文件与 Shadowrocket",
-            Self::ZhHant => "iOS Safari、加密 DNS 描述檔與 Shadowrocket",
-            Self::Ja => "iOS Safari・DNS プロファイル・Shadowrocket 出力",
-            Self::Ko => "iOS Safari, DNS 프로필 및 Shadowrocket 내보내기",
+            Self::En => "Safari Content Blocker & Encrypted DNS Profile",
+            Self::ZhHans => "Safari 内容拦截规则与加密 DNS 描述文件",
+            Self::ZhHant => "Safari 內容封鎖規則與加密 DNS 描述檔",
+            Self::Ja => "Safari コンテンツブロッカー・暗号化 DNS プロファイル",
+            Self::Ko => "Safari 콘텐츠 차단기 및 암호화 DNS 프로필",
         }
     }
 
     #[must_use]
     pub const fn export_desc(self) -> &'static str {
         match self {
-            Self::En => "Generate rules from your active filter lists and custom rules.",
-            Self::ZhHans => "根据当前已启用的规则列表与自定义规则生成导出内容。",
-            Self::ZhHant => "根據目前已啟用的規則清單與自訂規則產生匯出內容。",
-            Self::Ja => "有効なフィルタリストとカスタムルールから設定ファイルを生成します。",
-            Self::Ko => "활성화된 필터 목록과 사용자 규칙을 기반으로 내보내기 파일을 생성합니다.",
-        }
-    }
-
-    #[must_use]
-    pub const fn export_udp_fallback_note(self) -> &'static str {
-        match self {
             Self::En => {
-                "Note: Apple DNS profiles require encrypted DNS, so this profile uses Cloudflare DoH instead of plain UDP."
+                "Generate Safari rules or an encrypted DNS profile from your active configuration."
             }
-            Self::ZhHans => {
-                "提示：Apple 描述文件要求使用加密 DNS，因此本配置文件将使用 Cloudflare DoH 替代明文 UDP。"
-            }
-            Self::ZhHant => {
-                "提示：Apple 描述檔要求使用加密 DNS，因此本設定檔將使用 Cloudflare DoH 取代明文 UDP。"
-            }
-            Self::Ja => {
-                "注: Apple DNS プロファイルは暗号化 DNS が必須のため、UDP の代わりに Cloudflare DoH を使用します。"
-            }
-            Self::Ko => {
-                "참고: Apple DNS 프로필은 암호화된 DNS가 필요하므로 일반 UDP 대신 Cloudflare DoH를 사용합니다."
-            }
+            Self::ZhHans => "根据当前启用的规则列表、自定义规则与加密上游 DNS 生成导出文件。",
+            Self::ZhHant => "根據目前啟用的規則清單、自訂規則與加密上游 DNS 產生匯出檔案。",
+            Self::Ja => "有効なフィルタと暗号化 DNS 設定からプロファイルを生成します。",
+            Self::Ko => "활성 필터 목록과 암호화 DNS 설정을 기반으로 내보내기 파일을 생성합니다.",
         }
     }
 
@@ -1845,7 +1867,6 @@ impl Lang {
             (Self::ZhHant, ExportFormat::IosMobileConfig) => "iOS 描述檔",
             (Self::Ja, ExportFormat::IosMobileConfig) => "iOS プロファイル",
             (Self::Ko, ExportFormat::IosMobileConfig) => "iOS 프로필",
-            (_, ExportFormat::Shadowrocket) => "Shadowrocket",
         }
     }
 
@@ -2124,8 +2145,12 @@ impl Lang {
             Self::En => {
                 "Upstream DNS, engine options, GitHub acceleration & local proxy (defaults work out of the box)"
             }
-            Self::ZhHans => "上游 DNS、拦截引擎选项、GitHub 加速与本地代理（默认已优化，一般无需修改）",
-            Self::ZhHant => "上游 DNS、封鎖引擎選項、GitHub 加速與本機代理（預設已最佳化，一般無需修改）",
+            Self::ZhHans => {
+                "上游 DNS、拦截引擎选项、GitHub 加速与本地代理（默认已优化，一般无需修改）"
+            }
+            Self::ZhHant => {
+                "上游 DNS、封鎖引擎選項、GitHub 加速與本機代理（預設已最佳化，一般無需修改）"
+            }
             Self::Ja => {
                 "アップストリーム DNS・エンジン・GitHub 加速・ローカルプロキシ（通常は変更不要）"
             }
@@ -2152,8 +2177,12 @@ impl Lang {
             Self::En => {
                 "Export rules to Safari Content Blocker or install an encrypted iOS DNS profile in one tap."
             }
-            Self::ZhHans => "一键导出 Safari 内容拦截规则，或安装无需 VPN 占用的 iOS 加密 DNS 描述文件。",
-            Self::ZhHant => "一鍵匯出 Safari 內容封鎖規則，或安裝無需 VPN 佔用的 iOS 加密 DNS 描述檔。",
+            Self::ZhHans => {
+                "一键导出 Safari 内容拦截规则，或安装无需 VPN 占用的 iOS 加密 DNS 描述文件。"
+            }
+            Self::ZhHant => {
+                "一鍵匯出 Safari 內容封鎖規則，或安裝無需 VPN 佔用的 iOS 加密 DNS 描述檔。"
+            }
             Self::Ja => {
                 "Safari コンテンツブロッカー用ルール出力や、暗号化 iOS DNS プロファイルをすぐ作成できます。"
             }
@@ -2358,39 +2387,26 @@ impl Lang {
     #[must_use]
     pub fn upstream_subtitle<'a>(self, id: &str, fallback: &'a str) -> &'a str {
         match (self, id) {
-            (Self::En, "cloudflare-udp") => "Unencrypted UDP/53 fallback (1.1.1.1)",
             (Self::En, _) => fallback,
             (Self::ZhHans, "cloudflare-doh") => "全球低延迟任播 · DNS-over-HTTPS (1.1.1.1)",
-            (Self::ZhHans, "adguard-doh") => "上游自带广告与追踪过滤 · DNS-over-HTTPS",
-            (Self::ZhHans, "alidns-doh") => "中国大陆低延迟加密 DNS-over-HTTPS (223.5.5.5 · 推荐)",
-            (Self::ZhHans, "dnspod-doh") => "腾讯 DNSPod 中国大陆低延迟 DoH (1.12.12.12)",
             (Self::ZhHans, "quad9-doh") => "瑞士隐私保护与恶意威胁拦截 · DNS-over-HTTPS",
             (Self::ZhHans, "cloudflare-dot") => "TLS 853 加密端口直连 (RFC 7858)",
-            (Self::ZhHans, "cloudflare-udp") => "未加密标准 UDP/53 回退解析 (1.1.1.1)",
+            (Self::ZhHans, "alidns-doh") => "可选加密 DNS-over-HTTPS 解析服务 (223.5.5.5)",
 
             (Self::ZhHant, "cloudflare-doh") => "全球低延遲任播 · DNS-over-HTTPS (1.1.1.1)",
-            (Self::ZhHant, "adguard-doh") => "上游內建廣告與追蹤過濾 · DNS-over-HTTPS",
-            (Self::ZhHant, "alidns-doh") => "低延遲加密 DNS-over-HTTPS 解析 (223.5.5.5)",
-            (Self::ZhHant, "dnspod-doh") => "騰訊 DNSPod 低延遲加密 DoH 解析 (1.12.12.12)",
             (Self::ZhHant, "quad9-doh") => "瑞士隱私保護與惡意威脅封鎖 · DNS-over-HTTPS",
             (Self::ZhHant, "cloudflare-dot") => "TLS 853 加密連接埠直連 (RFC 7858)",
-            (Self::ZhHant, "cloudflare-udp") => "未加密標準 UDP/53 備援解析 (1.1.1.1)",
+            (Self::ZhHant, "alidns-doh") => "選用加密 DNS-over-HTTPS 解析服務 (223.5.5.5)",
 
             (Self::Ja, "cloudflare-doh") => "高速グローバル Anycast · DNS-over-HTTPS (1.1.1.1)",
-            (Self::Ja, "adguard-doh") => "アップストリーム広告・トラッカー遮断 · DoH",
-            (Self::Ja, "alidns-doh") => "中国本土向け低遅延暗号化 DoH リゾルバ (223.5.5.5)",
-            (Self::Ja, "dnspod-doh") => "Tencent DNSPod 低遅延暗号化 DoH (1.12.12.12)",
             (Self::Ja, "quad9-doh") => "スイスのプライバシー保護＆脅威遮断 DoH",
             (Self::Ja, "cloudflare-dot") => "TLS ポート 853 暗号化通信 (RFC 7858)",
-            (Self::Ja, "cloudflare-udp") => "非暗号化 UDP/53 フォールバック (1.1.1.1)",
+            (Self::Ja, "alidns-doh") => "オプションの暗号化 DoH リゾルバ (223.5.5.5)",
 
             (Self::Ko, "cloudflare-doh") => "빠른 글로벌 Anycast · DNS-over-HTTPS (1.1.1.1)",
-            (Self::Ko, "adguard-doh") => "업스트림 광고 및 추적 차단 · DNS-over-HTTPS",
-            (Self::Ko, "alidns-doh") => "중국 본토 저지연 암호화 DoH 리졸버 (223.5.5.5)",
-            (Self::Ko, "dnspod-doh") => "Tencent DNSPod 저지연 암호화 DoH (1.12.12.12)",
             (Self::Ko, "quad9-doh") => "스위스 프라이버시 및 위협 차단 DoH",
             (Self::Ko, "cloudflare-dot") => "암호화 TLS 포트 853 (RFC 7858)",
-            (Self::Ko, "cloudflare-udp") => "비암호화 UDP/53 폴백 (1.1.1.1)",
+            (Self::Ko, "alidns-doh") => "선택형 암호화 DoH 리졸버 (223.5.5.5)",
 
             _ => fallback,
         }
@@ -2411,19 +2427,19 @@ impl Lang {
     pub const fn blocked_dns_response_hint(self) -> &'static str {
         match self {
             Self::En => {
-                "Null IP (0.0.0.0 / ::) blocks ads instantly without app timeouts (recommended). NXDOMAIN reports the domain as nonexistent; REFUSED declines the query."
+                "Null IP (0.0.0.0 / ::) blocks tracker lookups instantly without timeouts (recommended). NXDOMAIN reports the domain as nonexistent; REFUSED declines the query."
             }
             Self::ZhHans => {
-                "空 IP（0.0.0.0 / ::）可瞬间拒绝广告连接且避免应用超时卡顿（推荐）；NXDOMAIN 返回域名不存在；REFUSED 直接拒绝查询。"
+                "空 IP（0.0.0.0 / ::）可瞬间拒绝追踪连接且避免超时卡顿（推荐）；NXDOMAIN 返回域名不存在；REFUSED 直接拒绝查询。"
             }
             Self::ZhHant => {
-                "空 IP（0.0.0.0 / ::）可瞬間拒絕廣告連線並避免應用程式逾時（建議）；NXDOMAIN 回傳網域不存在；REFUSED 直接拒絕查詢。"
+                "空 IP（0.0.0.0 / ::）可瞬間拒絕追蹤連線並避免逾時（建議）；NXDOMAIN 回傳網域不存在；REFUSED 直接拒絕查詢。"
             }
             Self::Ja => {
-                "Null IP (0.0.0.0 / ::) はアプリのタイムアウトを防ぎ即座に遮断します（推奨）。NXDOMAIN はドメイン不存在、REFUSED は応答拒否を返します。"
+                "Null IP (0.0.0.0 / ::) はタイムアウトを防ぎ即座に遮断します（推奨）。NXDOMAIN はドメイン不存在、REFUSED は応答拒否を返します。"
             }
             Self::Ko => {
-                "Null IP (0.0.0.0 / ::)는 앱 시간 초과 없이 광고를 즉시 차단합니다(권장). NXDOMAIN은 도메인 없음, REFUSED는 쿼리 거부를 반환합니다."
+                "Null IP (0.0.0.0 / ::)는 시간 초과 없이 추적 요청을 즉시 차단합니다(권장). NXDOMAIN은 도메인 없음, REFUSED는 쿼리 거부를 반환합니다."
             }
         }
     }
@@ -2540,12 +2556,18 @@ impl Lang {
     pub const fn android_bypass_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "Apps added here bypass ad filtering (helpful for banking or special apps)."
+                "Apps added here bypass the local DNS privacy tunnel (helpful for banking or special apps)."
             }
-            Self::ZhHans => "加入这里的应用将不经过广告拦截（适用于银行或其它特殊应用）。",
-            Self::ZhHant => "加入這裡的應用程式將不經過廣告封鎖（適用於銀行或其他特殊應用）。",
-            Self::Ja => "登録したアプリは広告フィルタリングを経由しません（銀行アプリなど向け）。",
-            Self::Ko => "여기에 추가된 앱은 광고 차단을 거치지 않습니다(금융 또는 특수 앱용).",
+            Self::ZhHans => "加入这里的应用将绕过本地 DNS 隐私隧道（适用于银行或其它特殊应用）。",
+            Self::ZhHant => {
+                "加入這裡的應用程式將繞過本機 DNS 隱私通道（適用於銀行或其他特殊應用）。"
+            }
+            Self::Ja => {
+                "登録したアプリはローカル DNS プライバシートンネルを経由しません（銀行アプリなど向け）。"
+            }
+            Self::Ko => {
+                "여기에 추가된 앱은 로컬 DNS 개인정보 터널을 거치지 않습니다(금융 또는 특수 앱용)."
+            }
         }
     }
 
@@ -2673,10 +2695,10 @@ impl Lang {
         match (self, active) {
             (Self::En, true) => "Pause Protection",
             (Self::En, false) => "Resume Protection",
-            (Self::ZhHans, true) => "暂停广告防护",
-            (Self::ZhHans, false) => "恢复广告防护",
-            (Self::ZhHant, true) => "暫停廣告防護",
-            (Self::ZhHant, false) => "恢復廣告防護",
+            (Self::ZhHans, true) => "暂停隐私防护",
+            (Self::ZhHans, false) => "恢复隐私防护",
+            (Self::ZhHant, true) => "暫停隱私防護",
+            (Self::ZhHant, false) => "恢復隱私防護",
             (Self::Ja, true) => "保護を一時停止",
             (Self::Ja, false) => "保護を再開",
             (Self::Ko, true) => "보호 일시정지",
@@ -2805,15 +2827,15 @@ impl Lang {
     #[must_use]
     pub const fn notice_shield_toggled(self, active: bool) -> &'static str {
         match (self, active) {
-            (Self::En, true) => "Shield enabled — blocking ads & trackers",
-            (Self::En, false) => "Shield paused — traffic passes unfiltered",
-            (Self::ZhHans, true) => "防护已开启 — 正在拦截广告与追踪器",
+            (Self::En, true) => "Shield enabled — local encrypted DNS & tracker firewall active",
+            (Self::En, false) => "Shield paused — DNS traffic passes unfiltered",
+            (Self::ZhHans, true) => "防护已开启 — 本地加密 DNS 与追踪防护已生效",
             (Self::ZhHans, false) => "防护已暂停 — 流量将直接放行",
-            (Self::ZhHant, true) => "防護已開啟 — 正在封鎖廣告與追蹤器",
+            (Self::ZhHant, true) => "防護已開啟 — 本機加密 DNS 與追蹤防護已生效",
             (Self::ZhHant, false) => "防護已暫停 — 流量將直接放行",
-            (Self::Ja, true) => "保護を有効にしました — 広告とトラッカーを遮断中",
+            (Self::Ja, true) => "保護を有効にしました — ローカル暗号化 DNS 保護が有効です",
             (Self::Ja, false) => "保護を一時停止しました — 通信はそのまま通過します",
-            (Self::Ko, true) => "보호가 활성화되었습니다 — 광고 및 추적기 차단 중",
+            (Self::Ko, true) => "보호가 활성화되었습니다 — 로컬 암호화 DNS 방화벽 활성",
             (Self::Ko, false) => "보호가 일시정지되었습니다 — 필터링 없이 통과합니다",
         }
     }
@@ -2849,11 +2871,11 @@ impl Lang {
     #[must_use]
     pub const fn notice_enter_domain(self) -> &'static str {
         match self {
-            Self::En => "Enter a domain name to inspect (e.g. ads.google.com)",
-            Self::ZhHans => "请输入要检测的域名（如 ads.google.com）",
-            Self::ZhHant => "請輸入要檢測的網域（如 ads.google.com）",
-            Self::Ja => "検査するドメイン名を入力してください（例: ads.google.com）",
-            Self::Ko => "검사할 도메인 이름을 입력하세요 (예: ads.google.com)",
+            Self::En => "Enter a domain name to inspect (e.g. tracker-test.example.invalid)",
+            Self::ZhHans => "请输入要检测的域名（如 tracker-test.example.invalid）",
+            Self::ZhHant => "請輸入要檢測的網域（如 tracker-test.example.invalid）",
+            Self::Ja => "検査するドメイン名を入力してください（例: tracker-test.example.invalid）",
+            Self::Ko => "검사할 도메인 이름을 입력하세요 (예: tracker-test.example.invalid)",
         }
     }
 
@@ -2862,20 +2884,24 @@ impl Lang {
         match self {
             Self::En => {
                 format!(
-                    "Invalid domain name: {domain}. Try a domain like ads.google.com or an http(s):// URL."
+                    "Invalid domain name: {domain}. Try a domain like tracker-test.example.invalid or an https:// URL."
                 )
             }
             Self::ZhHans => {
-                format!("无效的域名: {domain}。请输入如 ads.google.com 的域名或 http(s):// 链接。")
+                format!(
+                    "无效的域名: {domain}。请输入如 tracker-test.example.invalid 的域名或 https:// 链接。"
+                )
             }
             Self::ZhHant => {
-                format!("無效的網域: {domain}。請輸入如 ads.google.com 的網域或 http(s):// 連結。")
+                format!(
+                    "無效的網域: {domain}。請輸入如 tracker-test.example.invalid 的網域或 https:// 連結。"
+                )
             }
             Self::Ja => format!(
-                "無効なドメイン名: {domain}。ads.google.com や http(s):// URL を入力してください。"
+                "無効なドメイン名: {domain}。tracker-test.example.invalid や https:// URL を入力してください。"
             ),
             Self::Ko => format!(
-                "잘못된 도메인 이름: {domain}. ads.google.com 또는 http(s):// URL을 입력하세요."
+                "잘못된 도메인 이름: {domain}. tracker-test.example.invalid 또는 https:// URL을 입력하세요."
             ),
         }
     }
@@ -2899,11 +2925,13 @@ impl Lang {
     #[must_use]
     pub const fn notice_invalid_sub_input(self) -> &'static str {
         match self {
-            Self::En => "Enter a list name and a valid http(s):// filter list URL",
-            Self::ZhHans => "请输入列表名称与有效的 http(s):// 订阅链接",
-            Self::ZhHant => "請輸入清單名稱與有效的 http(s):// 訂閱連結",
-            Self::Ja => "リスト名と有効な http(s):// URL を入力してください",
-            Self::Ko => "목록 이름과 유효한 http(s):// URL을 입력하세요",
+            Self::En => "Enter a valid https:// filter list URL (plaintext http:// is blocked)",
+            Self::ZhHans => "请输入有效的 https:// 规则订阅链接（已禁止不安全的 http://）",
+            Self::ZhHant => "請輸入有效的 https:// 規則訂閱連結（已禁止不安全的 http://）",
+            Self::Ja => {
+                "有効な https:// フィルタ URL を入力してください（非暗号化 http:// は不可）"
+            }
+            Self::Ko => "유효한 https:// 필터 URL을 입력하세요 (암호화되지 않은 http:// 불가)",
         }
     }
 
@@ -2919,13 +2947,54 @@ impl Lang {
     }
 
     #[must_use]
-    pub fn notice_sub_added(self, name: &str) -> String {
+    pub fn toast_syncing_single(self, name: &str) -> String {
         match self {
-            Self::En => format!("Added {name} — select Refresh Lists to download its rules"),
-            Self::ZhHans => format!("已添加 {name} — 选择「更新规则」即可下载同步"),
-            Self::ZhHant => format!("已新增 {name} — 選擇「更新規則」即可下載同步"),
-            Self::Ja => format!("{name} を追加しました —「リスト更新」でルールを取得できます"),
-            Self::Ko => format!("{name} 추가됨 — '목록 새로고침'으로 규칙을 다운로드하세요"),
+            Self::En => format!("Syncing {name}…"),
+            Self::ZhHans => format!("正在同步 {name}…"),
+            Self::ZhHant => format!("正在同步 {name}…"),
+            Self::Ja => format!("{name} を同期中…"),
+            Self::Ko => format!("{name} 동기화 중…"),
+        }
+    }
+
+    #[must_use]
+    pub fn notice_sub_synced(self, name: &str, count: usize, channel: Option<&str>) -> String {
+        if let Some(ch) = channel {
+            return match self {
+                Self::En => format!("Synced {name} ({count} rules via {ch})"),
+                Self::ZhHans => format!("已同步 {name}（{count} 条规则，经 {ch}）"),
+                Self::ZhHant => format!("已同步 {name}（{count} 條規則，經 {ch}）"),
+                Self::Ja => format!("{name} を同期（{count} 件・{ch} 経由）"),
+                Self::Ko => format!("{name} 동기화 완료 (규칙 {count}개, {ch} 경유)"),
+            };
+        }
+        match self {
+            Self::En => format!("Synced {name} ({count} rules)"),
+            Self::ZhHans => format!("已同步 {name}（{count} 条规则）"),
+            Self::ZhHant => format!("已同步 {name}（{count} 條規則）"),
+            Self::Ja => format!("{name} を同期しました（{count} ルール）"),
+            Self::Ko => format!("{name} 동기화 완료 (규칙 {count}개)"),
+        }
+    }
+
+    #[must_use]
+    pub fn notice_sub_sync_failed(self, name: &str) -> String {
+        match self {
+            Self::En => format!(
+                "Added {name}, but sync failed (offline, invalid list, or unreachable). Tap Retry to try again."
+            ),
+            Self::ZhHans => format!(
+                "已添加 {name}，但拉取失败（网络不可达、列表无效或拦截页）。可点击重试或移除。"
+            ),
+            Self::ZhHant => format!(
+                "已新增 {name}，但拉取失敗（網路無法連線、清單無效或阻擋頁）。可點擊重試或移除。"
+            ),
+            Self::Ja => format!(
+                "{name} を追加しましたが同期に失敗しました（オフラインまたは無効なリスト）。再試行または削除できます。"
+            ),
+            Self::Ko => format!(
+                "{name}을(를) 추가했지만 동기화에 실패했습니다(오프라인 또는 잘못된 목록). 다시 시도하거나 삭제할 수 있습니다."
+            ),
         }
     }
 
@@ -2971,19 +3040,19 @@ impl Lang {
         } else if updated > 0 {
             match self {
                 Self::En => format!(
-                    "Synced {updated} list(s) ({accelerated} accelerated); {fallback} kept bundled rules"
+                    "Synced {updated} list(s) ({accelerated} accelerated); {fallback} failed to fetch"
                 ),
                 Self::ZhHans => format!(
-                    "已同步 {updated} 个列表（{accelerated} 个加速通道），{fallback} 个保持内置规则"
+                    "已同步 {updated} 个列表（{accelerated} 个加速通道），{fallback} 个拉取失败"
                 ),
                 Self::ZhHant => format!(
-                    "已同步 {updated} 個清單（{accelerated} 個加速通道），{fallback} 個維持內建規則"
+                    "已同步 {updated} 個清單（{accelerated} 個加速通道），{fallback} 個拉取失敗"
                 ),
-                Self::Ja => format!(
-                    "{updated} 件同期（{accelerated} 件加速）・{fallback} 件は同梱ルール維持"
-                ),
+                Self::Ja => {
+                    format!("{updated} 件同期（{accelerated} 件加速）・{fallback} 件は取得失敗")
+                }
                 Self::Ko => format!(
-                    "{updated}개 동기화 ({accelerated}개 가속), {fallback}개는 내장 규칙 유지"
+                    "{updated}개 동기화 ({accelerated}개 가속), {fallback}개는 가져오기 실패"
                 ),
             }
         } else {
@@ -3017,24 +3086,39 @@ impl Lang {
     #[must_use]
     pub const fn notice_custom_mirror_cleared(self) -> &'static str {
         match self {
-            Self::En => "Cleared custom GitHub mirror — using built-in smart channels",
-            Self::ZhHans => "已清除自定义镜像，恢复内置智能加速通道",
-            Self::ZhHant => "已清除自訂鏡像，恢復內建智慧加速通道",
-            Self::Ja => "カスタムミラーを解除し、内蔵スマートチャネルに戻しました",
-            Self::Ko => "사용자 미러가 해제되어 기본 스마트 채널을 사용합니다",
+            Self::En => "Cleared custom GitHub mirror — using smart acceleration channels",
+            Self::ZhHans => "已清除自定义镜像，恢复智能加速通道",
+            Self::ZhHant => "已清除自訂鏡像，恢復智慧加速通道",
+            Self::Ja => "カスタムミラーを解除し、スマート加速チャネルに戻しました",
+            Self::Ko => "사용자 미러가 해제되어 스마트 가속 채널을 사용합니다",
         }
     }
 
     #[must_use]
     pub const fn notice_invalid_custom_mirror(self) -> &'static str {
         match self {
-            Self::En => "Enter a valid http(s):// mirror URL (e.g. https://ghfast.top/)",
-            Self::ZhHans => "请输入有效的 http(s):// 加速镜像地址（如 https://ghfast.top/）",
-            Self::ZhHant => "請輸入有效的 http(s):// 加速鏡像網址（如 https://ghfast.top/）",
-            Self::Ja => {
-                "有効な http(s):// ミラー URL を入力してください（例: https://ghfast.top/）"
+            Self::En => "Enter a valid https:// mirror URL (e.g. https://ghfast.top/)",
+            Self::ZhHans => "请输入有效的 https:// 加速镜像地址（如 https://ghfast.top/）",
+            Self::ZhHant => "請輸入有效的 https:// 加速鏡像網址（如 https://ghfast.top/）",
+            Self::Ja => "有効な https:// ミラー URL を入力してください（例: https://ghfast.top/）",
+            Self::Ko => "유효한 https:// 미러 URL을 입력하세요 (예: https://ghfast.top/)",
+        }
+    }
+
+    #[must_use]
+    pub const fn notice_no_remote_subs(self) -> &'static str {
+        match self {
+            Self::En => {
+                "No HTTPS filter source URLs added yet. Paste an https:// list URL to sync."
             }
-            Self::Ko => "유효한 http(s):// 미러 URL을 입력하세요 (예: https://ghfast.top/)",
+            Self::ZhHans => "尚未添加任何 HTTPS 规则链接源，请先粘贴 https:// 订阅链接再同步。",
+            Self::ZhHant => "尚未新增任何 HTTPS 規則連結來源，請先貼上 https:// 訂閱連結再同步。",
+            Self::Ja => {
+                "HTTPS フィルタソース URL がまだありません。https:// リスト URL を追加してから同期してください。"
+            }
+            Self::Ko => {
+                "추가된 HTTPS 필터 소스 URL이 없습니다. 먼저 https:// 목록 URL을 추가해 주세요."
+            }
         }
     }
 
@@ -3050,23 +3134,34 @@ impl Lang {
             }
         } else if updated > 0 {
             match self {
-                Self::En => format!("Synced {updated} list(s); {fallback} kept bundled rules"),
-                Self::ZhHans => format!("已同步 {updated} 个列表，{fallback} 个保持内置规则"),
-                Self::ZhHant => format!("已同步 {updated} 個清單，{fallback} 個維持內建規則"),
-                Self::Ja => format!("{updated} 件を同期（{fallback} 件は同梱ルールを維持）"),
-                Self::Ko => format!("{updated}개 동기화 완료 ({fallback}개는 내장 규칙 유지)"),
+                Self::En => format!("Synced {updated} list(s); {fallback} failed to fetch"),
+                Self::ZhHans => format!("已同步 {updated} 个列表，{fallback} 个拉取失败"),
+                Self::ZhHant => format!("已同步 {updated} 個清單，{fallback} 個拉取失敗"),
+                Self::Ja => format!("{updated} 件を同期（{fallback} 件は取得に失敗）"),
+                Self::Ko => format!("{updated}개 동기화 완료 ({fallback}개 가져오기 실패)"),
             }
         } else {
             match self {
                 Self::En => {
-                    "Offline or upstream unreachable — using bundled open-source lists".to_owned()
+                    "Offline or upstream unreachable — check the HTTPS URL or GitHub mirror settings"
+                        .to_owned()
                 }
-                Self::ZhHans => "离线或上游不可达 — 继续使用内置开源规则列表".to_owned(),
-                Self::ZhHant => "離線或上游無法連線 — 繼續使用內建開源規則清單".to_owned(),
+                Self::ZhHans => {
+                    "离线或规则源不可达 — 请检查 HTTPS 链接或在设置中调整 GitHub 加速通道"
+                        .to_owned()
+                }
+                Self::ZhHant => {
+                    "離線或規則來源無法連線 — 請檢查 HTTPS 連結或在設定中調整 GitHub 加速通道"
+                        .to_owned()
+                }
                 Self::Ja => {
-                    "オフラインまたは取得不可 — 同梱オープンソースリストを使用中".to_owned()
+                    "オフラインまたは取得不可 — HTTPS URL や GitHub ミラー設定をご確認ください"
+                        .to_owned()
                 }
-                Self::Ko => "오프라인 또는 연결 불가 — 내장 오픈소스 목록을 유지합니다".to_owned(),
+                Self::Ko => {
+                    "오프라인 또는 연결 불가 — HTTPS URL 또는 GitHub 미러 설정을 확인하세요"
+                        .to_owned()
+                }
             }
         }
     }
@@ -3074,13 +3169,11 @@ impl Lang {
     #[must_use]
     pub const fn notice_invalid_rule_input(self) -> &'static str {
         match self {
-            Self::En => "Enter a valid domain or AdGuard/Hosts/Shadowrocket rule",
-            Self::ZhHans => "请输入有效域名或 AdGuard / Hosts / Shadowrocket 规则",
-            Self::ZhHant => "請輸入有效網域或 AdGuard / Hosts / Shadowrocket 規則",
-            Self::Ja => {
-                "有効なドメインまたは AdGuard / Hosts / Shadowrocket ルールを入力してください"
-            }
-            Self::Ko => "유효한 도메인 또는 AdGuard / Hosts / Shadowrocket 규칙을 입력하세요",
+            Self::En => "Enter a valid domain, Hosts line, or standard filter rule",
+            Self::ZhHans => "请输入有效域名、Hosts 行或标准过滤规则",
+            Self::ZhHant => "請輸入有效網域、Hosts 行或標準過濾規則",
+            Self::Ja => "有効なドメイン・Hosts 行・標準フィルタールールを入力してください",
+            Self::Ko => "유효한 도메인, Hosts 줄 또는 표준 필터 규칙을 입력하세요",
         }
     }
 
@@ -3293,29 +3386,46 @@ impl Lang {
     }
 
     #[must_use]
+    pub const fn notice_share_failed(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Could not open native share sheet. Use Copy Rules if you want to copy manually."
+            }
+            Self::ZhHans => "无法打开系统分享面板，如需复制请手动点击「复制规则」。",
+            Self::ZhHant => "無法開啟系統分享面板，如需複製請手動點擊「複製規則」。",
+            Self::Ja => {
+                "共有シートを開けませんでした。手動でコピーする場合は「ルールをコピー」を押してください。"
+            }
+            Self::Ko => {
+                "시스템 공유 시트를 열 수 없습니다. 수동으로 복사하려면 '규칙 복사'를 선택하세요."
+            }
+        }
+    }
+
+    #[must_use]
     pub fn notice_invalid_filter_file(self, reason: &str) -> String {
         match self {
             Self::En => format!(
-                "Could not import file ({reason}). Select a plain-text AdGuard, Hosts, or Shadowrocket rule file."
+                "Could not import file ({reason}). Select a plain-text domain, Hosts, or standard filter rule file."
             ),
             Self::ZhHans => {
                 format!(
-                    "无法导入文件（{reason}）。请选择纯文本格式的 AdGuard、Hosts 或 Shadowrocket 规则文件。"
+                    "无法导入文件（{reason}）。请选择纯文本格式的域名、Hosts 或标准过滤规则文件。"
                 )
             }
             Self::ZhHant => {
                 format!(
-                    "無法匯入檔案（{reason}）。請選擇純文字格式的 AdGuard、Hosts 或 Shadowrocket 規則檔案。"
+                    "無法匯入檔案（{reason}）。請選擇純文字格式的網域、Hosts 或標準過濾規則檔案。"
                 )
             }
             Self::Ja => {
                 format!(
-                    "ファイルを読み込めませんでした（{reason}）。AdGuard / Hosts / Shadowrocket 形式のテキストファイルを選択してください。"
+                    "ファイルを読み込めませんでした（{reason}）。プレーンテキストのドメイン・Hosts・標準フィルタファイルを選択してください。"
                 )
             }
             Self::Ko => {
                 format!(
-                    "파일을 가져올 수 없습니다({reason}). AdGuard, Hosts 또는 Shadowrocket 텍스트 파일을 선택하세요."
+                    "파일을 가져올 수 없습니다({reason}). 일반 텍스트 형식의 도메인, Hosts 또는 표준 필터 파일을 선택하세요."
                 )
             }
         }
@@ -3513,145 +3623,6 @@ impl Lang {
         }
     }
 
-    #[must_use]
-    pub const fn btn_video_shield_test(self) -> &'static str {
-        match self {
-            Self::En => "Video Ad Test",
-            Self::ZhHans => "视频拦截实测",
-            Self::ZhHant => "影音封鎖實測",
-            Self::Ja => "動画広告テスト",
-            Self::Ko => "동영상 차단 테스트",
-        }
-    }
-
-    #[must_use]
-    pub const fn video_audit_title(self) -> &'static str {
-        match self {
-            Self::En => "Video Platform Shield Audit",
-            Self::ZhHans => "视频平台真实拦截实测",
-            Self::ZhHant => "影音平台真實封鎖實測",
-            Self::Ja => "動画プラットフォーム遮断テスト",
-            Self::Ko => "동영상 플랫폼 차단 실측",
-        }
-    }
-
-    #[must_use]
-    pub fn fmt_video_audit_summary(
-        self,
-        platforms_passed: usize,
-        platforms_total: usize,
-        ads_blocked: usize,
-        ads_total: usize,
-        playback_allowed: usize,
-        playback_total: usize,
-    ) -> String {
-        match self {
-            Self::En => format!(
-                "{platforms_passed}/{platforms_total} platforms · {ads_blocked}/{ads_total} ads blocked · {playback_allowed}/{playback_total} playback safe"
-            ),
-            Self::ZhHans => format!(
-                "{platforms_passed}/{platforms_total} 平台通过 · 已拦 {ads_blocked}/{ads_total} 广告 · {playback_allowed}/{playback_total} 播放正常"
-            ),
-            Self::ZhHant => format!(
-                "{platforms_passed}/{platforms_total} 平台通過 · 已封鎖 {ads_blocked}/{ads_total} 廣告 · {playback_allowed}/{playback_total} 播放正常"
-            ),
-            Self::Ja => format!(
-                "{platforms_passed}/{platforms_total} 合格 · 広告 {ads_blocked}/{ads_total} 遮断 · 再生 {playback_allowed}/{playback_total} 正常"
-            ),
-            Self::Ko => format!(
-                "{platforms_passed}/{platforms_total} 통과 · 광고 {ads_blocked}/{ads_total} 차단 · 재생 {playback_allowed}/{playback_total} 정상"
-            ),
-        }
-    }
-
-    #[must_use]
-    pub fn video_platform_name<'a>(self, id: &str, fallback: &'a str) -> &'a str {
-        match (self, id) {
-            (Self::ZhHans, "hongguo") => "红果短视频",
-            (Self::ZhHans, "douyin") => "抖音/西瓜",
-            (Self::ZhHans, "kuaishou") => "快手",
-            (Self::ZhHans, "bilibili") => "哔哩哔哩",
-            (Self::ZhHans, "tencent-video") => "腾讯视频",
-            (Self::ZhHans, "iqiyi") => "爱奇艺",
-            (Self::ZhHans, "youku") => "优酷",
-            (Self::ZhHans, "mgtv") => "芒果TV",
-
-            (Self::ZhHant, "hongguo") => "紅果短影音",
-            (Self::ZhHant, "douyin") => "抖音/西瓜",
-            (Self::ZhHant, "kuaishou") => "快手",
-            (Self::ZhHant, "bilibili") => "嗶哩嗶哩",
-            (Self::ZhHant, "tencent-video") => "騰訊視頻",
-            (Self::ZhHant, "iqiyi") => "愛奇藝",
-            (Self::ZhHant, "youku") => "優酷",
-            (Self::ZhHant, "mgtv") => "芒果TV",
-
-            (Self::Ja, "hongguo") => "紅果ショート動画",
-            (Self::Ja, "tencent-video") => "Tencent Video",
-
-            (Self::Ko, "hongguo") => "홍궈 숏드라마",
-            _ => fallback,
-        }
-    }
-
-    #[must_use]
-    pub fn fmt_video_audit_badge(
-        self,
-        name: &str,
-        ads_blocked: usize,
-        ads_total: usize,
-        playback_allowed: usize,
-        playback_total: usize,
-    ) -> String {
-        if playback_allowed < playback_total {
-            match self {
-                Self::En => format!(
-                    "{name} {ads_blocked}/{ads_total} · playback {playback_allowed}/{playback_total}"
-                ),
-                Self::ZhHans => format!(
-                    "{name} {ads_blocked}/{ads_total} · 播放 {playback_allowed}/{playback_total}"
-                ),
-                Self::ZhHant => format!(
-                    "{name} {ads_blocked}/{ads_total} · 播放 {playback_allowed}/{playback_total}"
-                ),
-                Self::Ja => format!(
-                    "{name} {ads_blocked}/{ads_total} · 再生 {playback_allowed}/{playback_total}"
-                ),
-                Self::Ko => format!(
-                    "{name} {ads_blocked}/{ads_total} · 재생 {playback_allowed}/{playback_total}"
-                ),
-            }
-        } else {
-            format!("{name} {ads_blocked}/{ads_total}")
-        }
-    }
-
-    #[must_use]
-    pub fn notice_video_audit_result(
-        self,
-        platforms_passed: usize,
-        platforms_total: usize,
-        ads_blocked: usize,
-        ads_total: usize,
-    ) -> String {
-        match self {
-            Self::En => format!(
-                "Video shield test: {platforms_passed}/{platforms_total} platforms passed ({ads_blocked}/{ads_total} ads blocked)"
-            ),
-            Self::ZhHans => format!(
-                "视频拦截实测完成：{platforms_passed}/{platforms_total} 平台通过（已拦截 {ads_blocked}/{ads_total} 个广告请求）"
-            ),
-            Self::ZhHant => format!(
-                "影音封鎖實測完成：{platforms_passed}/{platforms_total} 平台通過（已封鎖 {ads_blocked}/{ads_total} 個廣告請求）"
-            ),
-            Self::Ja => format!(
-                "動画広告テスト完了：{platforms_passed}/{platforms_total} 合格（広告 {ads_blocked}/{ads_total} 件遮断）"
-            ),
-            Self::Ko => format!(
-                "동영상 차단 테스트 완료: {platforms_passed}/{platforms_total} 플랫폼 통과 (광고 {ads_blocked}/{ads_total}건 차단)"
-            ),
-        }
-    }
-
     // -------------------------------------------------------------------------
     // Toast Actions, Background Alerts & Confirmation Dialogs
     // -------------------------------------------------------------------------
@@ -3800,17 +3771,6 @@ impl Lang {
     }
 
     #[must_use]
-    pub fn toast_sub_added(self, name: &str) -> String {
-        match self {
-            Self::En => format!("Added {name}"),
-            Self::ZhHans => format!("已添加 {name}"),
-            Self::ZhHant => format!("已新增 {name}"),
-            Self::Ja => format!("{name} を追加しました"),
-            Self::Ko => format!("{name} 추가됨"),
-        }
-    }
-
-    #[must_use]
     pub fn toast_sub_removed(self, name: &str) -> String {
         match self {
             Self::En => format!("Removed {name}"),
@@ -3902,8 +3862,8 @@ impl Lang {
     pub const fn notif_vpn_disconnected_title(self) -> &'static str {
         match self {
             Self::En => "Protection disconnected",
-            Self::ZhHans => "广告防护已断开",
-            Self::ZhHant => "廣告防護已中斷",
+            Self::ZhHans => "隐私防护已断开",
+            Self::ZhHant => "隱私防護已中斷",
             Self::Ja => "保護が切断されました",
             Self::Ko => "보호 연결 끊김",
         }
@@ -3912,9 +3872,11 @@ impl Lang {
     #[must_use]
     pub const fn notif_vpn_disconnected_body(self) -> &'static str {
         match self {
-            Self::En => "The local VPN tunnel stopped unexpectedly. Reconnect to resume filtering.",
-            Self::ZhHans => "本地 VPN 隧道意外停止，请重新连接以恢复过滤。",
-            Self::ZhHant => "本機 VPN 通道意外停止，請重新連線以恢復過濾。",
+            Self::En => {
+                "The local VPN tunnel stopped unexpectedly. Reconnect to resume DNS protection."
+            }
+            Self::ZhHans => "本地 VPN 隧道意外停止，请重新连接以恢复加密 DNS 过滤。",
+            Self::ZhHant => "本機 VPN 通道意外停止，請重新連線以恢復加密 DNS 過濾。",
             Self::Ja => "ローカル VPN トンネルが予期せず停止しました。再接続してください。",
             Self::Ko => "로컬 VPN 터널이 예기치 않게 중지되었습니다. 다시 연결하세요.",
         }
@@ -3954,13 +3916,19 @@ impl Lang {
     }
 
     #[must_use]
-    pub fn notif_upstream_error_body(self, domain: &str) -> String {
+    pub const fn notif_upstream_error_body(self) -> &'static str {
         match self {
-            Self::En => format!("Recent lookups (including {domain}) failed. Check your network or DNS preset."),
-            Self::ZhHans => format!("近期多次解析失败（含 {domain}），请检查网络或切换上游 DNS。"),
-            Self::ZhHant => format!("近期多次解析失敗（含 {domain}），請檢查網路或切換上游 DNS。"),
-            Self::Ja => format!("{domain} などの DNS 解決に失敗しています。接続や設定を確認してください。"),
-            Self::Ko => format!("{domain} 등 최근 DNS 조회가 실패했습니다. 네트워크 또는 DNS 설정을 확인하세요."),
+            Self::En => {
+                "Recent encrypted DNS lookups failed. Check your network connection or upstream DNS preset."
+            }
+            Self::ZhHans => "近期多次加密 DNS 解析失败，请检查网络连接或切换上游 DNS。",
+            Self::ZhHant => "近期多次加密 DNS 解析失敗，請檢查網路連線或切換上游 DNS。",
+            Self::Ja => {
+                "最近の暗号化 DNS 名前解決に失敗しています。接続や DNS 設定を確認してください。"
+            }
+            Self::Ko => {
+                "최근 암호화 DNS 조회에 실패했습니다. 네트워크 연결 또는 DNS 설정을 확인하세요."
+            }
         }
     }
 
@@ -3978,7 +3946,9 @@ impl Lang {
     #[must_use]
     pub const fn dialog_reset_desc(self) -> &'static str {
         match self {
-            Self::En => "This clears custom rules, added filter lists, bypass apps, and theme preferences.",
+            Self::En => {
+                "This clears custom rules, added filter lists, bypass apps, and theme preferences."
+            }
             Self::ZhHans => "将清除自定义规则、添加的规则列表、绕过应用及外观设置，且无法撤销。",
             Self::ZhHant => "將清除自訂規則、新增的規則清單、繞過應用程式與外觀設定，且無法復原。",
             Self::Ja => "カスタムルール、追加リスト、除外アプリ、外観設定がすべて初期化されます。",
@@ -4038,8 +4008,12 @@ impl Lang {
     pub fn fmt_updates_card_desc(self, version: &str, repo: &str) -> String {
         match self {
             Self::En => format!("Version v{version} · Auto-updates via GitHub Releases ({repo})"),
-            Self::ZhHans => format!("当前版本 v{version} · 支持通过 GitHub Releases ({repo}) 检查与更新"),
-            Self::ZhHant => format!("目前版本 v{version} · 支援透過 GitHub Releases ({repo}) 檢查與更新"),
+            Self::ZhHans => {
+                format!("当前版本 v{version} · 支持通过 GitHub Releases ({repo}) 检查与更新")
+            }
+            Self::ZhHant => {
+                format!("目前版本 v{version} · 支援透過 GitHub Releases ({repo}) 檢查與更新")
+            }
             Self::Ja => format!("バージョン v{version} · GitHub Releases ({repo}) から自動更新"),
             Self::Ko => format!("버전 v{version} · GitHub Releases ({repo}) 자동 업데이트 지원"),
         }
@@ -4134,53 +4108,49 @@ impl Lang {
     }
 
     // -------------------------------------------------------------------------
-    // Mobile Lock-Screen / Notification-Shade Status ("负屏显示") & Silent Background Guide
+    // Mobile Lock-Screen / Notification-Shade Status & Silent Background Guide
     // -------------------------------------------------------------------------
 
     #[must_use]
-    pub fn mobile_status_notif_title(self, active: bool, upstream_name: &str) -> String {
+    pub const fn mobile_status_notif_title(self, active: bool) -> &'static str {
         match (self, active) {
-            (Self::En, true) => format!("AdShield · Active ({upstream_name})"),
-            (Self::En, false) => "AdShield · Paused".to_owned(),
-            (Self::ZhHans, true) => format!("AdShield · 防护运行中 ({upstream_name})"),
-            (Self::ZhHans, false) => "AdShield · 防护已暂停".to_owned(),
-            (Self::ZhHant, true) => format!("AdShield · 防護執行中 ({upstream_name})"),
-            (Self::ZhHant, false) => "AdShield · 防護已暫停".to_owned(),
-            (Self::Ja, true) => format!("AdShield · 保護中 ({upstream_name})"),
-            (Self::Ja, false) => "AdShield · 一時停止中".to_owned(),
-            (Self::Ko, true) => format!("AdShield · 보호 실행 중 ({upstream_name})"),
-            (Self::Ko, false) => "AdShield · 보호 일시정지".to_owned(),
+            (Self::En, true) => "AdShield · Active",
+            (Self::En, false) => "AdShield · Paused",
+            (Self::ZhHans, true) => "AdShield · 隐私防护运行中",
+            (Self::ZhHans, false) => "AdShield · 隐私防护已暂停",
+            (Self::ZhHant, true) => "AdShield · 隱私防護執行中",
+            (Self::ZhHant, false) => "AdShield · 隱私防護已暫停",
+            (Self::Ja, true) => "AdShield · 保護中",
+            (Self::Ja, false) => "AdShield · 一時停止中",
+            (Self::Ko, true) => "AdShield · 보호 실행 중",
+            (Self::Ko, false) => "AdShield · 보호 일시정지",
         }
     }
 
     #[must_use]
-    pub fn fmt_mobile_status_notif_body(
-        self,
-        blocked: u64,
-        saved_bytes: &str,
-        rules_count: &str,
-    ) -> String {
-        match self {
-            Self::En => format!("{blocked} blocked · {saved_bytes} saved · {rules_count} rules"),
-            Self::ZhHans => {
-                format!("已拦截 {blocked} 次 · 节省 {saved_bytes} · {rules_count} 条规则生效")
-            }
-            Self::ZhHant => {
-                format!("已封鎖 {blocked} 次 · 節省 {saved_bytes} · {rules_count} 條規則生效")
-            }
-            Self::Ja => format!("{blocked} 件ブロック · {saved_bytes} 節約 · {rules_count} ルール"),
-            Self::Ko => format!("{blocked}건 차단 · {saved_bytes} 절약 · 규칙 {rules_count}개"),
+    pub const fn mobile_status_notif_body(self, active: bool) -> &'static str {
+        match (self, active) {
+            (Self::En, true) => "Local encrypted DNS privacy protection is active.",
+            (Self::En, false) => "Local DNS privacy protection is paused.",
+            (Self::ZhHans, true) => "本地加密 DNS 隐私防护正在设备端静默运行。",
+            (Self::ZhHans, false) => "本地加密 DNS 隐私防护已暂停。",
+            (Self::ZhHant, true) => "本機加密 DNS 隱私防護正在裝置端靜默執行。",
+            (Self::ZhHant, false) => "本機加密 DNS 隱私防護已暫停。",
+            (Self::Ja, true) => "ローカル暗号化 DNS プライバシー保護が端末内で動作中です。",
+            (Self::Ja, false) => "ローカル DNS プライバシー保護は一時停止中です。",
+            (Self::Ko, true) => "로컬 암호화 DNS 개인정보 보호가 기기 내에서 실행 중입니다.",
+            (Self::Ko, false) => "로컬 DNS 개인정보 보호가 일시정지되었습니다.",
         }
     }
 
     #[must_use]
     pub const fn android_status_channel_name(self) -> &'static str {
         match self {
-            Self::En => "Live Protection Status",
+            Self::En => "Local Protection Status",
             Self::ZhHans => "常驻防护状态显示",
             Self::ZhHant => "常駐防護狀態顯示",
             Self::Ja => "保護ステータス常駐表示",
-            Self::Ko => "실시간 보호 상태 표시",
+            Self::Ko => "보호 상태 상시 표시",
         }
     }
 
@@ -4188,23 +4158,23 @@ impl Lang {
     pub const fn android_status_channel_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "Silent ongoing notification showing blocked ads and saved data on the lock screen."
+                "Optional silent status notification indicating whether local encrypted DNS protection is active."
             }
-            Self::ZhHans => "在通知栏与锁屏负屏静默展示拦截状态与省流统计，降低系统清理后台风险。",
-            Self::ZhHant => "在通知列與鎖定畫面靜默顯示封鎖狀態與省流統計，降低系統清理背景風險。",
-            Self::Ja => "ロック画面と通知シェードにブロック統計をサイレント表示します。",
-            Self::Ko => "잠금 화면 및 알림창에 차단 통계를 무음으로 상시 표시합니다.",
+            Self::ZhHans => "可选静默状态通知，用于在通知栏显示本地加密 DNS 防护是否正在运行。",
+            Self::ZhHant => "選用靜默狀態通知，用於在通知列顯示本機加密 DNS 防護是否正在執行。",
+            Self::Ja => "ローカル暗号化 DNS 保護の稼働状態をサイレント表示する任意通知です。",
+            Self::Ko => "로컬 암호화 DNS 보호 실행 여부를 무음으로 표시하는 선택 알림입니다.",
         }
     }
 
     #[must_use]
     pub const fn mobile_bg_guide_title(self) -> &'static str {
         match self {
-            Self::En => "Background & lock-screen setup",
-            Self::ZhHans => "后台静默运行与负屏显示引导",
-            Self::ZhHant => "背景靜默執行與鎖屏顯示引導",
-            Self::Ja => "バックグラウンド保護とロック画面表示",
-            Self::Ko => "백그라운드 실행 및 잠금 화면 표시 안내",
+            Self::En => "Background & status setup",
+            Self::ZhHans => "后台运行与状态显示引导",
+            Self::ZhHant => "背景執行與狀態顯示引導",
+            Self::Ja => "バックグラウンド保護と状態表示",
+            Self::Ko => "백그라운드 실행 및 상태 표시 안내",
         }
     }
 
@@ -4212,34 +4182,34 @@ impl Lang {
     pub const fn mobile_bg_guide_intro(self, is_ios: bool) -> &'static str {
         match (self, is_ios) {
             (Self::En, false) => {
-                "Keep AdShield running silently in the background with a live lock-screen status card and unrestricted battery policy."
+                "Configure battery policy and optional silent status alerts so the local encrypted DNS tunnel stays stable in the background."
             }
             (Self::En, true) => {
-                "Keep AdShield protecting silently when locked or switched away using Lock-Screen status, On-Demand DNS, and Background Refresh."
+                "Keep local encrypted DNS and Safari Content Blocker protection active when locked or switched away."
             }
             (Self::ZhHans, false) => {
-                "开启常驻状态栏与电池无限制策略，切后台或锁屏后持续静默拦截广告，防止系统误杀。"
+                "配置电池策略与可选静默状态通知，保持本机加密 DNS 隐私通道在后台稳定运行。"
             }
             (Self::ZhHans, true) => {
-                "开启锁屏状态通知并搭配系统级加密 DNS / Safari 拦截，锁屏或切换应用后持续静默防护。"
+                "搭配系统级加密 DNS 描述文件与 Safari 内容拦截器，在锁屏或切换应用后持续保持隐私防护。"
             }
             (Self::ZhHant, false) => {
-                "開啟常駐狀態列與電池無限制策略，切至背景或鎖屏後持續靜默封鎖廣告，避免系統清理。"
+                "設定電池策略與選用靜默狀態通知，維持本機加密 DNS 隱私通道在背景穩定執行。"
             }
             (Self::ZhHant, true) => {
-                "開啟鎖屏狀態通知並搭配系統級加密 DNS / Safari 封鎖，鎖屏或切換應用後持續靜默防護。"
+                "搭配系統級加密 DNS 描述檔與 Safari 內容封鎖器，在鎖屏或切換應用後持續維持隱私防護。"
             }
             (Self::Ja, false) => {
-                "常駐ステータス通知とバッテリー制限解除を設定すると、バックグラウンドやロック中も静かに広告をブロックし続けます。"
+                "バッテリー設定と任意のサイレント状態通知を構成すると、ローカル暗号化 DNS トンネルがバックグラウンドで安定動作します。"
             }
             (Self::Ja, true) => {
-                "ロック画面ステータス通知と暗号化 DNS プロファイル・Safari 拡張で、バックグラウンドでも静かに保護を維持します。"
+                "暗号化 DNS プロファイルと Safari コンテンツブロッカーで、ロック中やバックグラウンドでも保護を維持します。"
             }
             (Self::Ko, false) => {
-                "상시 상태 표시 알림과 배터리 제한 해제를 설정하면 백그라운드와 잠금 상태에서도 조용히 광고를 차단합니다."
+                "배터리 정책과 선택형 무음 상태 알림을 설정하면 로컬 암호화 DNS 터널이 백그라운드에서 안정적으로 유지됩니다."
             }
             (Self::Ko, true) => {
-                "잠금 화면 상태 표시와 암호화 DNS 프로필·Safari 확장을 함께 사용하면 백그라운드에서도 조용히 보호가 유지됩니다."
+                "암호화 DNS 프로필과 Safari 콘텐츠 차단기를 함께 설정하면 화면 잠금 중에도 개인정보 보호가 유지됩니다."
             }
         }
     }
@@ -4274,6 +4244,17 @@ impl Lang {
             Self::ZhHant => "已開啟",
             Self::Ja => "有効",
             Self::Ko => "활성",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_bg_badge_confirmed(self) -> &'static str {
+        match self {
+            Self::En => "Confirmed",
+            Self::ZhHans => "已确认",
+            Self::ZhHant => "已確認",
+            Self::Ja => "確認済み",
+            Self::Ko => "확인됨",
         }
     }
 
@@ -4319,34 +4300,34 @@ impl Lang {
     pub const fn mobile_step_notif_desc(self, is_ios: bool) -> &'static str {
         match (self, is_ios) {
             (Self::En, false) => {
-                "Shows silent live blocked counts & saved traffic in the shade and keeps Android from killing the background shield."
+                "Optional silent status notification in the shade (hidden from lock screen) showing only active/paused state."
             }
             (Self::En, true) => {
-                "Silently displays live shield status & blocked stats on the Lock Screen and Notification Center with zero sound."
+                "Optional silent notification showing only active/paused state with zero sound or query details."
             }
             (Self::ZhHans, false) => {
-                "在下拉通知栏与锁屏静默显示拦截统计与省流数据，同时显著降低后台被清理概率。"
+                "可选在通知栏静默显示防护开关状态（锁屏自动隐藏敏感细节，不泄露域名或上游信息）。"
             }
             (Self::ZhHans, true) => {
-                "在锁屏与通知中心静默展示防护状态与拦截统计，不发声、不弹窗打扰。"
+                "可选在通知中心静默展示防护运行状态，不发声、不暴露查询记录或统计细节。"
             }
             (Self::ZhHant, false) => {
-                "在下拉通知列與鎖屏靜默顯示封鎖統計與省流數據，同時顯著降低背景被清理機率。"
+                "選用於通知列靜默顯示防護開關狀態（鎖屏自動隱藏敏感細節，不洩漏網域或上游資訊）。"
             }
             (Self::ZhHant, true) => {
-                "在鎖定畫面與通知中心靜默顯示防護狀態與封鎖統計，不發聲、不彈窗打擾。"
+                "選用於通知中心靜默顯示防護執行狀態，不發聲、不暴露查詢記錄或統計細節。"
             }
             (Self::Ja, false) => {
-                "通知シェードとロック画面にブロック件数を静かに常駐表示し、バックグラウンド終了を防ぎます。"
+                "通知シェードに稼働状態のみをサイレント表示します（ロック画面には詳細を表示しません）。"
             }
             (Self::Ja, true) => {
-                "ロック画面と通知センターに保護状態とブロック統計を無音で表示します。"
+                "保護状態のみを無音で通知します（ドメインや統計詳細は含まれません）。"
             }
             (Self::Ko, false) => {
-                "알림창과 잠금 화면에 차단 통계를 무음 상시 표시하여 백그라운드 종료를 방지합니다."
+                "알림창에 보호 활성 여부만 무음으로 표시합니다(잠금 화면에서는 민감 정보를 숨깁니다)."
             }
             (Self::Ko, true) => {
-                "잠금 화면과 알림 센터에 보호 상태와 차단 통계를 소리 없이 표시합니다."
+                "보호 상태만 무음으로 표시하며 도메인이나 상세 통계는 노출하지 않습니다."
             }
         }
     }
@@ -4366,19 +4347,15 @@ impl Lang {
     pub const fn mobile_step_battery_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "Set battery usage to Unrestricted and lock AdShield in Recents (Xiaomi, Huawei, OPPO, vivo) so filtering never drops."
+                "Set battery usage to Unrestricted in system settings so background DNS filtering stays reliable."
             }
-            Self::ZhHans => {
-                "允许后台无限制运行；小米/华为/OPPO/vivo 建议同时开启自启动并在多任务卡片下拉加锁。"
-            }
-            Self::ZhHant => {
-                "允許背景無限制執行；小米/華為/OPPO/vivo 建議同時開啟自啟動並在多工卡片下拉鎖定。"
-            }
+            Self::ZhHans => "在系统设置中允许后台无限制运行，防止省电策略中断本机加密 DNS 防护。",
+            Self::ZhHant => "在系統設定中允許背景無限制執行，避免省電策略中斷本機加密 DNS 防護。",
             Self::Ja => {
-                "バッテリー設定を「制限なし」にし、最近使ったアプリ画面で AdShield をロックしてください。"
+                "システム設定でバッテリー使用を「制限なし」にするとバックグラウンド保護が安定します。"
             }
             Self::Ko => {
-                "배터리 사용을 '제한 없음'으로 설정하고 최근 앱 화면에서 AdShield를 잠금 고정하세요."
+                "시스템 설정에서 배터리 사용을 '제한 없음'으로 설정하면 백그라운드 DNS 보호가 안정적으로 유지됩니다."
             }
         }
     }
@@ -4386,11 +4363,11 @@ impl Lang {
     #[must_use]
     pub const fn mobile_step_ios_silent_title(self) -> &'static str {
         match self {
-            Self::En => "System-level silent DNS & Safari shield",
-            Self::ZhHans => "系统级静默防护（加密 DNS + Safari）",
-            Self::ZhHant => "系統級靜默防護（加密 DNS + Safari）",
-            Self::Ja => "システムレベルのサイレント保護（暗号化 DNS + Safari）",
-            Self::Ko => "시스템 수준 무음 보호 (암호화 DNS + Safari)",
+            Self::En => "System-level encrypted DNS & Safari shield",
+            Self::ZhHans => "系统级加密 DNS 与 Safari 内容拦截",
+            Self::ZhHant => "系統級加密 DNS 與 Safari 內容封鎖",
+            Self::Ja => "システムレベルの暗号化 DNS と Safari 保護",
+            Self::Ko => "시스템 수준 암호화 DNS 및 Safari 보호",
         }
     }
 
@@ -4398,19 +4375,19 @@ impl Lang {
     pub const fn mobile_step_ios_silent_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "iOS suspends normal background apps. Install AdShield's .mobileconfig DNS profile or enable Safari blocker for 24/7 zero-battery silent filtering."
+                "Install AdShield's encrypted .mobileconfig DNS profile and enable the Safari Content Blocker for continuous low-power privacy protection."
             }
             Self::ZhHans => {
-                "iOS 会自动挂起普通后台应用。安装 .mobileconfig 加密 DNS 描述文件并启用 Safari 拦截器，锁屏后也能 24 小时零耗电静默去广告。"
+                "安装 AdShield 加密 .mobileconfig DNS 描述文件并启用 Safari 内容拦截器，在低功耗下持续保持隐私防护。"
             }
             Self::ZhHant => {
-                "iOS 會自動暫停一般背景應用。安裝 .mobileconfig 加密 DNS 描述檔並啟用 Safari 封鎖器，鎖屏後也能 24 小時零耗電靜默去廣告。"
+                "安裝 AdShield 加密 .mobileconfig DNS 描述檔並啟用 Safari 內容封鎖器，在低功耗下持續維持隱私防護。"
             }
             Self::Ja => {
-                "iOS は通常のバックグラウンドアプリを一時停止します。.mobileconfig 暗号化 DNS や Safari 拡張で常時サイレント保護できます。"
+                "暗号化 .mobileconfig DNS プロファイルと Safari コンテンツブロッカーを有効にすると省電力で保護を維持できます。"
             }
             Self::Ko => {
-                "iOS는 일반 백그라운드 앱을 일시 중지합니다. .mobileconfig 암호화 DNS와 Safari 확장을 설정하면 24시간 무음 차단이 유지됩니다."
+                "암호화 .mobileconfig DNS 프로필을 설치하고 Safari 콘텐츠 차단기를 켜면 저전력으로 개인정보 보호가 유지됩니다."
             }
         }
     }
@@ -4493,35 +4470,27 @@ impl Lang {
     pub const fn mobile_toggle_status_notif_desc(self, is_ios: bool) -> &'static str {
         match (self, is_ios) {
             (Self::En, false) => {
-                "Pin a silent low-priority status card in the notification shade & lock screen showing live blocks."
+                "Optional silent notification showing only active/paused state (hidden on lock screen by default)."
             }
             (Self::En, true) => {
-                "Display a silent shield summary in Notification Center & Lock Screen when AdShield runs in the background."
+                "Optional silent status summary in Notification Center showing only active/paused state."
             }
             (Self::ZhHans, false) => {
-                "在通知栏与锁屏静默常驻显示实时拦截次数与省流数据，不响铃、不震动。"
+                "可选在通知栏静默显示防护开关状态（默认不在锁屏暴露统计或上游信息）。"
             }
-            (Self::ZhHans, true) => {
-                "退到后台或锁屏时在通知中心与锁屏静默展示实时拦截状态，不打扰使用。"
-            }
+            (Self::ZhHans, true) => "可选在通知中心静默展示防护状态，不显示任何查询域名或计数。",
             (Self::ZhHant, false) => {
-                "在通知列與鎖屏靜默常駐顯示即時封鎖次數與省流數據，不響鈴、不震動。"
+                "選用於通知列靜默顯示防護開關狀態（預設不於鎖屏暴露統計或上游資訊）。"
             }
-            (Self::ZhHant, true) => {
-                "退至背景或鎖屏時在通知中心與鎖定畫面靜默顯示即時封鎖狀態，不打擾使用。"
-            }
+            (Self::ZhHant, true) => "選用於通知中心靜默顯示防護狀態，不顯示任何查詢網域或計數。",
             (Self::Ja, false) => {
-                "通知シェードとロック画面にリアルタイム統計をサイレント常駐表示します。"
+                "稼働状態のみを通知シェードに無音表示します（ロック画面には詳細を表示しません）。"
             }
-            (Self::Ja, true) => {
-                "バックグラウンド移行時にロック画面・通知センターへ保護状態を無音表示します。"
-            }
+            (Self::Ja, true) => "保護の有効・停止状態のみを通知センターに無音表示します。",
             (Self::Ko, false) => {
-                "알림창과 잠금 화면에 실시간 차단 통계를 소리·진동 없이 상시 고정합니다."
+                "알림창에 보호 활성 상태만 무음 표시합니다(잠금 화면에는 상세 정보를 숨깁니다)."
             }
-            (Self::Ko, true) => {
-                "백그라운드 전환 시 잠금 화면과 알림 센터에 보호 상태를 무음 표시합니다."
-            }
+            (Self::Ko, true) => "알림 센터에 보호 활성 여부만 무음으로 표시합니다.",
         }
     }
 
@@ -4540,34 +4509,34 @@ impl Lang {
     pub const fn mobile_toggle_silent_bg_desc(self, is_ios: bool) -> &'static str {
         match (self, is_ios) {
             (Self::En, false) => {
-                "Pause UI animations when backgrounded while keeping local DNS filtering and ongoing service alive."
+                "Pause UI animations when backgrounded while keeping local encrypted DNS filtering alive."
             }
             (Self::En, true) => {
-                "Enable VPN On-Demand auto-reconnect and zero-polling background mode so protection survives screen lock."
+                "Enable VPN On-Demand auto-reconnect and zero-polling background mode so encrypted DNS protection survives screen lock."
             }
             (Self::ZhHans, false) => {
-                "退回后台后自动暂停界面渲染以省电，同时保持本地过滤通道与常驻状态稳定运行。"
+                "退回后台后自动暂停界面渲染以省电，同时保持本地加密 DNS 过滤通道稳定运行。"
             }
             (Self::ZhHans, true) => {
-                "开启按需重连与低功耗后台静默模式，锁屏与切网时自动维持广告拦截不断线。"
+                "开启按需重连与低功耗后台模式，锁屏与切网时自动维持加密 DNS 隐私防护。"
             }
             (Self::ZhHant, false) => {
-                "退回背景後自動暫停介面渲染以省電，同時維持本機過濾通道與常駐狀態穩定執行。"
+                "退回背景後自動暫停介面渲染以省電，同時維持本機加密 DNS 過濾通道穩定執行。"
             }
             (Self::ZhHant, true) => {
-                "開啟按需重連與低功耗背景靜默模式，鎖屏與切網時自動維持廣告封鎖不斷線。"
+                "開啟按需重連與低功耗背景模式，鎖屏與切網時自動維持加密 DNS 隱私防護。"
             }
             (Self::Ja, false) => {
-                "バックグラウンド時は UI 描画を停止して省電力化し、フィルタと常駐サービスを維持します。"
+                "バックグラウンド時は UI 描画を停止して省電力化し、ローカル暗号化 DNS フィルタを維持します。"
             }
             (Self::Ja, true) => {
                 "オンデマンド自動再接続と省電力バックグラウンド動作を有効にし、ロック中も保護を維持します。"
             }
             (Self::Ko, false) => {
-                "백그라운드 전환 시 UI 렌더링을 멈춰 배터리를 절약하면서 필터링과 상시 서비스를 유지합니다."
+                "백그라운드 전환 시 UI 렌더링을 멈춰 배터리를 절약하면서 로컬 암호화 DNS 필터링을 유지합니다."
             }
             (Self::Ko, true) => {
-                "온디맨드 자동 재연결 및 저전력 백그라운드 모드로 화면 잠금 중에도 차단을 유지합니다."
+                "온디맨드 자동 재연결 및 저전력 백그라운드 모드로 화면 잠금 중에도 암호화 DNS 보호를 유지합니다."
             }
         }
     }
@@ -4576,34 +4545,34 @@ impl Lang {
     pub const fn mobile_oem_keepalive_tip(self, is_ios: bool) -> &'static str {
         match (self, is_ios) {
             (Self::En, false) => {
-                "Keep-alive & VPN tip: On Xiaomi/HyperOS, Huawei/HarmonyOS, OPPO/ColorOS, or vivo/OriginOS, set Battery to Unrestricted, allow Auto-start, lock AdShield in Recents, and turn off Android Private DNS if set to a custom provider."
+                "Background tip: On devices with aggressive battery management, set Battery to Unrestricted in System Settings and disable custom Android Private DNS if local DNS filtering is bypassed."
             }
             (Self::En, true) => {
-                "Background tip: For rock-solid 24/7 silent filtering on iPhone/iPad even if iOS suspends apps, install the .mobileconfig encrypted DNS profile in Filters → Export and enable Safari Content Blocker."
+                "Background tip: For low-power continuous DNS privacy on iPhone/iPad, install the .mobileconfig encrypted DNS profile in Filters → Export and enable Safari Content Blocker."
             }
             (Self::ZhHans, false) => {
-                "保活与拦截提示：小米/HyperOS、华为/HarmonyOS、OPPO/ColorOS、vivo/OriginOS 请将「省电策略」设为「无限制」、开启「自启动」并在多任务下拉锁定卡片；如开启了自定义「私人 DNS」，请设为「关闭」以免绕过本机 VPN 广告拦截。"
+                "后台提示：在具有严格省电策略的设备上，请在系统设置中将电池策略设为「无限制」；如系统开启了自定义「私人 DNS」，请设为「关闭」以免绕过本机加密 DNS 隧道。"
             }
             (Self::ZhHans, true) => {
-                "静默提示：iPhone/iPad 建议前往「规则 → 导出」安装 .mobileconfig 加密 DNS 描述文件并在系统设置启用 Safari 拦截器，即使划掉后台也能持续静默拦截。"
+                "静默提示：iPhone/iPad 可前往「规则 → 导出」安装 .mobileconfig 加密 DNS 描述文件并在系统设置启用 Safari 内容拦截器，实现持续低功耗隐私防护。"
             }
             (Self::ZhHant, false) => {
-                "保活與封鎖提示：小米/HyperOS、華為/HarmonyOS、OPPO/ColorOS、vivo/OriginOS 請將「省電策略」設為「無限制」、開啟「自啟動」並在多工介面鎖定卡片；若啟用了自訂「私人 DNS」，請設為「關閉」以免繞過本機 VPN 封鎖。"
+                "背景提示：在具有嚴格省電策略的裝置上，請在系統設定中將電池策略設為「無限制」；若系統啟用了自訂「私人 DNS」，請設為「關閉」以免繞過本機加密 DNS 通道。"
             }
             (Self::ZhHant, true) => {
-                "靜默提示：iPhone/iPad 建議前往「規則 → 匯出」安裝 .mobileconfig 加密 DNS 描述檔並在系統設定啟用 Safari 封鎖器，即使滑掉背景也能持續靜默封鎖。"
+                "靜默提示：iPhone/iPad 可前往「規則 → 匯出」安裝 .mobileconfig 加密 DNS 描述檔並在系統設定啟用 Safari 內容封鎖器，實現持續低功耗隱私防護。"
             }
             (Self::Ja, false) => {
-                "ヒント：Xiaomi・Huawei・OPPO・vivo 端末ではバッテリーを「制限なし」、自動起動を許可し、タスク一覧でロックしてください。カスタム「プライベート DNS」が有効な場合はオフにすると確実に広告を遮断できます。"
+                "ヒント：省電力制限が強い端末ではバッテリー設定を「制限なし」にし、カスタム「プライベート DNS」が有効な場合はオフにするとローカル DNS 保護が安定します。"
             }
             (Self::Ja, true) => {
-                "ヒント：iPhone/iPad では「フィルタ → エクスポート」から .mobileconfig 暗号化 DNS を導入し Safari 拡張を有効にすると、常時サイレント保護が安定します。"
+                "ヒント：iPhone/iPad では「フィルタ → エクスポート」から .mobileconfig 暗号化 DNS を導入し Safari 拡張を有効にすると省電力で保護が安定します。"
             }
             (Self::Ko, false) => {
-                "유지 및 차단 팁: 샤오미·화웨이·OPPO·vivo 기기에서는 배터리를 '제한 없음'으로 설정하고 자동 실행 허용 및 최근 앱 잠금을 켜세요. 사용자 지정 '프라이빗 DNS'가 켜져 있다면 꺼야 로컬 VPN 광고 차단이 우회되지 않습니다."
+                "팁: 배터리 절약 제한이 강한 기기에서는 시스템 설정에서 배터리를 '제한 없음'으로 설정하고, 사용자 지정 '프라이빗 DNS'가 켜져 있다면 꺼야 로컬 DNS 보호가 우회되지 않습니다."
             }
             (Self::Ko, true) => {
-                "팁: iPhone/iPad에서는 '필터 → 내보내기'에서 .mobileconfig 암호화 DNS 프로필을 설치하고 Safari 차단기를 켜면 백그라운드에서도 안정적으로 차단됩니다."
+                "팁: iPhone/iPad에서는 '필터 → 내보내기'에서 .mobileconfig 암호화 DNS 프로필을 설치하고 Safari 콘텐츠 차단기를 켜면 안정적으로 보호됩니다."
             }
         }
     }
@@ -4649,6 +4618,28 @@ impl Lang {
             Self::ZhHant => "忽略電池最佳化",
             Self::Ja => "バッテリー除外",
             Self::Ko => "배터리 최적화 제외",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_confirm_battery_unrestricted(self) -> &'static str {
+        match self {
+            Self::En => "I've Set Unrestricted",
+            Self::ZhHans => "已设为无限制",
+            Self::ZhHant => "已設為無限制",
+            Self::Ja => "制限なしに設定済み",
+            Self::Ko => "제한 없음 설정 완료",
+        }
+    }
+
+    #[must_use]
+    pub const fn mobile_battery_oem_confirm_prompt(self) -> &'static str {
+        match self {
+            Self::En => "Already set Unrestricted in your device Battery settings?",
+            Self::ZhHans => "已在系统「省电策略」选择无限制但未自动同步？",
+            Self::ZhHant => "已在系統「省電策略」選擇無限制但未自動同步？",
+            Self::Ja => "システム設定で「制限なし」にしたのに反映されませんか？",
+            Self::Ko => "시스템 배터리 설정에서 '제한 없음'을 선택했는데 반영되지 않나요?",
         }
     }
 
@@ -4730,18 +4721,56 @@ impl Lang {
     }
 
     #[must_use]
+    pub const fn toast_android_battery_enabled(self) -> &'static str {
+        match self {
+            Self::En => "Unrestricted battery active — silent background protection stays alive",
+            Self::ZhHans => "已确认电池无限制，后台静默防护将保持常驻",
+            Self::ZhHant => "已確認電池無限制，背景靜默防護將保持常駐",
+            Self::Ja => "バッテリー制限なしを確認しました。バックグラウンド保護を維持します",
+            Self::Ko => "배터리 제한 없음이 확인되어 백그라운드 보호가 유지됩니다",
+        }
+    }
+
+    #[must_use]
+    pub const fn toast_android_battery_oem_confirm_hint(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Choose Unrestricted in Battery settings, then tap \"I've Set Unrestricted\" if the OS does not report it back."
+            }
+            Self::ZhHans => {
+                "请在电池策略选择「无限制」；若系统返回后未自动同步，请点「已设为无限制」确认"
+            }
+            Self::ZhHant => {
+                "請在電池策略選擇「無限制」；若系統返回後未自動同步，請點「已設為無限制」確認"
+            }
+            Self::Ja => {
+                "バッテリー設定で「制限なし」を選択してください。自動反映されない場合は「制限なしに設定済み」を押してください"
+            }
+            Self::Ko => {
+                "배터리 설정에서 '제한 없음'을 선택하세요. 자동 반영되지 않으면 '제한 없음 설정 완료'를 눌러 주세요"
+            }
+        }
+    }
+
+    #[must_use]
     pub const fn toast_mobile_settings_hint(self, is_ios: bool) -> &'static str {
         match (self, is_ios) {
             (Self::En, false) => "Open Android Settings → Apps → AdShield to adjust permissions",
-            (Self::En, true) => "Open iOS Settings → AdShield to enable Notifications & Background Refresh",
+            (Self::En, true) => {
+                "Open iOS Settings → AdShield to enable Notifications & Background Refresh"
+            }
             (Self::ZhHans, false) => "请前往手机「设置 → 应用 → AdShield」调整通知与电池策略",
             (Self::ZhHans, true) => "请前往 iPhone「设置 → AdShield」开启通知与后台 App 刷新",
             (Self::ZhHant, false) => "請前往手機「設定 → 應用程式 → AdShield」調整通知與電池策略",
             (Self::ZhHant, true) => "請前往 iPhone「設定 → AdShield」開啟通知與背景 App 重新整理",
             (Self::Ja, false) => "端末の「設定 → アプリ → AdShield」から権限を調整してください",
-            (Self::Ja, true) => "iPhone の「設定 → AdShield」で通知とバックグラウンド更新を有効にしてください",
+            (Self::Ja, true) => {
+                "iPhone の「設定 → AdShield」で通知とバックグラウンド更新を有効にしてください"
+            }
             (Self::Ko, false) => "휴대폰 설정 → 앱 → AdShield에서 알림 및 배터리 권한을 조정하세요",
-            (Self::Ko, true) => "iPhone 설정 → AdShield에서 알림 및 백그라운드 앱 새로 고침을 켜세요",
+            (Self::Ko, true) => {
+                "iPhone 설정 → AdShield에서 알림 및 백그라운드 앱 새로 고침을 켜세요"
+            }
         }
     }
 
@@ -4760,19 +4789,19 @@ impl Lang {
     pub fn fmt_android_private_dns_desc(self, host: &str) -> String {
         match self {
             Self::En => format!(
-                "System Private DNS ({host}) bypasses AdShield's local VPN filter. Set Private DNS to Off in Network settings so apps like Hongguo route through AdShield."
+                "System Private DNS ({host}) bypasses AdShield's local VPN DNS firewall. Set Private DNS to Off in Network settings to route encrypted DNS through AdShield."
             ),
             Self::ZhHans => format!(
-                "当前系统启用了自定义私人 DNS（{host}），会绕过本机 VPN 广告过滤导致红果等应用广告无法拦截。请前往网络设置将「私人 DNS」设为「关闭」。"
+                "当前系统启用了自定义私人 DNS（{host}），会绕过本机 VPN 加密 DNS 防火墙。请前往网络设置将「私人 DNS」设为「关闭」。"
             ),
             Self::ZhHant => format!(
-                "目前系統啟用了自訂私人 DNS（{host}），會繞過本機 VPN 廣告過濾導致應用內廣告無法封鎖。請前往網路設定將「私人 DNS」設為「關閉」。"
+                "目前系統啟用了自訂私人 DNS（{host}），會繞過本機 VPN 加密 DNS 防火牆。請前往網路設定將「私人 DNS」設為「關閉」。"
             ),
             Self::Ja => format!(
                 "システムのプライベート DNS（{host}）が AdShield のローカル VPN フィルタを迂回します。ネットワーク設定でプライベート DNS を「オフ」にしてください。"
             ),
             Self::Ko => format!(
-                "시스템 프라이빗 DNS({host})가 AdShield 로컬 VPN 필터를 우회합니다. 네트워크 설정에서 프라이빗 DNS를 '사용 안 함'으로 변경해 주세요."
+                "시스템 프라이빗 DNS({host})가 AdShield 로컬 VPN DNS 방화벽을 우회합니다. 네트워크 설정에서 프라이빗 DNS를 '사용 안 함'으로 변경해 주세요."
             ),
         }
     }
@@ -4791,11 +4820,17 @@ impl Lang {
     #[must_use]
     pub const fn android_vpn_permission_denied_reason(self) -> &'static str {
         match self {
-            Self::En => "Android local VPN permission was not granted. Tap Start and choose OK in the system prompt.",
+            Self::En => {
+                "Android local VPN permission was not granted. Tap Start and choose OK in the system prompt."
+            }
             Self::ZhHans => "未授予系统本地 VPN 连接权限，请点击开启并在系统弹窗中选择「确定」",
             Self::ZhHant => "未授予系統本機 VPN 連線權限，請點擊開啟並在系統視窗中選擇「確定」",
-            Self::Ja => "Android のローカル VPN 接続許可がありません。開始を押してシステムダイアログで許可してください",
-            Self::Ko => "Android 로컬 VPN 연결 권한이 허용되지 않았습니다. 시작을 누르고 시스템 대화상자에서 확인을 선택하세요",
+            Self::Ja => {
+                "Android のローカル VPN 接続許可がありません。開始を押してシステムダイアログで許可してください"
+            }
+            Self::Ko => {
+                "Android 로컬 VPN 연결 권한이 허용되지 않았습니다. 시작을 누르고 시스템 대화상자에서 확인을 선택하세요"
+            }
         }
     }
 
@@ -4805,8 +4840,1198 @@ impl Lang {
             Self::En => "Open Settings → Network & internet → Private DNS and select Off",
             Self::ZhHans => "请在手机「设置 → 网络和互联网 / 更多连接 → 私人 DNS」选择「关闭」",
             Self::ZhHant => "請在手機「設定 → 網路與網際網路 → 私人 DNS」選擇「關閉」",
-            Self::Ja => "端末の「設定 → ネットワークとインターネット → プライベート DNS」をオフにしてください",
-            Self::Ko => "휴대폰 설정 → 네트워크 및 인터넷 → 프라이빗 DNS를 '사용 안 함'으로 설정하세요",
+            Self::Ja => {
+                "端末の「設定 → ネットワークとインターネット → プライベート DNS」をオフにしてください"
+            }
+            Self::Ko => {
+                "휴대폰 설정 → 네트워크 및 인터넷 → 프라이빗 DNS를 '사용 안 함'으로 설정하세요"
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Guideline 5.4 Pre-VPN Privacy Disclosure, Legal & Local Data Controls
+    // -------------------------------------------------------------------------
+
+    #[must_use]
+    pub const fn privacy_consent_title(self) -> &'static str {
+        match self {
+            Self::En => "Privacy & Local Data Handling",
+            Self::ZhHans => "隐私与本地数据处理说明",
+            Self::ZhHant => "隱私與本機資料處理說明",
+            Self::Ja => "プライバシーとローカルデータ処理",
+            Self::Ko => "개인정보 및 로컬 데이터 처리 안내",
+        }
+    }
+
+    #[must_use]
+    pub const fn privacy_consent_intro(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Before enabling AdShield's local DNS privacy protection, please review how your data is handled:"
+            }
+            Self::ZhHans => "在启用 AdShield 本地 DNS 隐私防护前，请查阅以下数据处理说明：",
+            Self::ZhHant => "在啟用 AdShield 本機 DNS 隱私防護前，請檢視以下資料處理說明：",
+            Self::Ja => {
+                "ローカル DNS プライバシー保護を有効にする前に、データの取り扱いをご確認ください："
+            }
+            Self::Ko => {
+                "로컬 DNS 개인정보 보호를 활성화하기 전에 데이터 처리 방식을 확인해 주세요:"
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn privacy_consent_bullet_local(self) -> &'static str {
+        match self {
+            Self::En => {
+                "• 100% On-Device Filtering: All DNS rule evaluation runs locally on your device."
+            }
+            Self::ZhHans => "• 100% 本地处理：所有 DNS 规则匹配与过滤均完全在您的设备本地完成。",
+            Self::ZhHant => "• 100% 本機處理：所有 DNS 規則比對與過濾均完全在您的裝置本機完成。",
+            Self::Ja => "• 100% 端末内処理：すべての DNS ルール判定はお使いの端末内で完結します。",
+            Self::Ko => {
+                "• 100% 기기 내 처리: 모든 DNS 규칙 평가와 필터링은 기기 로컬에서 수행됩니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn privacy_consent_bullet_zero_data(self) -> &'static str {
+        match self {
+            Self::En => {
+                "• Zero Data Collection: AdShield collects no telemetry, analytics, or personal data, and never sells or shares your traffic with third parties."
+            }
+            Self::ZhHans => {
+                "• 零数据收集：不收集任何遥测、统计分析或个人数据，绝不向第三方出售或共享您的网络流量。"
+            }
+            Self::ZhHant => {
+                "• 零資料收集：不收集任何遙測、統計分析或個人資料，絕不向第三方出售或共享您的網路流量。"
+            }
+            Self::Ja => {
+                "• データ収集ゼロ：テレメトリや個人情報を一切収集せず、第三者への販売・共有も行いません。"
+            }
+            Self::Ko => {
+                "• 데이터 수집 없음: 텔레메트리, 분석 정보, 개인정보를 수집하지 않으며 제3자에게 판매하거나 공유하지 않습니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn privacy_consent_bullet_upstream(self) -> &'static str {
+        match self {
+            Self::En => {
+                "• Encrypted DNS Upstream: Allowed DNS queries are resolved only via your chosen encrypted DNS provider (DoH / DoT)."
+            }
+            Self::ZhHans => {
+                "• 加密上游解析：放行的 DNS 查询仅通过您选择的加密 DNS 提供商（DoH / DoT）解析。"
+            }
+            Self::ZhHant => {
+                "• 加密上游解析：放行的 DNS 查詢僅透過您選擇的加密 DNS 提供商（DoH / DoT）解析。"
+            }
+            Self::Ja => {
+                "• 暗号化アップストリーム DNS：許可された DNS クエリは選択した暗号化 DNS（DoH / DoT）のみで解決されます。"
+            }
+            Self::Ko => {
+                "• 암호화 DNS 업스트림: 허용된 DNS 쿼리는 사용자가 선택한 암호화 DNS(DoH / DoT)로만 전송됩니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn privacy_consent_bullet_control(self) -> &'static str {
+        match self {
+            Self::En => {
+                "• Full Local Control: You can disable in-memory query logging or wipe all local data at any time in Settings."
+            }
+            Self::ZhHans => {
+                "• 完全自主可控：您可随时在设置中关闭内存查询日志或一键清除所有本地数据与日志。"
+            }
+            Self::ZhHant => {
+                "• 完全自主可控：您可隨時在設定中關閉記憶體查詢日誌或一鍵清除所有本機資料與日誌。"
+            }
+            Self::Ja => {
+                "• 完全なローカル制御：設定からメモリ内ログの無効化やローカルデータの全消去をいつでも行えます。"
+            }
+            Self::Ko => {
+                "• 완전한 로컬 제어: 설정에서 메모리 활동 기록을 끄거나 모든 로컬 데이터를 언제든 삭제할 수 있습니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_agree_and_enable(self) -> &'static str {
+        match self {
+            Self::En => "Agree & Enable",
+            Self::ZhHans => "同意并开启",
+            Self::ZhHant => "同意並開啟",
+            Self::Ja => "同意して有効化",
+            Self::Ko => "동의 및 활성화",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_close(self) -> &'static str {
+        match self {
+            Self::En => "Close",
+            Self::ZhHans => "关闭",
+            Self::ZhHant => "關閉",
+            Self::Ja => "閉じる",
+            Self::Ko => "닫기",
+        }
+    }
+
+    #[must_use]
+    pub const fn settings_section_privacy_legal(self) -> &'static str {
+        match self {
+            Self::En => "Privacy & Legal",
+            Self::ZhHans => "隐私与法律信息",
+            Self::ZhHant => "隱私與法律資訊",
+            Self::Ja => "プライバシーと法的情報",
+            Self::Ko => "개인정보 및 법적 고지",
+        }
+    }
+
+    #[must_use]
+    pub const fn privacy_legal_card_title(self) -> &'static str {
+        match self {
+            Self::En => "Privacy & Open-Source Licenses",
+            Self::ZhHans => "隐私保护与开源许可",
+            Self::ZhHant => "隱私保護與開源授權",
+            Self::Ja => "プライバシーとオープンソースライセンス",
+            Self::Ko => "개인정보 보호 및 오픈소스 라이선스",
+        }
+    }
+
+    #[must_use]
+    pub const fn privacy_summary_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "100% on-device DNS filtering with zero telemetry, zero analytics, and zero personal data collection."
+            }
+            Self::ZhHans => "100% 本机端加密 DNS 过滤，零遥测、零统计追踪、零个人数据收集。",
+            Self::ZhHant => "100% 本機端加密 DNS 過濾，零遙測、零統計追蹤、零個人資料收集。",
+            Self::Ja => {
+                "100% 端末内 DNS フィルタリング。テレメトリ・分析・個人データの収集は一切ありません。"
+            }
+            Self::Ko => {
+                "100% 기기 내 DNS 필터링으로 텔레메트리, 분석 및 개인정보를 전혀 수집하지 않습니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn privacy_consent_badge(self, accepted: bool) -> &'static str {
+        match (self, accepted) {
+            (Self::En, true) => "Consent accepted",
+            (Self::En, false) => "Review required",
+            (Self::ZhHans, true) => "已确认隐私说明",
+            (Self::ZhHans, false) => "待确认说明",
+            (Self::ZhHant, true) => "已確認隱私說明",
+            (Self::ZhHant, false) => "待確認說明",
+            (Self::Ja, true) => "同意済み",
+            (Self::Ja, false) => "確認が必要",
+            (Self::Ko, true) => "동의 완료",
+            (Self::Ko, false) => "확인 필요",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_review_privacy_disclosure(self) -> &'static str {
+        match self {
+            Self::En => "Data Disclosure",
+            Self::ZhHans => "查看隐私说明",
+            Self::ZhHant => "檢視隱私說明",
+            Self::Ja => "データ処理の説明",
+            Self::Ko => "데이터 처리 안내",
+        }
+    }
+
+    #[must_use]
+    pub const fn query_logging_title(self) -> &'static str {
+        match self {
+            Self::En => "In-Memory Activity Log",
+            Self::ZhHans => "内存查询活动日志",
+            Self::ZhHant => "記憶體查詢活動日誌",
+            Self::Ja => "メモリ内アクティビティログ",
+            Self::Ko => "메모리 활동 기록",
+        }
+    }
+
+    #[must_use]
+    pub const fn query_logging_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Keep recent DNS queries in RAM only for the Activity tab. Turn off to retain zero queried domains."
+            }
+            Self::ZhHans => {
+                "仅在内存中临时保留最近 DNS 查询以便查看活动页；关闭后不保留任何查询域名。"
+            }
+            Self::ZhHant => "僅於記憶體中暫存近期 DNS 查詢以供檢視；關閉後不保留任何查詢網域。",
+            Self::Ja => {
+                "最近の DNS クエリを RAM 内のみに保持します。オフにするとドメインを一切保持しません。"
+            }
+            Self::Ko => {
+                "활동 탭 표시를 위해 최근 DNS 쿼리를 RAM에만 임시 보관합니다. 끄면 도메인을 전혀 보관하지 않습니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn clear_local_data_title(self) -> &'static str {
+        match self {
+            Self::En => "Clear All Local Data & Logs",
+            Self::ZhHans => "清除所有本地数据与日志",
+            Self::ZhHant => "清除所有本機資料與日誌",
+            Self::Ja => "すべてのローカルデータとログを消去",
+            Self::Ko => "모든 로컬 데이터 및 기록 삭제",
+        }
+    }
+
+    #[must_use]
+    pub const fn clear_local_data_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Wipes in-memory query logs, DNS cache, diagnostic disk logs, and local mobile tunnel files."
+            }
+            Self::ZhHans => "立即清除内存查询日志、DNS 缓存、本地诊断日志文件及移动端隧道数据。",
+            Self::ZhHant => "立即清除記憶體查詢日誌、DNS 快取、本機診斷日誌檔及行動端通道資料。",
+            Self::Ja => {
+                "メモリ内ログ・DNS キャッシュ・診断ログファイル・モバイルトンネルデータをすべて消去します。"
+            }
+            Self::Ko => {
+                "메모리 쿼리 기록, DNS 캐시, 진단 로그 파일 및 모바일 터널 데이터를 모두 삭제합니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_clear_all_data(self) -> &'static str {
+        match self {
+            Self::En => "Clear Local Data",
+            Self::ZhHans => "清除本地数据",
+            Self::ZhHant => "清除本機資料",
+            Self::Ja => "データを消去",
+            Self::Ko => "로컬 데이터 삭제",
+        }
+    }
+
+    #[must_use]
+    pub const fn licenses_title(self) -> &'static str {
+        match self {
+            Self::En => "Open-Source Licenses",
+            Self::ZhHans => "开源许可与声明",
+            Self::ZhHant => "開源授權與聲明",
+            Self::Ja => "オープンソースライセンス",
+            Self::Ko => "오픈소스 라이선스",
+        }
+    }
+
+    #[must_use]
+    pub const fn licenses_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Licensed under Apache-2.0. Third-party library attributions are included in NOTICE and THIRD_PARTY_LICENSES.md."
+            }
+            Self::ZhHans => {
+                "本项目采用 Apache-2.0 许可证，第三方开源组件声明与许可文本详见 NOTICE 与 THIRD_PARTY_LICENSES.md。"
+            }
+            Self::ZhHant => {
+                "本專案採用 Apache-2.0 授權條款，第三方開源元件聲明與授權全文詳見 NOTICE 與 THIRD_PARTY_LICENSES.md。"
+            }
+            Self::Ja => {
+                "Apache-2.0 ライセンスで提供されています。サードパーティ帰属表示は NOTICE および THIRD_PARTY_LICENSES.md に記載されています。"
+            }
+            Self::Ko => {
+                "Apache-2.0 라이선스로 배포됩니다. 서드파티 라이브러리 고지는 NOTICE 및 THIRD_PARTY_LICENSES.md에 포함되어 있습니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_view_open_source_notices(self) -> &'static str {
+        match self {
+            Self::En => "View Open-Source Notices",
+            Self::ZhHans => "查看开源许可声明",
+            Self::ZhHant => "檢視開源授權聲明",
+            Self::Ja => "オープンソース告知を表示",
+            Self::Ko => "오픈소스 고지 보기",
+        }
+    }
+
+    #[must_use]
+    pub const fn open_source_notices_modal_title(self) -> &'static str {
+        match self {
+            Self::En => "Open-Source Licenses & Notices",
+            Self::ZhHans => "开源许可与第三方声明",
+            Self::ZhHant => "開源授權與第三方聲明",
+            Self::Ja => "オープンソースライセンスと告知",
+            Self::Ko => "오픈소스 라이선스 및 고지",
+        }
+    }
+
+    #[must_use]
+    pub const fn activity_logging_paused_title(self) -> &'static str {
+        match self {
+            Self::En => "In-Memory Activity Log is paused",
+            Self::ZhHans => "内存查询日志已关闭",
+            Self::ZhHant => "記憶體查詢日誌已關閉",
+            Self::Ja => "メモリ内アクティビティログは停止中です",
+            Self::Ko => "메모리 활동 기록이 일시중지됨",
+        }
+    }
+
+    #[must_use]
+    pub const fn activity_logging_paused_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "DNS filtering continues working locally, and zero queried domains are retained in memory."
+            }
+            Self::ZhHans => "本地 DNS 防护继续正常运行，内存中不会记录任何查询域名。",
+            Self::ZhHant => "本機 DNS 防護繼續正常執行，記憶體中不會記錄任何查詢網域。",
+            Self::Ja => {
+                "ローカル DNS 保護は継続中ですが、クエリされたドメインはメモリに保存されません。"
+            }
+            Self::Ko => "로컬 DNS 보호는 계속 동작하며 조회된 도메인은 메모리에 저장되지 않습니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_enable_logging(self) -> &'static str {
+        match self {
+            Self::En => "Enable Logging",
+            Self::ZhHans => "开启记录",
+            Self::ZhHant => "開啟記錄",
+            Self::Ja => "ログを有効化",
+            Self::Ko => "기록 켜기",
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Deep-Link Confirmation Modal
+    // -------------------------------------------------------------------------
+
+    #[must_use]
+    pub const fn deep_link_confirm_title(self) -> &'static str {
+        match self {
+            Self::En => "Confirm External Link Action",
+            Self::ZhHans => "确认外部链接操作",
+            Self::ZhHant => "確認外部連結操作",
+            Self::Ja => "外部リンク操作の確認",
+            Self::Ko => "외부 링크 작업 확인",
+        }
+    }
+
+    #[must_use]
+    pub const fn deep_link_confirm_toggle(self, currently_enabled: bool) -> &'static str {
+        match (self, currently_enabled) {
+            (Self::En, true) => "An external link requested to pause DNS protection.",
+            (Self::En, false) => "An external link requested to enable DNS protection.",
+            (Self::ZhHans, true) => "外部链接请求暂停本地 DNS 隐私防护，是否继续？",
+            (Self::ZhHans, false) => "外部链接请求开启本地 DNS 隐私防护，是否继续？",
+            (Self::ZhHant, true) => "外部連結請求暫停本機 DNS 隱私防護，是否繼續？",
+            (Self::ZhHant, false) => "外部連結請求開啟本機 DNS 隱私防護，是否繼續？",
+            (Self::Ja, true) => "外部リンクから DNS 保護の一時停止が要求されました。",
+            (Self::Ja, false) => "外部リンクから DNS 保護の有効化が要求されました。",
+            (Self::Ko, true) => "외부 링크에서 DNS 보호 일시정지를 요청했습니다.",
+            (Self::Ko, false) => "외부 링크에서 DNS 보호 활성화를 요청했습니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn deep_link_confirm_pause(self) -> &'static str {
+        match self {
+            Self::En => "An external link requested to pause AdShield protection.",
+            Self::ZhHans => "外部链接请求暂停 AdShield 防护，是否确认？",
+            Self::ZhHant => "外部連結請求暫停 AdShield 防護，是否確認？",
+            Self::Ja => "外部リンクから AdShield 保護の一時停止が要求されました。",
+            Self::Ko => "외부 링크에서 AdShield 보호 일시정지를 요청했습니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn deep_link_confirm_resume(self) -> &'static str {
+        match self {
+            Self::En => "An external link requested to enable AdShield protection.",
+            Self::ZhHans => "外部链接请求开启 AdShield 防护，是否确认？",
+            Self::ZhHant => "外部連結請求開啟 AdShield 防護，是否確認？",
+            Self::Ja => "外部リンクから AdShield 保護の再開が要求されました。",
+            Self::Ko => "외부 링크에서 AdShield 보호 활성화를 요청했습니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn deep_link_confirm_check(self) -> &'static str {
+        match self {
+            Self::En => "An external link requested to inspect the following domain locally:",
+            Self::ZhHans => "外部链接请求在本地规则检测器中检查以下域名：",
+            Self::ZhHant => "外部連結請求於本機規則檢測器中檢查以下網域：",
+            Self::Ja => "外部リンクから次のドメインのローカル検査が要求されました：",
+            Self::Ko => "외부 링크에서 다음 도메인의 로컬 검사를 요청했습니다:",
+        }
+    }
+
+    #[must_use]
+    pub const fn deep_link_confirm_add_list(self) -> &'static str {
+        match self {
+            Self::En => "An external link requested to add the following remote HTTPS filter list:",
+            Self::ZhHans => "外部链接请求添加以下远程 HTTPS 规则订阅，请确认来源可信：",
+            Self::ZhHant => "外部連結請求新增以下遠端 HTTPS 規則訂閱，請確認來源可信：",
+            Self::Ja => "外部リンクから次のリモート HTTPS フィルタリストの追加が要求されました：",
+            Self::Ko => "외부 링크에서 다음 원격 HTTPS 필터 목록 추가를 요청했습니다:",
+        }
+    }
+
+    #[must_use]
+    pub const fn dialog_clear_all_data_title(self) -> &'static str {
+        match self {
+            Self::En => "Clear all local data & logs?",
+            Self::ZhHans => "清除所有本地数据与日志？",
+            Self::ZhHant => "清除所有本機資料與日誌？",
+            Self::Ja => "すべてのローカルデータとログを消去しますか？",
+            Self::Ko => "모든 로컬 데이터와 기록을 삭제할까요?",
+        }
+    }
+
+    #[must_use]
+    pub const fn dialog_clear_all_data_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "This immediately wipes in-memory query logs, DNS cache, diagnostic disk logs, and local mobile tunnel files."
+            }
+            Self::ZhHans => "将立即清除内存查询日志、DNS 缓存、本地诊断日志文件及移动端隧道数据。",
+            Self::ZhHant => "將立即清除記憶體查詢日誌、DNS 快取、本機診斷日誌檔及行動端通道資料。",
+            Self::Ja => {
+                "メモリ内クエリログ・DNS キャッシュ・診断ログ・モバイルトンネルデータがすべて消去されます。"
+            }
+            Self::Ko => {
+                "메모리 쿼리 기록, DNS 캐시, 진단 로그 파일 및 모바일 터널 데이터가 즉시 삭제됩니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn notice_local_data_cleared(self) -> &'static str {
+        match self {
+            Self::En => "Cleared all local logs, DNS cache, and tunnel data",
+            Self::ZhHans => "已清除全部本地日志、DNS 缓存与隧道数据",
+            Self::ZhHant => "已清除全部本機日誌、DNS 快取與通道資料",
+            Self::Ja => "すべてのローカルログ・キャッシュ・トンネルデータを消去しました",
+            Self::Ko => "모든 로컬 기록, DNS 캐시 및 터널 데이터를 삭제했습니다",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_confirm(self) -> &'static str {
+        match self {
+            Self::En => "Confirm",
+            Self::ZhHans => "确认执行",
+            Self::ZhHant => "確認執行",
+            Self::Ja => "実行する",
+            Self::Ko => "확인",
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 5: sdns:// Deep-Link, Layer 2 HTTPS MITM Wizard & Desktop Advanced Panels
+    // -------------------------------------------------------------------------
+
+    #[must_use]
+    pub const fn deep_link_confirm_sdns(self) -> &'static str {
+        match self {
+            Self::En => {
+                "An external link requested to switch your encrypted upstream DNS to the following DNS Stamp:"
+            }
+            Self::ZhHans => "外部链接请求将加密上游 DNS 切换为以下 DNS Stamp，请确认来源可信：",
+            Self::ZhHant => "外部連結請求將加密上游 DNS 切換為以下 DNS Stamp，請確認來源可信：",
+            Self::Ja => {
+                "外部リンクから暗号化アップストリーム DNS を次の DNS スタンプへ変更する要求がありました："
+            }
+            Self::Ko => "외부 링크에서 암호화 업스트림 DNS를 다음 DNS 스탬프로 변경하려 합니다:",
+        }
+    }
+
+    #[must_use]
+    pub const fn notice_invalid_sdns_stamp(self) -> &'static str {
+        match self {
+            Self::En => "Invalid or unsupported sdns:// DNS Stamp",
+            Self::ZhHans => "无效或不支持的 sdns:// DNS Stamp",
+            Self::ZhHant => "無效或不支援的 sdns:// DNS Stamp",
+            Self::Ja => "無効または未対応の sdns:// DNS スタンプです",
+            Self::Ko => "유효하지 않거나 지원되지 않는 sdns:// DNS 스탬프입니다",
+        }
+    }
+
+    #[must_use]
+    pub fn notice_sdns_applied(self, label: &str) -> String {
+        match self {
+            Self::En => format!("Applied custom DNS Stamp: {label}"),
+            Self::ZhHans => format!("已应用自定义 DNS Stamp：{label}"),
+            Self::ZhHant => format!("已套用自訂 DNS Stamp：{label}"),
+            Self::Ja => format!("カスタム DNS スタンプを適用しました：{label}"),
+            Self::Ko => format!("사용자 지정 DNS 스탬프를 적용했습니다: {label}"),
+        }
+    }
+
+    #[must_use]
+    pub const fn notice_fallback_domains_reset(self) -> &'static str {
+        match self {
+            Self::En => "Restored default local & router fallback domains",
+            Self::ZhHans => "已恢复默认本地与路由器回退域名列表",
+            Self::ZhHant => "已恢復預設本機與路由器回退網域清單",
+            Self::Ja => "既定のローカル・ルーター用フォールバックドメインを復元しました",
+            Self::Ko => "기본 로컬 및 라우터 폴백 도메인 목록을 복원했습니다",
+        }
+    }
+
+    #[must_use]
+    pub const fn notice_https_mitm_enabled(self) -> &'static str {
+        match self {
+            Self::En => "Layer 2 local HTTPS filtering enabled (ephemeral 24h intermediate CA)",
+            Self::ZhHans => "已开启第二层本地 HTTPS 深度过滤（24 小时临时中间证书）",
+            Self::ZhHant => "已開啟第二層本機 HTTPS 深度過濾（24 小時臨時中繼憑證）",
+            Self::Ja => "レイヤー2 ローカル HTTPS フィルタリングを有効にしました（24時間一時中間 CA）",
+            Self::Ko => "2단계 로컬 HTTPS 필터링이 활성화되었습니다(24시간 임시 중간 CA)",
+        }
+    }
+
+    #[must_use]
+    pub const fn notice_https_mitm_disabled(self) -> &'static str {
+        match self {
+            Self::En => "Returned to Layer 1 zero-CA mode (HTTPS MITM disabled)",
+            Self::ZhHans => "已切回第一层零证书隐私模式（已关闭 HTTPS 深度过滤）",
+            Self::ZhHant => "已切回第一層零憑證隱私模式（已關閉 HTTPS 深度過濾）",
+            Self::Ja => "レイヤー1 ゼロ CA モードへ戻しました（HTTPS MITM 無効）",
+            Self::Ko => "1단계 제로 CA 모드로 복귀했습니다(HTTPS MITM 비활성화)",
+        }
+    }
+
+    #[must_use]
+    pub const fn https_mitm_wizard_title(self) -> &'static str {
+        match self {
+            Self::En => "Enable Local HTTPS Filtering (Layer 2)?",
+            Self::ZhHans => "开启本地 HTTPS 深度过滤（第二层）？",
+            Self::ZhHant => "開啟本機 HTTPS 深度過濾（第二層）？",
+            Self::Ja => "ローカル HTTPS フィルタリング（レイヤー2）を有効にしますか？",
+            Self::Ko => "로컬 HTTPS 필터링(2단계)을 활성화할까요?",
+        }
+    }
+
+    #[must_use]
+    pub const fn https_mitm_wizard_intro(self) -> &'static str {
+        match self {
+            Self::En => {
+                "By default, AdShield runs in Layer 1 zero-CA mode without decrypting TLS. Enabling Layer 2 enables cosmetic rules, URL path filtering, scriptlets, and Stealth Mode on HTTPS traffic:"
+            }
+            Self::ZhHans => {
+                "默认情况下 AdShield 运行在第一层零证书模式，不解密任何 TLS 流量。开启第二层后可启用 HTTPS 页面元素隐藏、路径拦截、脚本注入与隐身模式："
+            }
+            Self::ZhHant => {
+                "預設情況下 AdShield 執行於第一層零憑證模式，不解密任何 TLS 流量。開啟第二層後可啟用 HTTPS 頁面元素隱藏、路徑攔截、腳本注入與隱身模式："
+            }
+            Self::Ja => {
+                "既定のレイヤー1ではローカル CA を使用せず TLS を復号しません。レイヤー2を有効にすると HTTPS 上で要素非表示・パス遮断・スクリプトレット・ステルスモードが動作します："
+            }
+            Self::Ko => {
+                "기본 1단계에서는 로컬 CA 없이 TLS를 복호화하지 않습니다. 2단계를 활성화하면 HTTPS에서 요소 숨김, 경로 차단, 스크립틀릿 및 스텔스 모드가 동작합니다:"
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn https_mitm_wizard_bullet_local_ca(self) -> &'static str {
+        match self {
+            Self::En => {
+                "100% On-Device Personal CA: A unique root certificate is generated locally on this Mac/PC and never leaves your device."
+            }
+            Self::ZhHans => "100% 本地专属根证书：仅在本机生成唯一根证书，永不上传或共享。",
+            Self::ZhHant => "100% 本機專屬根憑證：僅於本機產生唯一根憑證，永不上傳或共用。",
+            Self::Ja => "100% デバイス内生成の個人用 CA：この端末専用に生成され、外部へ送信されません。",
+            Self::Ko => "100% 기기 내 개인 CA: 이 기기에서만 생성되며 외부로 전송되지 않습니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn https_mitm_wizard_bullet_three_layer(self) -> &'static str {
+        match self {
+            Self::En => {
+                "3-Layer Key Isolation: The data plane only holds an in-memory 24-hour intermediate key (Zeroized on drop) and verifies upstream OCSP / CT / CRLite."
+            }
+            Self::ZhHans => {
+                "三层密钥隔离：数据面仅在内存中持有 24 小时临时中间证书（释放即擦除），并严格执行上游 OCSP / CT / CRLite 校验。"
+            }
+            Self::ZhHant => {
+                "三層金鑰隔離：資料面僅於記憶體中持有 24 小時臨時中繼憑證（釋放即抹除），並嚴格執行上游 OCSP / CT / CRLite 驗證。"
+            }
+            Self::Ja => {
+                "3層鍵分離：データプレーンはメモリ内24時間中間鍵のみを保持し、上流 OCSP / CT / CRLite を検証します。"
+            }
+            Self::Ko => {
+                "3계층 키 격리: 데이터 플레인은 메모리 내 24시간 임시 중간 키만 유지하며 업스트림 OCSP / CT / CRLite를 검증합니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn https_mitm_wizard_bullet_exclusions(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Transparent SSL Exclusions: Pinned Apple/OCSP endpoints and EV bank certificates bypass decryption automatically and remain fully user-editable."
+            }
+            Self::ZhHans => {
+                "透明 SSL 排除列表：Apple/OCSP 固定证书域名与银行 EV 证书默认直通放行，且所有排除项均完全透明可编辑。"
+            }
+            Self::ZhHant => {
+                "透明 SSL 排除清單：Apple/OCSP 固定憑證網域與銀行 EV 憑證預設直通放行，且所有排除項均完全透明可編輯。"
+            }
+            Self::Ja => {
+                "透明な SSL 除外リスト：Apple/OCSP ピン留めや EV 証明書は自動でバイパスされ、自由に編集できます。"
+            }
+            Self::Ko => {
+                "투명한 SSL 제외 목록: Apple/OCSP 고정 도메인과 EV 은행 인증서는 자동으로 우회되며 직접 편집할 수 있습니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn https_mitm_wizard_bullet_revocable(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Revocable Anytime: Turning off HTTPS Filtering immediately clears the ephemeral key and returns to Layer 1 zero-CA protection."
+            }
+            Self::ZhHans => "随时一键关闭：关闭 HTTPS 过滤后立即销毁内存临时证书并回归第一层零证书防护。",
+            Self::ZhHant => "隨時一鍵關閉：關閉 HTTPS 過濾後立即銷毀記憶體臨時憑證並回歸第一層零憑證防護。",
+            Self::Ja => "いつでも解除可能：オフにすると一時鍵を即座に破棄しレイヤー1へ戻ります。",
+            Self::Ko => "언제든 해제 가능: 끄면 임시 키가 즉시 파기되고 1단계 제로 CA 모드로 복귀합니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_enable_https_mitm(self) -> &'static str {
+        match self {
+            Self::En => "Confirm & Enable HTTPS Filtering",
+            Self::ZhHans => "确认并开启 HTTPS 过滤",
+            Self::ZhHant => "確認並開啟 HTTPS 過濾",
+            Self::Ja => "確認して HTTPS フィルタを有効化",
+            Self::Ko => "확인 및 HTTPS 필터링 활성화",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_https_card_title(self) -> &'static str {
+        match self {
+            Self::En => "HTTPS Filtering & SSL Exclusions (Desktop)",
+            Self::ZhHans => "HTTPS 深度过滤与 SSL 排除列表（桌面端）",
+            Self::ZhHant => "HTTPS 深度過濾與 SSL 排除清單（桌面端）",
+            Self::Ja => "HTTPS フィルタリングと SSL 除外（デスクトップ）",
+            Self::Ko => "HTTPS 필터링 및 SSL 제외 목록 (데스크톱)",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_https_toggle_title(self) -> &'static str {
+        match self {
+            Self::En => "Local HTTPS Filtering (Layer 2 CA)",
+            Self::ZhHans => "本地 HTTPS 过滤（第二层专属 CA）",
+            Self::ZhHant => "本機 HTTPS 過濾（第二層專屬 CA）",
+            Self::Ja => "ローカル HTTPS フィルタリング（レイヤー2 CA）",
+            Self::Ko => "로컬 HTTPS 필터링 (2단계 개인 CA)",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_https_toggle_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Off by default (Layer 1 zero-CA). Enables cosmetic CSS, scriptlets, URL path rules, and Stealth Mode over HTTPS."
+            }
+            Self::ZhHans => {
+                "默认关闭（第一层零证书模式）。开启后支持 HTTPS 页面元素隐藏、脚本注入、路径拦截与隐身模式。"
+            }
+            Self::ZhHant => {
+                "預設關閉（第一層零憑證模式）。開啟後支援 HTTPS 頁面元素隱藏、腳本注入、路徑攔截與隱身模式。"
+            }
+            Self::Ja => {
+                "既定オフ（ゼロ CA）。有効化すると HTTPS 上で CSS 非表示・スクリプトレット・パス規則が動作します。"
+            }
+            Self::Ko => {
+                "기본 꺼짐(제로 CA). 켜면 HTTPS에서 요소 숨김, 스크립틀릿, 경로 규칙 및 스텔스 모드가 동작합니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_https_h3_title(self) -> &'static str {
+        match self {
+            Self::En => "Filter HTTP/3 (QUIC)",
+            Self::ZhHans => "过滤 HTTP/3（QUIC）流量",
+            Self::ZhHant => "過濾 HTTP/3（QUIC）流量",
+            Self::Ja => "HTTP/3（QUIC）をフィルタリング",
+            Self::Ko => "HTTP/3 (QUIC) 필터링",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_https_h3_desc(self) -> &'static str {
+        match self {
+            Self::En => "When off, AdShield strips Alt-Svc / HTTPS h3 ALPN so browsers cleanly use HTTP/2.",
+            Self::ZhHans => "关闭时自动剥离 Alt-Svc 与 HTTPS h3 标记，使浏览器无缝回退至 HTTP/2 过滤。",
+            Self::ZhHant => "關閉時自動剝離 Alt-Svc 與 HTTPS h3 標記，使瀏覽器無縫回退至 HTTP/2 過濾。",
+            Self::Ja => "オフ時は Alt-Svc / h3 ALPN を除去し HTTP/2 へ安全にフォールバックします。",
+            Self::Ko => "끄면 Alt-Svc / h3 ALPN을 제거하여 브라우저가 안전하게 HTTP/2로 전환됩니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_https_ech_title(self) -> &'static str {
+        match self {
+            Self::En => "Strip ECH from local HTTPS DNS answers",
+            Self::ZhHans => "向本机剥离 HTTPS 记录中的 ECH 参数",
+            Self::ZhHant => "向本機剝離 HTTPS 記錄中的 ECH 參數",
+            Self::Ja => "ローカル HTTPS DNS 応答から ECH を除去",
+            Self::Ko => "로컬 HTTPS DNS 응답에서 ECH 제거",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_https_ech_desc(self) -> &'static str {
+        match self {
+            Self::En => "Keeps SNI visible to the local MITM engine while preserving upstream ECH privacy.",
+            Self::ZhHans => "确保本地引擎可见 SNI，同时在上游出站侧继续使用缓存 ECH 保护隐私。",
+            Self::ZhHant => "確保本機引擎可見 SNI，同時於上游出站側繼續使用快取 ECH 保護隱私。",
+            Self::Ja => "ローカル側で SNI を認識しつつ、上流接続ではキャッシュ済み ECH 保護を維持します。",
+            Self::Ko => "로컬에서 SNI를 확인하면서 업스트림 연결에서는 ECH 보호를 유지합니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_ssl_exclusions_title(self) -> &'static str {
+        match self {
+            Self::En => "SSL Compatibility Exclusions (transparent & editable)",
+            Self::ZhHans => "SSL 兼容性排除列表（完全透明可编辑）",
+            Self::ZhHant => "SSL 相容性排除清單（完全透明可編輯）",
+            Self::Ja => "SSL 互換性除外リスト（編集可能）",
+            Self::Ko => "SSL 호환성 제외 목록 (편집 가능)",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_ssl_exclusions_placeholder(self) -> &'static str {
+        match self {
+            Self::En => "*.bank.example or $app=com.example.app",
+            Self::ZhHans => "输入域名如 *.bank.example 或 $app=com.example.app",
+            Self::ZhHant => "輸入網域如 *.bank.example 或 $app=com.example.app",
+            Self::Ja => "*.bank.example または $app=com.example.app",
+            Self::Ko => "*.bank.example 또는 $app=com.example.app",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_stealth_card_title(self) -> &'static str {
+        match self {
+            Self::En => "Stealth Mode & AntiDPI",
+            Self::ZhHans => "隐身隐私模式与 AntiDPI",
+            Self::ZhHant => "隱身隱私模式與 AntiDPI",
+            Self::Ja => "ステルスモードと AntiDPI",
+            Self::Ko => "스텔스 모드 및 AntiDPI",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_stealth_master_title(self) -> &'static str {
+        match self {
+            Self::En => "Enable Stealth Mode",
+            Self::ZhHans => "开启隐身模式",
+            Self::ZhHant => "開啟隱身模式",
+            Self::Ja => "ステルスモードを有効化",
+            Self::Ko => "스텔스 모드 활성화",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_stealth_master_desc(self) -> &'static str {
+        match self {
+            Self::En => "Strips tracking parameters, hides third-party Referer, and sends DNT/GPC signals locally.",
+            Self::ZhHans => "在本地自动剥离追踪参数、隐藏第三方 Referer 并发送 DNT/GPC 隐私信号。",
+            Self::ZhHant => "於本機自動剝離追蹤參數、隱藏第三方 Referer 並傳送 DNT/GPC 隱私訊號。",
+            Self::Ja => "トラッキングパラメータ除去、第三者 Referer 隠蔽、DNT/GPC 送信をローカルで実行します。",
+            Self::Ko => "추적 매개변수 제거, 제3자 Referer 숨김 및 DNT/GPC 신호를 로컬에서 적용합니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_stealth_tracking_title(self) -> &'static str {
+        match self {
+            Self::En => "Strip tracking query parameters",
+            Self::ZhHans => "剥离 URL 追踪参数（utm_* / fbclid 等）",
+            Self::ZhHant => "剝離 URL 追蹤參數（utm_* / fbclid 等）",
+            Self::Ja => "URL トラッキングパラメータを除去",
+            Self::Ko => "URL 추적 매개변수 제거",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_stealth_tracking_desc(self) -> &'static str {
+        match self {
+            Self::En => "Removes common marketing click IDs before requests leave your device.",
+            Self::ZhHans => "在请求离开本机前移除常见广告与营销点击追踪参数。",
+            Self::ZhHant => "在請求離開本機前移除常見廣告與行銷點擊追蹤參數。",
+            Self::Ja => "リクエスト送信前に一般的な広告クリック ID を除去します。",
+            Self::Ko => "요청이 기기를 떠나기 전에 일반 광고 클릭 ID를 제거합니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_stealth_dnt_title(self) -> &'static str {
+        match self {
+            Self::En => "Send Do-Not-Track & Global Privacy Control (GPC)",
+            Self::ZhHans => "发送 DNT 与 Sec-GPC 隐私信号",
+            Self::ZhHant => "傳送 DNT 與 Sec-GPC 隱私訊號",
+            Self::Ja => "DNT と Sec-GPC シグナルを送信",
+            Self::Ko => "DNT 및 Sec-GPC 신호 전송",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_stealth_dnt_desc(self) -> &'static str {
+        match self {
+            Self::En => "Appends DNT: 1 and Sec-GPC: 1 headers to outgoing HTTP requests.",
+            Self::ZhHans => "向出站 HTTP 请求附加 DNT: 1 与 Sec-GPC: 1 请求头。",
+            Self::ZhHant => "向出站 HTTP 請求附加 DNT: 1 與 Sec-GPC: 1 請求標頭。",
+            Self::Ja => "送信 HTTP リクエストに DNT: 1 と Sec-GPC: 1 ヘッダを付与します。",
+            Self::Ko => "발신 HTTP 요청에 DNT: 1 및 Sec-GPC: 1 헤더를 추가합니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_stealth_ref_title(self) -> &'static str {
+        match self {
+            Self::En => "Hide Referer from third parties",
+            Self::ZhHans => "向第三方域名隐藏 Referer 来源",
+            Self::ZhHant => "向第三方網域隱藏 Referer 來源",
+            Self::Ja => "サードパーティへの Referer を隠蔽",
+            Self::Ko => "제3자에게 Referer 숨김",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_stealth_ref_desc(self) -> &'static str {
+        match self {
+            Self::En => "Rewrites cross-origin Referer headers to the target origin.",
+            Self::ZhHans => "将跨域请求的 Referer 自动改写为目标站点源地址。",
+            Self::ZhHant => "將跨網域請求的 Referer 自動改寫為目標站點來源位址。",
+            Self::Ja => "クロスオリジン Referer を接続先オリジンへ書き換えます。",
+            Self::Ko => "교차 출처 Referer 헤더를 대상 출처로 재작성합니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_stealth_webrtc_title(self) -> &'static str {
+        match self {
+            Self::En => "Block WebRTC local IP leaks",
+            Self::ZhHans => "拦截 WebRTC 本地 IP 泄露",
+            Self::ZhHant => "攔截 WebRTC 本機 IP 洩漏",
+            Self::Ja => "WebRTC ローカル IP 漏洩をブロック",
+            Self::Ko => "WebRTC 로컬 IP 유출 차단",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_stealth_webrtc_desc(self) -> &'static str {
+        match self {
+            Self::En => "Injects an isolated WebRTC stub when HTML content filtering is enabled.",
+            Self::ZhHans => "在启用 HTML 过滤时注入轻量脚本阻止页面枚举本地网络地址。",
+            Self::ZhHant => "在啟用 HTML 過濾時注入輕量腳本阻止頁面枚舉本機網路位址。",
+            Self::Ja => "HTML フィルタ有効時にローカル IP 取得を防ぐスタブを注入します。",
+            Self::Ko => "HTML 필터링 활성화 시 로컬 IP 노출을 막는 스텁을 주입합니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_antidpi_title(self) -> &'static str {
+        match self {
+            Self::En => "AntiDPI TLS ClientHello fragmentation",
+            Self::ZhHans => "AntiDPI TLS ClientHello 分片抗干扰",
+            Self::ZhHant => "AntiDPI TLS ClientHello 分片抗干擾",
+            Self::Ja => "AntiDPI TLS ClientHello フラグメント化",
+            Self::Ko => "AntiDPI TLS ClientHello 분할",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_antidpi_desc(self) -> &'static str {
+        match self {
+            Self::En => "Splits outbound TLS SNI writes into fragments (automatically skipped for direct/exempt hosts).",
+            Self::ZhHans => "对出站 TLS ClientHello SNI 进行智能分片发送（自动跳过不兼容站点）。",
+            Self::ZhHant => "對出站 TLS ClientHello SNI 進行智慧分片傳送（自動跳過不相容站點）。",
+            Self::Ja => "送信 TLS ClientHello SNI を分割送信します（対象外ホストは自動スキップ）。",
+            Self::Ko => "발신 TLS ClientHello SNI를 분할 전송합니다(예외 호스트 자동 건너뜀).",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_adv_dns_card_title(self) -> &'static str {
+        match self {
+            Self::En => "Advanced Desktop DNS, Apps & Diagnostics",
+            Self::ZhHans => "高级桌面 DNS、应用过滤与诊断",
+            Self::ZhHant => "進階桌面 DNS、應用程式過濾與診斷",
+            Self::Ja => "高度なデスクトップ DNS・アプリ・診断",
+            Self::Ko => "고급 데스크톱 DNS, 앱 및 진단",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_doh_intercept_title(self) -> &'static str {
+        match self {
+            Self::En => "Intercept browser-built-in DoH",
+            Self::ZhHans => "拦截浏览器内置 DoH 请求",
+            Self::ZhHant => "攔截瀏覽器內建 DoH 請求",
+            Self::Ja => "ブラウザ内蔵 DoH をインターセプト",
+            Self::Ko => "브라우저 내장 DoH 가로채기",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_doh_intercept_desc(self) -> &'static str {
+        match self {
+            Self::En => "Answers application/dns-message POST/GET queries in-process via AdShield DNS.",
+            Self::ZhHans => "在本地进程内直接接管浏览器发送的 DoH 报文，防止绕过规则。",
+            Self::ZhHant => "於本機程序內直接接管瀏覽器傳送的 DoH 封包，防止繞過規則。",
+            Self::Ja => "ブラウザの DoH クエリを AdShield DNS でプロセス内処理します。",
+            Self::Ko => "브라우저의 DoH 쿼리를 AdShield DNS에서 인프로세스로 처리합니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_sequoia_relay_title(self) -> &'static str {
+        match self {
+            Self::En => "macOS Sequoia Private Relay compatibility",
+            Self::ZhHans => "macOS Sequoia 专用代理兼容性开关",
+            Self::ZhHant => "macOS Sequoia 私密轉送相容性開關",
+            Self::Ja => "macOS Sequoia プライベートリレー互換対策",
+            Self::Ko => "macOS Sequoia 비공개 릴레이 호환성",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_sequoia_relay_desc(self) -> &'static str {
+        match self {
+            Self::En => "Returns NXDOMAIN for mask.icloud.com canaries so Safari uses local DNS filtering.",
+            Self::ZhHans => "对 mask.icloud.com 探测域名返回 NXDOMAIN，避免 Safari 绕过本机透明过滤。",
+            Self::ZhHant => "對 mask.icloud.com 探測網域回傳 NXDOMAIN，避免 Safari 繞過本機透明過濾。",
+            Self::Ja => "mask.icloud.com に NXDOMAIN を返し Safari のローカルフィルタ回避を防ぎます。",
+            Self::Ko => "mask.icloud.com에 NXDOMAIN을 반환하여 Safari의 로컬 필터 우회를 방지합니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_sdns_label(self) -> &'static str {
+        match self {
+            Self::En => "Custom sdns:// DNS Stamp (DoH / DoT / DoQ / DNSCrypt)",
+            Self::ZhHans => "自定义 sdns:// DNS Stamp（支持 DoH / DoT / DoQ / DNSCrypt）",
+            Self::ZhHant => "自訂 sdns:// DNS Stamp（支援 DoH / DoT / DoQ / DNSCrypt）",
+            Self::Ja => "カスタム sdns:// DNS スタンプ（DoH / DoT / DoQ / DNSCrypt）",
+            Self::Ko => "사용자 지정 sdns:// DNS 스탬프 (DoH / DoT / DoQ / DNSCrypt)",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_sdns_placeholder(self) -> &'static str {
+        match self {
+            Self::En => "sdns://...",
+            Self::ZhHans => "粘贴 sdns://... 印记字符串",
+            Self::ZhHant => "貼上 sdns://... 印記字串",
+            Self::Ja => "sdns://... スタンプを貼り付け",
+            Self::Ko => "sdns://... 스탬프 입력",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_apply(self) -> &'static str {
+        match self {
+            Self::En => "Apply",
+            Self::ZhHans => "应用",
+            Self::ZhHant => "套用",
+            Self::Ja => "適用",
+            Self::Ko => "적용",
+        }
+    }
+
+    #[must_use]
+    pub fn desktop_fallback_domains_summary(self, count: usize) -> String {
+        match self {
+            Self::En => format!("Local / router fallback domains ({count} transparent entries)"),
+            Self::ZhHans => format!("本地与路由器回退域名（共 {count} 条透明规则）"),
+            Self::ZhHant => format!("本機與路由器回退網域（共 {count} 條透明規則）"),
+            Self::Ja => format!("ローカル・ルーター用フォールバックドメイン（{count} 件）"),
+            Self::Ko => format!("로컬/라우터 폴백 도메인 ({count}개 항목)"),
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_reset_fallback(self) -> &'static str {
+        match self {
+            Self::En => "Reset Fallback List",
+            Self::ZhHans => "恢复默认列表",
+            Self::ZhHant => "恢復預設清單",
+            Self::Ja => "既定リストに戻す",
+            Self::Ko => "기본 목록 복원",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_har_title(self) -> &'static str {
+        match self {
+            Self::En => "Opt-in HAR traffic recording (0600 local file)",
+            Self::ZhHans => "手动开启 HAR 流量抓包诊断（仅 0600 本地文件）",
+            Self::ZhHant => "手動開啟 HAR 流量擷取診斷（僅 0600 本機檔案）",
+            Self::Ja => "オプトイン HAR 記録（0600 ローカルファイル）",
+            Self::Ko => "선택형 HAR 트래픽 기록 (0600 로컬 파일)",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_har_desc(self) -> &'static str {
+        match self {
+            Self::En => "Strictly off by default. Records decrypted HTTP metadata locally only while explicitly enabled.",
+            Self::ZhHans => "默认严格关闭，仅在排查网页规则问题时按需开启，绝不上传。",
+            Self::ZhHant => "預設嚴格關閉，僅於排查網頁規則問題時按需開啟，絕不上傳。",
+            Self::Ja => "既定オフ。手動で有効にした間のみローカルへ診断用 HAR を記録します。",
+            Self::Ko => "기본 꺼짐. 명시적으로 켠 동안에만 진단용 HAR을 로컬에 기록합니다.",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_apps_title(self) -> &'static str {
+        match self {
+            Self::En => "Filtered Desktop Applications",
+            Self::ZhHans => "桌面端过滤应用列表",
+            Self::ZhHant => "桌面端過濾應用程式清單",
+            Self::Ja => "フィルタ対象デスクトップアプリ",
+            Self::Ko => "필터링 대상 데스크톱 앱",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_scan_apps(self) -> &'static str {
+        match self {
+            Self::En => "Scan Apps",
+            Self::ZhHans => "扫描应用",
+            Self::ZhHant => "掃描應用",
+            Self::Ja => "アプリをスキャン",
+            Self::Ko => "앱 스캔",
+        }
+    }
+
+    #[must_use]
+    pub const fn har_active_badge(self) -> &'static str {
+        match self {
+            Self::En => "HAR REC",
+            Self::ZhHans => "HAR 录制中",
+            Self::ZhHant => "HAR 錄製中",
+            Self::Ja => "HAR 記録中",
+            Self::Ko => "HAR 기록 중",
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Curated Open-Source Catalog (Pure Metadata, 1-Click HTTPS Subscribe)
+    // -------------------------------------------------------------------------
+
+    #[must_use]
+    pub const fn recommended_catalog_title(self) -> &'static str {
+        match self {
+            Self::En => "Recommended Open-Source Catalog",
+            Self::ZhHans => "精选开源规则目录（一键订阅）",
+            Self::ZhHant => "精選開源規則目錄（一鍵訂閱）",
+            Self::Ja => "おすすめオープンソースカタログ",
+            Self::Ko => "추천 오픈소스 필터 카탈로그",
+        }
+    }
+
+    #[must_use]
+    pub const fn recommended_catalog_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Zero rules are bundled in the app. Pick any community open-source list below to download live over HTTPS:"
+            }
+            Self::ZhHans => {
+                "应用安装包内不含任何硬编码黑名单。按需点击下方开源社区规则即可自动经 HTTPS 拉取并定期更新："
+            }
+            Self::ZhHant => {
+                "應用程式內不含任何硬編碼黑名單。按需點擊下方開源社群規則即可自動經 HTTPS 同步並定期更新："
+            }
+            Self::Ja => {
+                "アプリ本体にはルールを同梱していません。下のコミュニティ一覧から選んで HTTPS 経由で取得できます："
+            }
+            Self::Ko => {
+                "앱에는 규칙이 내장되어 있지 않습니다. 아래 오픈소스 목록을 선택하면 HTTPS로 바로 동기화됩니다:"
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_starter_pack(self) -> &'static str {
+        match self {
+            Self::En => "One-Tap Starter Pack",
+            Self::ZhHans => "一键订阅推荐组合",
+            Self::ZhHant => "一鍵訂閱推薦組合",
+            Self::Ja => "おすすめセットを一括追加",
+            Self::Ko => "추천 스타터 팩 추가",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_subscribe_now(self) -> &'static str {
+        match self {
+            Self::En => "Subscribe",
+            Self::ZhHans => "订阅",
+            Self::ZhHant => "訂閱",
+            Self::Ja => "追加",
+            Self::Ko => "구독",
+        }
+    }
+
+    #[must_use]
+    pub const fn badge_subscribed(self) -> &'static str {
+        match self {
+            Self::En => "Added",
+            Self::ZhHans => "已添加",
+            Self::ZhHant => "已新增",
+            Self::Ja => "追加済み",
+            Self::Ko => "추가됨",
+        }
+    }
+
+    #[must_use]
+    pub const fn recommended_entry_summary(
+        self,
+        entry: &adshield_filter::RecommendedListEntry,
+    ) -> &'static str {
+        match self {
+            Self::ZhHans | Self::ZhHant => entry.summary_zh,
+            Self::En | Self::Ja | Self::Ko => entry.summary_en,
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_apps_tier1_hint(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Per-application allowlist applies in macOS System Extension (Tier 1) mode; local system proxy mode filters all apps using system proxy settings."
+            }
+            Self::ZhHans => {
+                "提示：按应用筛选名单在 macOS 系统扩展（Tier 1）模式下生效；当前本地系统代理模式默认接管遵循系统代理的应用。"
+            }
+            Self::ZhHant => {
+                "提示：依應用程式篩選清單於 macOS 系統延伸功能（Tier 1）模式生效；目前本機系統代理模式預設接管遵循系統代理的應用。"
+            }
+            Self::Ja => {
+                "アプリ別フィルタは macOS システム拡張（Tier 1）モードで有効になります。"
+            }
+            Self::Ko => {
+                "앱별 필터 목록은 macOS 시스템 확장(Tier 1) 모드에서 적용됩니다."
+            }
         }
     }
 }

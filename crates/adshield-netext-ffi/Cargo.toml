@@ -1,0 +1,36 @@
+[package]
+name = "adshield-netext-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "macOS NETransparentProxyProvider Rust core staticlib: lock-free three-gate FlowGate, per-datagram UDP router, immutable container mmap snapshot loader, live reconfig state machine, quinn+h3 HTTP/3 MITM, and C-ABI boundary"
+
+[lints]
+workspace = true
+
+[lib]
+name = "adshield_netext_ffi"
+crate-type = ["rlib", "staticlib"]
+
+[features]
+default = []
+ech-aws-lc = ["adshield-proxy/ech-aws-lc", "adshield-tls/ech-aws-lc"]
+
+[dependencies]
+adshield-dns = { path = "../adshield-dns", features = ["doh-h2", "doq", "dnscrypt", "full-http"] }
+adshield-filter = { path = "../adshield-filter", features = ["full-http"] }
+adshield-proto.workspace = true
+adshield-proxy.workspace = true
+adshield-tls.workspace = true
+bytes = "1"
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+http = "1"
+parking_lot.workspace = true
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+zeroize = { version = "1", features = ["derive"] }

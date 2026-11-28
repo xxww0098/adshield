@@ -78,7 +78,10 @@ pub fn install_platform_shell(ctrl: &AppController) {
         drop(register_global_shortcut(
             GLOBAL_TOGGLE_SHORTCUT,
             move || {
-                tracing::info!(shortcut = GLOBAL_TOGGLE_SHORTCUT, "Global shortcut triggered");
+                tracing::info!(
+                    shortcut = GLOBAL_TOGGLE_SHORTCUT,
+                    "Global shortcut triggered"
+                );
                 hotkey_ctrl.toggle_protection_from_shell();
             },
         ));
@@ -108,12 +111,18 @@ pub fn install_platform_shell(ctrl: &AppController) {
             if last_menu_key.replace(Some(key)) == Some(key) {
                 return;
             }
-            tracing::debug!(?lang, active, ?block_mode, proxy_running, "Updating application menu");
+            tracing::debug!(
+                ?lang,
+                active,
+                ?block_mode,
+                proxy_running,
+                "Updating application menu"
+            );
             install_app_menu(&menu_ctrl, lang, active, block_mode, proxy_running);
         });
 
         // 3b. Keep System Tray synchronized independently via `tray_blocked_queries` (coalesced in
-        //     background so ad-blocking bursts never churn NSStatusItem / NSMenu allocations).
+        //     background so filter-engine bursts never churn NSStatusItem / NSMenu allocations).
         let tray_ctrl = ctrl.clone();
         let last_tray_key: Rc<Cell<Option<TrayStateKey>>> = Rc::new(Cell::new(None));
         effect(move || {
@@ -152,10 +161,7 @@ pub fn install_platform_shell(ctrl: &AppController) {
         });
     }
 
-    // 4. Silently check GitHub Releases for newer versions on packaged apps (no-op in dev/test/web).
-    ctrl.check_for_updates(true);
-
-    // 5. Listen for incoming `adshield://...` deep links across mobile & desktop.
+    // 4. Listen for incoming `adshield://...` deep links across mobile & desktop.
     let link_ctrl = ctrl.clone();
     drop(spawn(async move {
         loop {
@@ -163,13 +169,14 @@ pub fn install_platform_shell(ctrl: &AppController) {
             if url.is_empty() {
                 break;
             }
-            tracing::info!(url = %url, "Received deep link");
+            let action = sanitize_deep_link_action(&url);
+            tracing::info!(action, "Received deep link");
             link_ctrl.handle_deep_link(&url);
         }
     }));
 
-    // 6. Listen for OS notification presses (e.g. tapping the persistent lock-screen /
-    //    notification-shade status card returns cleanly to the Protection dashboard).
+    // 5. Listen for OS notification presses (e.g. tapping the persistent status card
+    //    returns cleanly to the Protection dashboard).
     let notif_press_ctrl = ctrl.clone();
     drop(spawn(async move {
         loop {
@@ -200,6 +207,56 @@ pub fn install_platform_shell(ctrl: &AppController) {
     }));
 }
 
+/// Extracts a privacy-safe deep-link route/action name for logging.
+///
+/// Logs only the sanitized action segment of `adshield://<action>`, `"abp:subscribe"`, or `"sdns"`,
+/// never full URLs, filter locations, DNS stamps, query parameters (`domain=...`, `url=...`), or fragments.
+fn sanitize_deep_link_action(url: &str) -> &str {
+    let trimmed = url.trim();
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        if scheme.eq_ignore_ascii_case("sdns") {
+            return if rest.is_empty() { "<empty>" } else { "sdns" };
+        }
+        if scheme.eq_ignore_ascii_case("abp") {
+            let action = rest.split(['?', '#', '/']).next().unwrap_or("");
+            return if action.eq_ignore_ascii_case("subscribe") {
+                "abp:subscribe"
+            } else {
+                "<redacted>"
+            };
+        }
+        if !scheme.eq_ignore_ascii_case("adshield") {
+            return "<redacted>";
+        }
+        let host = rest.split(['?', '#', '/']).next().unwrap_or("");
+        if host.is_empty() {
+            return "<empty>";
+        }
+        if host.len() <= 32
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return host;
+        }
+        return "<redacted>";
+    }
+
+    if let Some((scheme, rest)) = trimmed.split_once(':') {
+        if scheme.eq_ignore_ascii_case("abp") {
+            let action = rest.trim_start_matches('/').split(['?', '#', '/']).next().unwrap_or("");
+            return if action.eq_ignore_ascii_case("subscribe") {
+                "abp:subscribe"
+            } else {
+                "<redacted>"
+            };
+        }
+        return "<redacted>";
+    }
+
+    "<invalid>"
+}
+
 fn install_app_menu(
     ctrl: &AppController,
     lang: Lang,
@@ -217,22 +274,24 @@ fn install_app_menu(
     let nav_filters = ctrl.clone();
     let nav_activity = ctrl.clone();
     let nav_settings = ctrl.clone();
-    let update_ctrl = ctrl.clone();
 
-    let app_submenu = MenuItem::submenu(
-        "AdShield",
-        [
-            MenuItem::role(MenuRole::About),
+    let mut app_items = vec![MenuItem::role(MenuRole::About)];
+    if crate::state::has_packaged_updater() {
+        let update_ctrl = ctrl.clone();
+        app_items.push(
             MenuItem::new(lang.menu_check_updates())
                 .on_select(move || update_ctrl.check_for_updates(false)),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Hide),
-            MenuItem::role(MenuRole::HideOthers),
-            MenuItem::role(MenuRole::ShowAll),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Quit),
-        ],
-    );
+        );
+    }
+    app_items.extend([
+        MenuItem::separator(),
+        MenuItem::role(MenuRole::Hide),
+        MenuItem::role(MenuRole::HideOthers),
+        MenuItem::role(MenuRole::ShowAll),
+        MenuItem::separator(),
+        MenuItem::role(MenuRole::Quit),
+    ]);
+    let app_submenu = MenuItem::submenu("AdShield", app_items);
 
     let shield_submenu = MenuItem::submenu(
         lang.menu_shield(),
@@ -249,13 +308,19 @@ fn install_app_menu(
                 [
                     MenuItem::new(lang.block_mode_full(BlockMode::NullIp))
                         .checked(block_mode == BlockMode::NullIp)
-                        .on_select(move || mode_null.select_block_mode_from_shell(BlockMode::NullIp)),
+                        .on_select(move || {
+                            mode_null.select_block_mode_from_shell(BlockMode::NullIp)
+                        }),
                     MenuItem::new(lang.block_mode_full(BlockMode::NxDomain))
                         .checked(block_mode == BlockMode::NxDomain)
-                        .on_select(move || mode_nx.select_block_mode_from_shell(BlockMode::NxDomain)),
+                        .on_select(move || {
+                            mode_nx.select_block_mode_from_shell(BlockMode::NxDomain)
+                        }),
                     MenuItem::new(lang.block_mode_full(BlockMode::Refused))
                         .checked(block_mode == BlockMode::Refused)
-                        .on_select(move || mode_ref.select_block_mode_from_shell(BlockMode::Refused)),
+                        .on_select(move || {
+                            mode_ref.select_block_mode_from_shell(BlockMode::Refused)
+                        }),
                 ],
             ),
             MenuItem::separator(),
@@ -330,7 +395,6 @@ fn install_system_tray(
     let proxy_ctrl = ctrl.clone();
     let show_dash = ctrl.clone();
     let show_activity = ctrl.clone();
-    let update_ctrl = ctrl.clone();
 
     let tooltip = lang.fmt_tray_tooltip(active, blocked_queries);
 
@@ -340,6 +404,47 @@ fn install_system_tray(
         TRAY_SHIELD_PAUSED
     };
 
+    let mut tray_items = vec![
+        MenuItem::new(lang.tray_status_item(active))
+            .on_select(move || toggle_ctrl.toggle_protection_from_shell()),
+        MenuItem::separator(),
+        MenuItem::submenu(
+            lang.block_mode_title(),
+            [
+                MenuItem::new(lang.block_mode_full(BlockMode::NullIp))
+                    .checked(block_mode == BlockMode::NullIp)
+                    .on_select(move || mode_null.select_block_mode_from_shell(BlockMode::NullIp)),
+                MenuItem::new(lang.block_mode_full(BlockMode::NxDomain))
+                    .checked(block_mode == BlockMode::NxDomain)
+                    .on_select(move || mode_nx.select_block_mode_from_shell(BlockMode::NxDomain)),
+                MenuItem::new(lang.block_mode_full(BlockMode::Refused))
+                    .checked(block_mode == BlockMode::Refused)
+                    .on_select(move || mode_ref.select_block_mode_from_shell(BlockMode::Refused)),
+            ],
+        ),
+        MenuItem::new(lang.menu_toggle_proxy(proxy_running))
+            .on_select(move || proxy_ctrl.toggle_local_dns_proxy_from_shell()),
+        MenuItem::separator(),
+        MenuItem::new(lang.tray_open_dashboard()).on_select(move || {
+            show_dash.active_tab.set(AppTab::Protection);
+            show_dash.show_main_window();
+        }),
+        MenuItem::new(lang.tray_open_activity()).on_select(move || {
+            show_activity.active_tab.set(AppTab::Activity);
+            show_activity.show_main_window();
+        }),
+        MenuItem::separator(),
+    ];
+    if crate::state::has_packaged_updater() {
+        let update_ctrl = ctrl.clone();
+        tray_items.push(
+            MenuItem::new(lang.menu_check_updates())
+                .on_select(move || update_ctrl.check_for_updates(false)),
+        );
+        tray_items.push(MenuItem::separator());
+    }
+    tray_items.push(MenuItem::role(MenuRole::Quit));
+
     let click_ctrl = ctrl.clone();
     let tray = Tray::default()
         .icon(ImageSrc::svg_markup(tray_icon))
@@ -347,41 +452,7 @@ fn install_system_tray(
         .on_click(move |_| {
             click_ctrl.show_main_window();
         })
-        .menu([
-            MenuItem::new(lang.tray_status_item(active))
-                .on_select(move || toggle_ctrl.toggle_protection_from_shell()),
-            MenuItem::separator(),
-            MenuItem::submenu(
-                lang.block_mode_title(),
-                [
-                    MenuItem::new(lang.block_mode_full(BlockMode::NullIp))
-                        .checked(block_mode == BlockMode::NullIp)
-                        .on_select(move || mode_null.select_block_mode_from_shell(BlockMode::NullIp)),
-                    MenuItem::new(lang.block_mode_full(BlockMode::NxDomain))
-                        .checked(block_mode == BlockMode::NxDomain)
-                        .on_select(move || mode_nx.select_block_mode_from_shell(BlockMode::NxDomain)),
-                    MenuItem::new(lang.block_mode_full(BlockMode::Refused))
-                        .checked(block_mode == BlockMode::Refused)
-                        .on_select(move || mode_ref.select_block_mode_from_shell(BlockMode::Refused)),
-                ],
-            ),
-            MenuItem::new(lang.menu_toggle_proxy(proxy_running))
-                .on_select(move || proxy_ctrl.toggle_local_dns_proxy_from_shell()),
-            MenuItem::separator(),
-            MenuItem::new(lang.tray_open_dashboard()).on_select(move || {
-                show_dash.active_tab.set(AppTab::Protection);
-                show_dash.show_main_window();
-            }),
-            MenuItem::new(lang.tray_open_activity()).on_select(move || {
-                show_activity.active_tab.set(AppTab::Activity);
-                show_activity.show_main_window();
-            }),
-            MenuItem::separator(),
-            MenuItem::new(lang.menu_check_updates())
-                .on_select(move || update_ctrl.check_for_updates(false)),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Quit),
-        ]);
+        .menu(tray_items);
 
     set_tray(tray);
 }
@@ -389,7 +460,10 @@ fn install_system_tray(
 /// Sets the macOS Dock / LaunchServices display name when launched from an
 /// unbundled development binary (`nsh dev`, `nsh run`, `cargo run`) so the
 /// Dock shows `"AdShield"` instead of the raw executable filename.
-#[cfg(target_os = "macos")]
+///
+/// Strictly compiled ONLY in macOS debug builds so zero private LaunchServices
+/// SPI symbol strings exist in any release binary.
+#[cfg(all(target_os = "macos", debug_assertions))]
 fn set_macos_dock_name(name: &str) {
     use std::ffi::{CString, c_char, c_int, c_void};
 
@@ -439,8 +513,7 @@ fn set_macos_dock_name(name: &str) {
         let key_sym = dlsym(handle, c"_kLSDisplayNameKey".as_ptr()) as *const *const c_void;
 
         if !get_asn_sym.is_null() && !set_item_sym.is_null() && !key_sym.is_null() {
-            let get_asn: unsafe extern "C" fn() -> *const c_void =
-                std::mem::transmute(get_asn_sym);
+            let get_asn: unsafe extern "C" fn() -> *const c_void = std::mem::transmute(get_asn_sym);
             let set_item: unsafe extern "C" fn(
                 c_int,
                 *const c_void,
@@ -474,5 +547,58 @@ fn set_macos_dock_name(name: &str) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(all(target_os = "macos", debug_assertions)))]
 fn set_macos_dock_name(_name: &str) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_deep_link_action_without_leaking_queries_or_domains() {
+        assert_eq!(
+            sanitize_deep_link_action("adshield://check?domain=secret.example.test"),
+            "check"
+        );
+        assert_eq!(
+            sanitize_deep_link_action(
+                "adshield://add-list?name=Private&url=https://example.test/list.txt?token=abc"
+            ),
+            "add-list"
+        );
+        assert_eq!(sanitize_deep_link_action("adshield://pause"), "pause");
+        assert_eq!(
+            sanitize_deep_link_action("ADSHIELD://toggle/extra#frag"),
+            "toggle"
+        );
+        assert_eq!(
+            sanitize_deep_link_action("adshield://secret.domain.test"),
+            "<redacted>"
+        );
+        assert_eq!(
+            sanitize_deep_link_action("https://example.test/path?secret=1"),
+            "<redacted>"
+        );
+        assert_eq!(
+            sanitize_deep_link_action("adshield://?domain=a.test"),
+            "<empty>"
+        );
+        assert_eq!(
+            sanitize_deep_link_action(
+                "abp:subscribe?location=https%3A%2F%2Ffilters.example.test%2Flist.txt&title=Private"
+            ),
+            "abp:subscribe"
+        );
+        assert_eq!(
+            sanitize_deep_link_action(
+                "ABP://subscribe?location=https%3A%2F%2Ffilters.example.test%2Flist.txt"
+            ),
+            "abp:subscribe"
+        );
+        assert_eq!(
+            sanitize_deep_link_action("sdns://AgAAAAAAAAAAAA"),
+            "sdns"
+        );
+        assert_eq!(sanitize_deep_link_action("not-a-deep-link"), "<invalid>");
+    }
+}

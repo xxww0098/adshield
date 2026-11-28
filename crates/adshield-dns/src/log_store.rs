@@ -64,7 +64,7 @@ pub struct QueryLogEntry {
     pub outcome: QueryOutcome,
     /// Raw filter rule that matched, if any.
     pub matched_rule: Option<String>,
-    /// Source list ID (e.g. `"adguard-dns"`, `"user"`), if a rule matched.
+    /// Source list ID (e.g. `"custom-privacy"`, `"user"`), if a rule matched.
     pub list_id: Option<String>,
     /// Blocked CNAME target domain, when `outcome == QueryOutcome::CnameBlocked`.
     pub cname_target: Option<String>,
@@ -218,6 +218,31 @@ impl QueryLogStore {
         entry
     }
 
+    /// Updates only anonymous aggregate traffic counters without retaining any queried domain
+    /// names in memory (used when `ResolverConfig::query_logging_enabled` is `false`).
+    pub fn record_stats_only(&self, outcome: QueryOutcome, cached: bool) {
+        let mut inner = self.inner.lock();
+        inner.stats.total_queries += 1;
+        if cached {
+            inner.stats.cache_hits += 1;
+        }
+        match outcome {
+            QueryOutcome::Blocked => {
+                inner.stats.blocked_queries += 1;
+                inner.stats.estimated_bytes_saved += ESTIMATED_BYTES_PER_BLOCKED_REQUEST;
+            }
+            QueryOutcome::CnameBlocked => {
+                inner.stats.blocked_queries += 1;
+                inner.stats.cname_blocked += 1;
+                inner.stats.estimated_bytes_saved += ESTIMATED_BYTES_PER_BLOCKED_REQUEST;
+            }
+            QueryOutcome::Allowed => {
+                inner.stats.allowed_queries += 1;
+            }
+            QueryOutcome::Error => {}
+        }
+    }
+
     /// Returns a snapshot of recent query log entries, newest first.
     #[must_use]
     pub fn recent(&self, limit: usize) -> Vec<QueryLogEntry> {
@@ -278,11 +303,14 @@ impl QueryLogStore {
         }
     }
 
-    /// Clears stored query log entries and resets per-domain blocked counters & stats.
+    /// Clears stored query log entries, wipes per-domain blocked counters, releases backing buffers,
+    /// and resets aggregate stats.
     pub fn clear(&self) {
         let mut inner = self.inner.lock();
         inner.entries.clear();
+        inner.entries.shrink_to_fit();
         inner.blocked_domain_counts.clear();
+        inner.blocked_domain_counts.shrink_to_fit();
         inner.stats = TrafficStats::default();
     }
 }

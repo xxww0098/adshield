@@ -1,7 +1,7 @@
-//! Simplified FlClash-inspired Protection (Home) tab:
-//! 1. Hero `Status` card with unmistakable 10-lobe scalloped one-tap On/Off toggle
+//! Protection (Home) tab:
+//! 1. Hero `Status` card with 10-lobe scalloped one-tap On/Off toggle
 //! 2. `Shield activity` 2-column wave sparkline telemetry deck (Blocked + Data Saved)
-//! 3. `Auto protection` plain-language summary of active shields + quick link to Rules
+//! 3. `Auto protection` plain-language summary of active privacy shields + quick link to Rules
 //! 4. Collapsible `Rule test & diagnostics` disclosure drawer (collapsed by default)
 
 use nsh_base::button;
@@ -62,7 +62,11 @@ pub fn protection_screen(ctrl: AppController) -> impl IntoElement {
                             .items_stretch()
                             .gap(px(Space::SECTION))
                             .child(hero_status_card(bento_ctrl.clone()).flex_1().min_w(px(0.0)))
-                            .child(activity_wave_card(bento_ctrl.clone()).flex_1().min_w(px(0.0))),
+                            .child(
+                                activity_wave_card(bento_ctrl.clone())
+                                    .flex_1()
+                                    .min_w(px(0.0)),
+                            ),
                     )
                     .child(
                         // Row 2: Active shields summary + compact recent activity feed (equal height).
@@ -192,7 +196,10 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
                                             .child(
                                                 text(move || {
                                                     let e = entry_sig.get();
-                                                    format!("{} · {} µs", e.record_type, e.latency_us)
+                                                    format!(
+                                                        "{} · {} µs",
+                                                        e.record_type, e.latency_us
+                                                    )
                                                 })
                                                 .text_size(px(11.0))
                                                 .tabular_nums()
@@ -218,7 +225,7 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
         )
 }
 
-/// Signature FlClash `Status` card with clear plain-language copy and 10-lobe scalloped one-tap switch.
+/// Hero `Status` card with clear plain-language copy and 10-lobe scalloped one-tap switch.
 fn hero_status_card(ctrl: AppController) -> View {
     let toggle_ctrl = ctrl.clone();
     let retry_vpn = ctrl.clone();
@@ -395,7 +402,13 @@ fn hero_status_card(ctrl: AppController) -> View {
                 .child(
                     // Right tinted organic accent bay holding the 10-lobe scalloped On/Off switch + action label.
                     view()
-                        .w(move || if is_wide_layout() { px(118.0) } else { px(98.0) })
+                        .w(move || {
+                            if is_wide_layout() {
+                                px(118.0)
+                            } else {
+                                px(98.0)
+                            }
+                        })
                         .flex_shrink_0()
                         .overflow_hidden()
                         .bg(move || {
@@ -500,19 +513,21 @@ fn hero_status_card(ctrl: AppController) -> View {
                                 ),
                         )
                         .child(
-                            text(move || language.get().resolve().hero_toggle_action(enabled.get()))
-                                .truncate()
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || {
-                                    if enabled.get() {
-                                        accent.get().tokens().primary
-                                    } else {
-                                        Palette::TEXT_SECONDARY
-                                    }
-                                })
-                                .transition_colors()
-                                .duration(DURATION_STATE_MS),
+                            text(move || {
+                                language.get().resolve().hero_toggle_action(enabled.get())
+                            })
+                            .truncate()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || {
+                                if enabled.get() {
+                                    accent.get().tokens().primary
+                                } else {
+                                    Palette::TEXT_SECONDARY
+                                }
+                            })
+                            .transition_colors()
+                            .duration(DURATION_STATE_MS),
                         ),
                 ),
         )
@@ -552,7 +567,7 @@ fn hero_status_card(ctrl: AppController) -> View {
         ))
 }
 
-/// FlClash `Shield activity` 2-subcard telemetry card with subtle wave curves.
+/// `Shield activity` 2-subcard telemetry card with subtle wave curves.
 fn activity_wave_card(ctrl: AppController) -> View {
     let traffic = ctrl.traffic_stats;
     let accent = ctrl.accent;
@@ -711,46 +726,33 @@ fn activity_wave_card(ctrl: AppController) -> View {
         )
 }
 
-/// Calm, jargon-free overview of out-of-the-box active protection pillars with a shortcut to Rules.
+/// Truthful live overview of encrypted DNS, user-configured HTTPS/local filter sources,
+/// and custom rules — with an explicit CTA to add a rule URL when 0 filter rules are active.
 fn protection_overview_card(ctrl: AppController) -> View {
     let accent = ctrl.accent;
     let language = ctrl.language;
     let enabled = ctrl.protection_enabled;
+    let cname_enabled = ctrl.cname_uncloaking;
     let subs = ctrl.subscriptions;
+    let user_rules = ctrl.user_rules;
+    let engine_stats = ctrl.engine_stats;
     let platform_os = ctrl.platform.os;
     let is_desktop = ctrl.platform.is_desktop;
     let sys_proxy_addr = ctrl.system_proxy_addr;
     let sys_proxy_active = ctrl.system_proxy_active;
     let chained_upstream = ctrl.chained_upstream_proxy;
     let jump_ctrl = ctrl.clone();
+    let cta_ctrl = ctrl;
 
-    let ads_active = move || {
-        enabled.get()
-            && subs.get().iter().any(|r| {
-                r.enabled
-                    && matches!(
-                        r.id.as_str(),
-                        "adguard-dns" | "anti-ad-cn" | "stevenblack-hosts"
-                    )
-            })
-    };
-    let video_active = move || {
+    let dns_engine_active = move || enabled.get() && cname_enabled.get();
+    let url_sources_active = move || {
         enabled.get()
             && subs
                 .get()
                 .iter()
-                .any(|r| r.enabled && r.id == "video-ads-shield")
+                .any(|r| r.enabled && (r.rule_count > 0 || r.synced_live))
     };
-    let privacy_active = move || {
-        enabled.get()
-            && subs.get().iter().any(|r| {
-                r.enabled
-                    && matches!(
-                        r.id.as_str(),
-                        "oisd-small" | "cname-trackers" | "malware-shield" | "social-trackers"
-                    )
-            })
-    };
+    let custom_rules_active = move || enabled.get() && !user_rules.get().is_empty();
 
     card()
         .gap_3()
@@ -801,32 +803,118 @@ fn protection_overview_card(ctrl: AppController) -> View {
                         .text_size(px(12.0))
                         .text_color(Palette::TEXT_SECONDARY),
                     ),
-                ),
+                )
+                .child(when(
+                    move || {
+                        let s = engine_stats.get();
+                        s.total_dns_rules() == 0 && s.http_path_rules == 0 && s.cosmetic_rules == 0
+                    },
+                    move || {
+                        let jump_add = cta_ctrl.clone();
+                        view()
+                            .test_id("no-rules-cta-banner")
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .flex_wrap()
+                            .gap_2()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(14.0))
+                            .border_curve(BorderCurve::Continuous)
+                            .bg(move || accent.get().tokens().soft)
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .min_w(px(170.0))
+                                    .gap_1()
+                                    .child(
+                                        text(move || {
+                                            language.get().resolve().protection_no_rules_title()
+                                        })
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(move || accent.get().tokens().primary),
+                                    )
+                                    .child(
+                                        text(move || {
+                                            language.get().resolve().protection_no_rules_desc()
+                                        })
+                                        .text_size(px(11.0))
+                                        .text_color(Palette::TEXT_SECONDARY),
+                                    ),
+                            )
+                            .child(action_button(
+                                move || {
+                                    SharedString::from(
+                                        language.get().resolve().btn_add_rule_source(),
+                                    )
+                                },
+                                "Add Rule Source URL",
+                                true,
+                                accent,
+                                move || {
+                                    jump_add.filter_subtab.set(FilterSubTab::Subscriptions);
+                                    jump_add.active_tab.set(AppTab::Filters);
+                                },
+                            ))
+                    },
+                )),
         )
         .child(
             view()
                 .gap_1()
                 .child(shield_pillar_row(
-                    move || SharedString::from(language.get().resolve().shield_pillar_ads()),
-                    language,
-                    ads_active,
+                    move || {
+                        SharedString::from(language.get().resolve().shield_pillar_encrypted_dns())
+                    },
+                    move || {
+                        SharedString::from(
+                            language.get().resolve().status_pill(dns_engine_active()),
+                        )
+                    },
+                    dns_engine_active,
                 ))
                 .child(shield_pillar_row(
-                    move || SharedString::from(language.get().resolve().shield_pillar_video()),
-                    language,
-                    video_active,
+                    move || {
+                        SharedString::from(language.get().resolve().shield_pillar_url_sources())
+                    },
+                    move || {
+                        let list = subs.get();
+                        let synced = list
+                            .iter()
+                            .filter(|r| r.enabled && r.rule_count > 0)
+                            .count();
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .fmt_pillar_sources_badge(synced, list.len()),
+                        )
+                    },
+                    url_sources_active,
                 ))
                 .child(shield_pillar_row(
-                    move || SharedString::from(language.get().resolve().shield_pillar_privacy()),
-                    language,
-                    privacy_active,
+                    move || {
+                        SharedString::from(language.get().resolve().shield_pillar_custom_rules())
+                    },
+                    move || {
+                        let count = user_rules.get().len();
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .fmt_pillar_custom_rules_badge(count),
+                        )
+                    },
+                    custom_rules_active,
                 )),
         )
 }
 
 fn shield_pillar_row(
     label: impl IntoReactive<SharedString>,
-    language: Signal<crate::i18n::AppLanguage>,
+    status_badge: impl IntoReactive<SharedString>,
     active: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     view()
@@ -879,7 +967,7 @@ fn shield_pillar_row(
                 ),
         )
         .child(badge(
-            move || SharedString::from(language.get().resolve().status_pill(active())),
+            status_badge,
             move || {
                 if active() {
                     Palette::ALLOWED
@@ -891,7 +979,7 @@ fn shield_pillar_row(
         ))
 }
 
-/// FlClash-inspired Mobile Silent Background & Lock-Screen ("负屏显示") Guided Setup card.
+/// Mobile Silent Background & Optional Status Notification Guided Setup card.
 ///
 /// Shown only on iOS and Android while un-dismissed (always reopenable from Settings) and
 /// positioned below `protection_overview_card` so the top Hero & Activity cards never shift.
@@ -916,19 +1004,24 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
     let show_status = ctrl.show_status_notification;
     let silent_bg = ctrl.background_silent_mode;
     let battery_ok = ctrl.battery_unrestricted;
+    let battery_confirmed = ctrl.battery_unrestricted_confirmed;
+    let battery_visited = ctrl.battery_setup_visited;
     let private_dns = ctrl.private_dns_host;
 
     let hide_ctrl = ctrl.clone();
     let notif_ctrl = ctrl.clone();
     let battery_ctrl = ctrl.clone();
+    let battery_confirm_ctrl = ctrl.clone();
     let net_ctrl = ctrl.clone();
     let ios_export_ctrl = ctrl.clone();
     let settings_ctrl = ctrl.clone();
 
+    let battery_ready = move || battery_ok.get() == Some(true) || battery_confirmed.get();
+
     let is_ready = move || {
         let notif_ready = notif_perm.get() == NotificationPermission::Granted && show_status.get();
         if is_android {
-            notif_ready && battery_ok.get() == Some(true) && private_dns.get().is_none()
+            notif_ready && battery_ready() && private_dns.get().is_none()
         } else {
             notif_ready && silent_bg.get()
         }
@@ -996,20 +1089,21 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
             move || {
                 let dns_ctrl = net_ctrl.clone();
                 mobile_guide_step_row(
-                    move || SharedString::from(language.get().resolve().android_private_dns_title()),
+                    move || {
+                        SharedString::from(language.get().resolve().android_private_dns_title())
+                    },
                     move || {
                         let host = private_dns.get().unwrap_or_default();
                         SharedString::from(
-                            language
-                                .get()
-                                .resolve()
-                                .fmt_android_private_dns_desc(&host),
+                            language.get().resolve().fmt_android_private_dns_desc(&host),
                         )
                     },
                     move || SharedString::from(language.get().resolve().mobile_bg_badge_pending()),
                     || false,
                     || true,
-                    move || SharedString::from(language.get().resolve().btn_open_network_settings()),
+                    move || {
+                        SharedString::from(language.get().resolve().btn_open_network_settings())
+                    },
                     "Open Android Network Settings",
                     accent,
                     move || dns_ctrl.open_android_network_settings(),
@@ -1058,24 +1152,63 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
             move || is_android,
             move || {
                 let bat_ctrl = battery_ctrl.clone();
+                let confirm_ctrl = battery_confirm_ctrl.clone();
                 mobile_guide_step_row(
-                    move || SharedString::from(language.get().resolve().mobile_step_battery_title()),
+                    move || {
+                        SharedString::from(language.get().resolve().mobile_step_battery_title())
+                    },
                     move || SharedString::from(language.get().resolve().mobile_step_battery_desc()),
                     move || {
                         let lang = language.get().resolve();
                         SharedString::from(if battery_ok.get() == Some(true) {
                             lang.mobile_bg_badge_granted()
+                        } else if battery_confirmed.get() {
+                            lang.mobile_bg_badge_confirmed()
                         } else {
                             lang.mobile_bg_badge_setup()
                         })
                     },
-                    move || battery_ok.get() == Some(true),
+                    battery_ready,
                     || false,
                     move || SharedString::from(language.get().resolve().btn_go_configure()),
                     "Configure Battery Whitelist",
                     accent,
                     move || bat_ctrl.request_android_battery_whitelist(),
                 )
+                .child(when(
+                    move || !battery_ready() && battery_visited.get(),
+                    move || {
+                        let confirm_ctrl = confirm_ctrl.clone();
+                        view()
+                            .test_id("android-battery-oem-confirm-row")
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .flex_wrap()
+                            .gap_2()
+                            .pt_1()
+                            .child(
+                                view().flex_1().min_w(px(140.0)).child(
+                                    text(move || {
+                                        language.get().resolve().mobile_battery_oem_confirm_prompt()
+                                    })
+                                    .text_size(px(11.0))
+                                    .text_color(Palette::TEXT_SECONDARY),
+                                ),
+                            )
+                            .child(action_button(
+                                move || {
+                                    SharedString::from(
+                                        language.get().resolve().btn_confirm_battery_unrestricted(),
+                                    )
+                                },
+                                "Confirm Battery Unrestricted",
+                                true,
+                                accent,
+                                move || confirm_ctrl.confirm_android_battery_unrestricted(),
+                            ))
+                    },
+                ))
             },
         ))
         // Step 2 (iOS): System-level silent encrypted DNS profile + Safari Blocker
@@ -1143,7 +1276,7 @@ fn mobile_guide_step_row(
     cta_a11y: &'static str,
     accent: Signal<crate::state::ThemeAccent>,
     on_press: impl Fn() + 'static,
-) -> impl IntoElement {
+) -> View {
     tone_tile()
         .gap_2()
         .child(
@@ -1212,17 +1345,11 @@ fn mobile_guide_step_row(
                             .text_color(Palette::TEXT_MUTED),
                     ),
                 )
-                .child(action_button(
-                    cta_label,
-                    cta_a11y,
-                    false,
-                    accent,
-                    on_press,
-                )),
+                .child(action_button(cta_label, cta_a11y, false, accent, on_press)),
         )
 }
 
-/// Progressive-disclosure wrapper hiding developer domain/video diagnostics until requested.
+/// Progressive-disclosure wrapper hiding domain rule diagnostics until requested.
 fn diagnostics_disclosure(ctrl: AppController) -> impl IntoElement {
     let show = ctrl.show_diagnostics;
     let language = ctrl.language;
@@ -1252,42 +1379,24 @@ fn diagnostics_disclosure(ctrl: AppController) -> impl IntoElement {
         ))
 }
 
-/// Compact FlClash recessed domain lookup card with quick chips, built-in video shield
-/// real interception test, and instant verdict.
+/// Compact recessed domain lookup card with RFC-2606 example chips and instant verdict.
 fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
     let submit_ctrl = ctrl.clone();
     let check_ctrl = ctrl.clone();
-    let audit_ctrl = ctrl.clone();
     let chip1 = ctrl.clone();
     let chip2 = ctrl.clone();
     let chip3 = ctrl.clone();
     let chip4 = ctrl.clone();
     let enabled = ctrl.protection_enabled;
     let last_inspection = ctrl.last_inspection;
-    let video_audit = ctrl.video_audit_report;
     let accent = ctrl.accent;
     let language = ctrl.language;
 
     card()
         .gap_3()
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap_2()
-                .child(card_header(ICON_SEARCH, move || {
-                    SharedString::from(language.get().resolve().rule_inspector_title())
-                }))
-                .child(action_button(
-                    move || SharedString::from(language.get().resolve().btn_video_shield_test()),
-                    "Run Video Shield Test",
-                    false,
-                    accent,
-                    move || audit_ctrl.run_video_shield_test(),
-                )),
-        )
+        .child(card_header(ICON_SEARCH, move || {
+            SharedString::from(language.get().resolve().rule_inspector_title())
+        }))
         .child(
             view()
                 .gap_1()
@@ -1323,14 +1432,14 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                 .flex_row()
                 .flex_wrap()
                 .gap_2()
-                .child(quick_chip("ads.google.com", move || {
-                    chip1.inspect_domain_text("ads.google.com");
+                .child(quick_chip("tracker-test.example.invalid", move || {
+                    chip1.inspect_domain_text("tracker-test.example.invalid");
                 }))
-                .child(quick_chip("pangle-global.com", move || {
-                    chip2.inspect_domain_text("pangle-global.com");
+                .child(quick_chip("cname-tracker.example.invalid", move || {
+                    chip2.inspect_domain_text("cname-tracker.example.invalid");
                 }))
-                .child(quick_chip("p3-ad-sign.byteimg.com", move || {
-                    chip3.inspect_domain_text("p3-ad-sign.byteimg.com");
+                .child(quick_chip("threat-test.example.invalid", move || {
+                    chip3.inspect_domain_text("threat-test.example.invalid");
                 }))
                 .child(quick_chip("example.com", move || {
                     chip4.inspect_domain_text("example.com");
@@ -1424,130 +1533,6 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                                 .tabular_nums()
                                 .text_color(Palette::TEXT_SECONDARY),
                             ),
-                    )
-            },
-        ))
-        .child(when(
-            move || video_audit.get().is_some(),
-            move || {
-                let (enter_op, enter_ty) = reveal_on_mount(8.0, 200.0);
-                let (upd_scale, upd_op) = pulse_on_change(move || {
-                    video_audit.get().map(|r| {
-                        (
-                            r.platforms_passed,
-                            r.total_ads_blocked,
-                            r.total_playback_allowed,
-                        )
-                    })
-                });
-                view()
-                    .bind_opacity(&enter_op)
-                    .bind_translate_y(&enter_ty)
-                    .child(
-                        tone_tile()
-                            .gap_2()
-                            .bg(move || {
-                                if video_audit.get().is_some_and(|r| r.all_passed()) {
-                                    Palette::ALLOWED_SOFT
-                                } else {
-                                    Palette::AMBER_SOFT
-                                }
-                            })
-                            .transition_colors()
-                            .duration(DURATION_STATE_MS)
-                            .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                            .bind_scale(&upd_scale)
-                            .bind_opacity(&upd_op)
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .child(
-                                        view().flex_1().min_w(px(0.0)).child(
-                                            text(move || {
-                                                SharedString::from(
-                                                    language.get().resolve().video_audit_title(),
-                                                )
-                                            })
-                                            .text_size(px(13.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(Palette::TEXT_PRIMARY),
-                                        ),
-                                    )
-                                    .child(badge(
-                                        move || {
-                                            video_audit.get().map_or_else(
-                                                || SharedString::from("—"),
-                                                |r| {
-                                                    SharedString::from(format!(
-                                                        "{}/{}",
-                                                        r.platforms_passed,
-                                                        r.platforms.len()
-                                                    ))
-                                                },
-                                            )
-                                        },
-                                        move || {
-                                            if video_audit.get().is_some_and(|r| r.all_passed()) {
-                                                Palette::ALLOWED
-                                            } else {
-                                                Palette::AMBER
-                                            }
-                                        },
-                                        Palette::CARD,
-                                    )),
-                            )
-                            .child(
-                                text(move || {
-                                    let lang = language.get().resolve();
-                                    video_audit.get().map_or_else(String::new, |r| {
-                                        lang.fmt_video_audit_summary(
-                                            r.platforms_passed,
-                                            r.platforms.len(),
-                                            r.total_ads_blocked,
-                                            r.total_ads,
-                                            r.total_playback_allowed,
-                                            r.total_playback,
-                                        )
-                                    })
-                                })
-                                .text_size(px(11.0))
-                                .tabular_nums()
-                                .text_color(Palette::TEXT_SECONDARY),
-                            )
-                            .child(view().flex_row().flex_wrap().gap_1().child(each(
-                                move || video_audit.get().map_or_else(Vec::new, |r| r.platforms),
-                                |p: &adshield_filter::VideoPlatformReport| p.platform_id.clone(),
-                                move |plat_sig, _| {
-                                    badge(
-                                        move || {
-                                            let p = plat_sig.get();
-                                            let lang = language.get().resolve();
-                                            let name = lang.video_platform_name(
-                                                &p.platform_id,
-                                                &p.platform_name,
-                                            );
-                                            SharedString::from(lang.fmt_video_audit_badge(
-                                                name,
-                                                p.ads_blocked,
-                                                p.ads_total,
-                                                p.playback_allowed,
-                                                p.playback_total,
-                                            ))
-                                        },
-                                        move || {
-                                            if plat_sig.get().passed {
-                                                Palette::ALLOWED
-                                            } else {
-                                                Palette::BLOCKED
-                                            }
-                                        },
-                                        Palette::CARD,
-                                    )
-                                },
-                            ))),
                     )
             },
         ))

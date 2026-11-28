@@ -5,9 +5,13 @@ All notable changes to **AdShield** are documented in this file.
 ## [v0.0.2] - 2026-11-27
 
 ### Added
-- **Embedded Non-Root Android DNS VPN Service**: Packaged `AdShieldVpnService` directly into the Android APK (`nsh.json` `android.libraries` + `android.application`) with an in-process JNI bridge (`src/mobile_platform.rs`) sharing the live `DnsResolver`, rules, counters, and Activity query log.
-- **Mobile Silent Background Keep-Alive & Lock-Screen Live Status ("负屏显示")**: Added persistent silent notification-shade / lock-screen protection status, Android Private DNS detection, battery-optimization whitelist prompts, OEM keep-alive guidance, and iOS VPN On-Demand + passive notification sync (`AdShieldHostBridge.swift` & `PacketTunnelProvider.swift`).
-- **Mainland China DNS & Video Ad Shield Enhancements**: Fresh `zh-CN` installs now default to **AliDNS DoH**, added **DNSPod DoH (`doh.pub`)** as a built-in encrypted upstream preset, and expanded Hongguo / Pangle / ByteDance HTTPDNS ad-blocking rules without affecting video playback.
+- **Embedded Non-Root Android Encrypted DNS VPN Service**: Packaged `AdShieldVpnService` directly into the Android APK (`nsh.json` `android.libraries` + `android.application`) with an in-process JNI bridge (`src/mobile_platform.rs`) sharing the live `DnsResolver`, rules, counters, and optional in-memory Activity log.
+- **Privacy, Legal & App Store Compliance Hardening**:
+  - Added Apple `PrivacyInfo.xcprivacy` privacy manifests for the main app, `PacketTunnelExtension`, and `SafariContentBlocker`, plus compliant extension `Info.plist` files and `ITSAppUsesNonExemptEncryption = false`.
+  - Hardened iOS App Group storage with `isExcludedFromBackup = true` and `NSFileProtectionCompleteUntilFirstUserAuthentication`, disabled in-RAM query logging inside headless mobile tunnel extensions, added `vpn.clearData` / `ACTION_CLEAR_DATA` local wipe paths, disabled Android Auto Backup (`android:allowBackup="false"`), and switched Android foreground notifications to `VISIBILITY_SECRET` without lock-screen controls.
+  - Switched to a pure **BYOL (Bring Your Own List)** architecture with **zero built-in blocklist rules** bundled in the binary: elevated the HTTPS URL source form with optional auto-derived names and automatic sync-on-add, retained local file imports (`local://<filename>`) and custom rules, and added `NOTICE` and `THIRD_PARTY_LICENSES.md` attribution files (plus an in-app Open-Source Notices modal).
+  - Kept Smart GitHub mirror acceleration (`Smart` / `jsDelivr` / `GHProxy` / `Custom` / `Direct`, including `ghfast.top`, `gh-proxy.com`, and `ghproxy.net`) for public GitHub filter URLs while strictly enforcing `https://`-only custom mirrors, host-only redacted logs, and Direct-HTTPS bypass for URLs with `?` query params, `@` userinfo, or `gist.github*`.
+  - Removed GitHub auto-updater configuration from mobile/App Store manifests and excluded iOS external binary links from release manifests.
 - **Windows Native Installer**: Release workflow now ships `AdShield-<version>-windows-x86_64-setup.exe` alongside the portable `.zip` archive.
 
 ### Changed & Improved
@@ -18,9 +22,8 @@ All notable changes to **AdShield** are documented in this file.
 ## [v0.0.1] - 2026-11-27
 
 ### Highlights
-- **Zero-Certificate Desktop Protection**: Local HTTP / HTTPS `CONNECT` / SOCKS5 filtering proxy (`:17890`) with automatic Clash/FlClash/Surge upstream chaining + Local UDP DNS proxy (`:5353`).
-- **Multi-Syntax Filter Engine & CNAME Uncloaking**: AdGuard DNS, uBlock Origin, Hosts, OISD, Regex & Shadowrocket syntax compiled into a compact reversed-label trie.
-- **Video & Short-Drama Ad Shield**: Offline-ready starter rules audited across 11 video platforms (YouTube, TikTok, Twitch, Bilibili, Douyin, Hongguo, Kuaishou, Tencent Video, iQIYI, Youku, MangoTV).
-- **Smart GitHub Subscription Acceleration**: Multi-CDN (`jsDelivr`) and reverse-proxy mirror failover with `SmartChannelRanker`.
-- **Built-in GitHub Releases Auto-Update**: Packaged apps automatically check `releases/latest/download/latest.json` with SHA-256 verification and one-click Install & Relaunch on desktop.
+- **Zero-Certificate Desktop Protection**: Local HTTP / HTTPS `CONNECT` / SOCKS5 filtering proxy (`:17890`) with fail-closed local HTTP upstream proxy chaining + Local UDP DNS proxy (`:5353`).
+- **Multi-Syntax Filter Engine & CNAME Uncloaking**: Standard DNS blocklists, `/etc/hosts`, wildcards, Regex & domain ruleset syntax compiled into a compact reversed-label trie with CNAME chain uncloaking and 4-tier Safari Content Blocker export.
+- **Encrypted DNS Upstreams**: Pure-Rust `rustls` DoH (RFC 8484) and DoT (RFC 7858) resolution with dual-stack bootstrap IPs.
+- **BYOL HTTPS Subscription Sync & GitHub Acceleration**: User-managed `https://` filter list synchronization with Smart GitHub mirror failover (`ghfast.top`, `gh-proxy.com`, `ghproxy.net`, `jsDelivr`, custom HTTPS mirror, and direct fallback) and strict Direct-HTTPS handling for private URLs.
 - **5-Language Native UI**: English, 简体中文, 繁體中文, 日本語, 한국어.

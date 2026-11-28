@@ -15,8 +15,8 @@ use crate::{
     trie::DomainTrie,
 };
 
-/// Returns `true` when `origin` belongs to a built-in foundational core preset
-/// (`FilterPreset::retains_bundled_core()`, such as `video-ads-shield` or `cname-trackers`).
+/// Returns `true` when `origin` belongs to a preset flagged with `retains_bundled_core()`
+/// (always `false` in pure BYOL mode where zero built-in blocklists are bundled).
 pub(crate) fn is_core_preset_origin(origin: &RuleOrigin) -> bool {
     matches!(
         origin,
@@ -937,7 +937,7 @@ impl FilterEngineBuilder {
     }
 }
 
-/// Immutable, thread-safe ad-blocking filter engine.
+/// Immutable, thread-safe DNS and URL privacy-filtering engine.
 #[derive(Debug, Clone)]
 pub struct FilterEngine {
     trie: DomainTrie<StoredRule>,
@@ -978,9 +978,11 @@ impl FilterEngine {
         }
     }
 
-    /// Compiles all default-enabled built-in offline presets (including the Video & Short-Drama
-    /// Ad Shield, AdGuard DNS, Anti-AD CN, OISD Small, StevenBlack, and CNAME Trackers) so
-    /// foundational ad protection works immediately with zero network access.
+    /// Compiles all default-enabled built-in presets.
+    ///
+    /// Because AdShield ships zero bundled blocklist rules (`BUILTIN_PRESETS` is empty), this
+    /// returns an empty [`FilterEngine`] until user-provided HTTPS subscription lists, local rule
+    /// files, or custom rules are loaded.
     #[must_use]
     pub fn with_builtin_defaults() -> Self {
         let mut builder = FilterEngineBuilder::new();
@@ -1002,14 +1004,14 @@ impl FilterEngine {
     }
 
     /// Evaluates an HTTP/HTTPS URL (or bare `host/path`) against BOTH DNS domain rules and
-    /// path-scoped HTTP rules (`||youtube.com/api/stats/ads`, `||snssdk.com/api/ad/`, etc.).
+    /// path-scoped HTTP rules (`||cdn.example.test/telemetry/beacon.js`, etc.).
     ///
     /// Returns `None` if `raw_url` is malformed or uses an unsupported scheme/port.
     ///
     /// Path-scoped subscription rules take precedence over non-`$important` domain-wide
-    /// subscription rules (so a DNS playback-safety allowlist such as `@@||reading.snssdk.com^`
-    /// still allows path-level blocking of `||snssdk.com/api/ad/`), while user-defined rules
-    /// and `$important` modifiers continue to override according to AdGuard priority tiers.
+    /// subscription rules (so a DNS allowlist such as `@@||app.example.test^` still permits
+    /// path-level blocking of `||app.example.test/telemetry/`), while user-defined rules
+    /// and `$important` modifiers continue to override according to the engine's priority tiers.
     #[must_use]
     pub fn try_evaluate_url(&self, raw_url: &str) -> Option<Decision> {
         let (host, path_and_query, normalized_url) = parse_url_parts(raw_url)?;
@@ -1110,7 +1112,7 @@ impl FilterEngine {
         self.stats
     }
 
-    /// Returns all active DNS rules retained for export (Safari Content Blocker, Shadowrocket).
+    /// Returns all active DNS rules retained for export (Safari Content Blocker).
     #[must_use]
     pub fn active_dns_rules(&self) -> &[ParsedRule] {
         &self.exported_rules

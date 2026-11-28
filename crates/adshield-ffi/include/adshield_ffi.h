@@ -31,10 +31,15 @@ typedef struct AdShieldEngineHandle AdShieldEngineHandle;
 /**
  * Creates a new AdShield engine.
  * `config_json` may be NULL for defaults, or a UTF-8 JSON object:
- * `{"protection_enabled":true,"block_mode":"NullIp","cname_uncloaking":true,"cache_enabled":true,"upstream_id":"cloudflare-doh","preload_defaults":true,"retain_export_metadata":true}`.
+ * `{"protection_enabled":true,"block_mode":"NullIp","cname_uncloaking":true,"cache_enabled":true,"query_logging_enabled":false,"upstream_id":"cloudflare-doh","retain_export_metadata":true}`.
+ *
+ * The engine starts with 0 built-in filter rules (pure BYOL mode) so encrypted DNS forwarding
+ * works cleanly immediately; load user-synced subscription lists and custom rules via
+ * `adshield_engine_reload_from_dir`, `adshield_engine_load_rules`, or `adshield_engine_set_user_rules`.
  *
  * Tunnel extensions (iOS `NEPacketTunnelProvider`, Android `VpnService`) should pass
- * `"retain_export_metadata":false` to minimize RAM usage under iOS's 15 MiB ceiling.
+ * `"retain_export_metadata":false` (which also defaults `"query_logging_enabled"` to `false`
+ * so headless tunnels never buffer queried domains in RAM) to stay well under iOS's 15 MiB ceiling.
  *
  * Returns NULL on failure. Free with `adshield_engine_free`.
  */
@@ -82,14 +87,15 @@ int32_t adshield_engine_set_user_rules(
 
 /**
  * Updates resolver settings (`protection_enabled`, `block_mode`, `cname_uncloaking`,
- * `cache_enabled`, `upstream_id`) live from a UTF-8 JSON object without restarting the tunnel.
+ * `cache_enabled`, `query_logging_enabled`, `upstream_id`) live from a UTF-8 JSON object
+ * without restarting the tunnel.
  */
 int32_t adshield_engine_update_config(
     AdShieldEngineHandle *handle,
     const char *config_json
 );
 
-/** Enables (`enabled != 0`) or pauses (`enabled == 0`) ad-blocking protection. */
+/** Enables (`enabled != 0`) or pauses (`enabled == 0`) DNS privacy-filtering protection. */
 int32_t adshield_engine_set_protection_enabled(
     AdShieldEngineHandle *handle,
     uint8_t enabled

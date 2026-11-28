@@ -50,12 +50,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             )
         } ?? false
 
-        // Disable export metadata retention inside the tunnel extension to stay comfortably
-        // within iOS's strict 15 MiB memory ceiling, and avoid preloading disabled defaults
-        // when the host app has already written `active-lists.json`.
+        // Disable export metadata retention and in-memory query logging inside the headless
+        // tunnel extension to stay comfortably within iOS's strict 15 MiB memory ceiling and
+        // never buffer queried domains in RAM.
         let initConfigJson = hasManifest
-            ? #"{"preload_defaults":false,"retain_export_metadata":false}"#
-            : #"{"preload_defaults":true,"retain_export_metadata":false}"#
+            ? #"{"preload_defaults":false,"retain_export_metadata":false,"query_logging_enabled":false}"#
+            : #"{"preload_defaults":true,"retain_export_metadata":false,"query_logging_enabled":false}"#
 
         let handle: OpaquePointer? = initConfigJson.withCString { cstr in
             adshield_engine_new(cstr)
@@ -330,14 +330,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func shouldShowStatusNotification(in dir: URL?) -> Bool {
-        guard let dir else { return true }
+        guard let dir else { return false }
         let configURL = dir.appendingPathComponent("resolver-config.json")
         guard let data = try? Data(contentsOf: configURL),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
-            return true
+            return false
         }
-        return (obj["show_status_notification"] as? Bool) ?? true
+        return (obj["show_status_notification"] as? Bool) ?? false
     }
 
     private func syncSilentStatusNotification(in dir: URL?) {
@@ -353,7 +353,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
             let content = UNMutableNotificationContent()
             content.title = "AdShield"
-            content.body = "Local on-device DNS ad blocking is running silently"
+            content.body = "Local encrypted DNS privacy protection is active."
             content.sound = nil
             if #available(iOS 15.0, *) {
                 content.interruptionLevel = .passive

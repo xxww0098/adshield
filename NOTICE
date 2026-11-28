@@ -1,0 +1,73 @@
+AdShield
+Copyright 2026 AdShield Contributors
+
+This product includes software developed by the AdShield Contributors,
+licensed under the Apache License, Version 2.0 (see LICENSE).
+
+================================================================================
+THIRD-PARTY COMPONENT NOTICES
+================================================================================
+
+This distribution incorporates third-party open-source Rust crates.
+A complete crate-by-crate license inventory and full license texts are
+provided in THIRD_PARTY_LICENSES.md.
+
+1. Native Shell (NSH) crates (nsh-*): Licensed under Apache-2.0.
+
+2. *ring* (Apache-2.0 AND ISC):
+   Includes code under the ISC license (Copyright 2015-2025 Brian Smith)
+   and code derived from BoringSSL under the Apache License, Version 2.0.
+
+3. rustls / rustls-webpki / untrusted (Apache-2.0 / MIT / ISC):
+   Includes components licensed under the ISC License.
+
+4. webpki-roots (CDLA-Permissive-2.0):
+   Root certificate bundle derived from Mozilla's NSS trust store,
+   licensed under the Community Data License Agreement - Permissive - Version 2.0.
+
+5. ICU4X / Unicode crates (icu_*, litemap, potential_utf, tinystr, writeable,
+   yoke, zerofrom, zerotrie, zerovec, unicode-ident, unicode-properties):
+   Licensed under Unicode-3.0 (see THIRD_PARTY_LICENSES.md for the full
+   Unicode License v3 text and copyright notice).
+
+6. BSD-licensed crates (alloc-no-stdlib, arrayref, brotli-decompressor,
+   curve25519-dalek, ed25519-dalek, encoding_rs, subtle, tiny-skia,
+   tiny-skia-path, zstd, zstd-safe, zstd-sys):
+   Licensed under BSD-2-Clause / BSD-3-Clause terms (reproduced in
+   THIRD_PARTY_LICENSES.md).
+
+7. Zlib-licensed crates (foldhash, slotmap, zlib-rs):
+   Licensed under the Zlib License.
+
+8. r-efi (MIT OR Apache-2.0 OR LGPL-2.1-or-later):
+   Used and distributed under the MIT OR Apache-2.0 license option.
+
+9. cfg_aliases (MIT) upstream NOTICES.md:
+--------------------------------------------------------------------------------
+# 3rd Party Notices
+
+The `cfg_aliases!` macro uses a lot of the code from [`tectonic_cfg_support::target_cfg!`] macro which is under the following license:
+
+[`tectonic_cfg_support::target_cfg!`]: https://github.com/tectonic-typesetting/tectonic/blob/f2439b936470ad27bdf92882064bc4702ee01899/cfg_support/src/lib.rs#L166
+
+    tectonic_cfg_support is licensed under the MIT License.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the “Software”), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+---
+--------------------------------------------------------------------------------

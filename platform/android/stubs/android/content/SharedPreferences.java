@@ -10,6 +10,7 @@ public interface SharedPreferences {
     interface Editor {
         Editor putString(String key, String value);
         Editor putStringSet(String key, Set<String> values);
+        Editor clear();
         void apply();
     }
 }

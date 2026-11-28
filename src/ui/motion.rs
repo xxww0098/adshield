@@ -271,7 +271,7 @@ pub fn live_dot_opacity(active: Signal<bool>) -> AnimatedValue {
 }
 
 /// Subtle reveal animation for newly mounted transient UI (status notice, inspection verdict,
-/// video audit summary). Drops spatial offset under Reduce Motion while keeping opacity confirmation.
+/// modal cards). Drops spatial offset under Reduce Motion while keeping opacity confirmation.
 #[must_use]
 pub fn reveal_on_mount(offset_y: f32, duration_ms: f32) -> (AnimatedValue, AnimatedValue) {
     let opacity = animated_value(0.0);

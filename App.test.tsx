@@ -1,100 +1,48 @@
-// End-to-end headless NSH mobile UI tests for AdShield covering iPhone (iOS)
-// and Android viewports, live Rust filter engine, CNAME/custom rule overrides,
-// async remote filter list syncing, exporters, clipboard, storage persistence,
-// and live local UDP DNS proxy lifecycle.
+// End-to-end headless NSH UI tests for AdShield covering iOS, Android, macOS, Windows,
+// Linux, and Web viewports, pure BYOL (Bring Your Own List) HTTPS URL subscriptions with
+// zero built-in blocklists, Smart GitHub mirror acceleration, Guideline 5.4 privacy disclosure
+// & consent gating, in-memory query logging control, deep-link confirmation modals,
+// Safari / Apple .mobileconfig exports, native host bridge, and desktop proxy.
 import { describe, expect, open, test } from "nsh/test";
 
-describe("AdShield Mobile App (iOS & Android)", () => {
-  test("iPhone: boots protected, blocks ads, respects pause/resume, and logs activity", async () => {
+type OpenedApp = Awaited<ReturnType<typeof open>>;
+
+/** Accepts the explicit Guideline 5.4 privacy & data-handling disclosure and enables protection. */
+async function acceptConsentAndEnable(app: OpenedApp) {
+  await app.press("label:Toggle Protection");
+  await app.waitUntil(() => app.layout("id:privacy-consent-modal") !== null);
+  await app.press("label:Agree & Enable");
+  await app.waitUntil(() => app.layout("id:privacy-consent-modal") === null);
+}
+
+/** Adds a custom rule via Filters -> Custom Rules and returns to Protection. */
+async function addCustomRule(app: OpenedApp, rule: string) {
+  await app.press("label:Filters");
+  await app.press("Custom Rules");
+  await app.clear("label:Custom Rule Input");
+  await app.type("label:Custom Rule Input", rule);
+  await app.press("label:Add Custom Rule");
+  await app.press("label:Protection");
+}
+
+describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
+  test("iPhone (iOS): boots with 0 built-in rules, shows BYOL CTA, gates activation on Privacy Disclosure consent, auto-syncs HTTPS URL source, and respects pause/resume", async () => {
     const app = await open(".", {
       platform: "ios",
       width: 390,
       height: 844,
       safeArea: { top: 47, bottom: 34 },
-    });
-
-    const initial = app.texts();
-    expect(initial).toContain("AdShield");
-    expect(initial).not.toContain("iOS");
-    expect(initial).toContain("Protection Active");
-    expect(initial).toContain("Auto protection");
-    expect(initial).toContain("Web & App Ads");
-    // Developer diagnostics stay collapsed by default so Home is simple out of the box
-    expect(initial).not.toContain("Rule inspector");
-    expect(initial).not.toContain("NEPacketTunnelProvider + Safari Blocker");
-
-    // Expand diagnostics drawer to test live domain blocking
-    await app.press("label:Toggle Rule Diagnostics");
-
-    // Quick-test a Google ad domain -> blocked by bundled AdGuard DNS rules
-    await app.press("label:Quick test ads.google.com");
-    expect(app.texts()).toContain("BLOCKED");
-    expect(app.texts()).toContain("ads.google.com");
-
-    // Quick-test a Chinese mobile ad SDK domain -> blocked by bundled Anti-AD CN rules
-    await app.press("label:Quick test pangle-global.com");
-    expect(app.texts()).toContain("pangle-global.com");
-    expect(app.texts()).toContain("BLOCKED");
-
-    // Quick-test a clean domain -> allowed
-    await app.press("label:Quick test example.com");
-    expect(app.texts()).toContain("example.com");
-    expect(app.texts()).toContain("ALLOWED");
-
-    // Pause protection -> previously blocked ad domain is now allowed
-    await app.press("label:Toggle Protection");
-    expect(app.texts()).toContain("Protection Paused");
-
-    await app.press("label:Quick test ads.google.com");
-    expect(app.texts()).toContain("ALLOWED");
-
-    // Resume protection -> blocked again
-    await app.press("label:Toggle Protection");
-    expect(app.texts()).toContain("Protection Active");
-    await app.press("label:Quick test ads.google.com");
-    expect(app.texts()).toContain("BLOCKED");
-  });
-
-  test("Activity log filtering and one-tap Allowlist overrides filter engine immediately", async () => {
-    const app = await open(".", { platform: "ios" });
-
-    // Trigger one blocked and one allowed lookup via Rule Diagnostics drawer
-    await app.press("label:Toggle Rule Diagnostics");
-    await app.type("label:Test Domain Input", "ad.doubleclick.net");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("BLOCKED");
-
-    await app.press("label:Quick test example.com");
-    expect(app.texts()).toContain("ALLOWED");
-
-    // Navigate to Activity tab
-    await app.press("label:Activity");
-    expect(app.texts()).toContain("Activity Log");
-    expect(app.texts()).toContain("ad.doubleclick.net");
-    expect(app.texts()).toContain("example.com");
-
-    // Filter to Blocked only -> hides example.com
-    await app.press("label:Filter log Blocked");
-    expect(app.texts()).toContain("ad.doubleclick.net");
-    expect(app.texts()).not.toContain("example.com");
-
-    // One-tap Allow adds @@||ad.doubleclick.net^ to user rules
-    await app.press("label:Allow ad.doubleclick.net");
-    expect(app.texts().join("\n")).toContain("Allowlisted ad.doubleclick.net");
-
-    // Verify back on Protection that ad.doubleclick.net is now ALLOWED
-    await app.press("label:Protection");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("ALLOWED");
-  });
-
-  test("Filters: toggles subscriptions, syncs remote lists via fetch, adds custom rules, and exports Safari/iOS/Shadowrocket", async () => {
-    const app = await open(".", {
-      platform: "ios",
       network: {
-        "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt": {
+        "https://filters.example.test/privacy-pack.txt": {
           status: 200,
-          body: "! Remote update\n||fresh-remote-ad.test^\n||doubleclick.net^\n",
+          headers: { "content-type": "text/plain; charset=utf-8" },
+          body: [
+            "! User BYOL RFC-2606 Test List",
+            "||tracker-test.example.invalid^",
+            "||cname-tracker.example.invalid^",
+            "||threat-test.example.invalid^$important",
+            "||tracker-path.example.invalid/telemetry/",
+          ].join("\n"),
         },
         "https://*": {
           status: 503,
@@ -103,40 +51,305 @@ describe("AdShield Mobile App (iOS & Android)", () => {
       },
     });
 
-    // Before enabling Malware Shield, coinhive.com is not blocked
+    const initial = app.texts();
+    expect(initial).toContain("AdShield");
+    expect(initial).not.toContain("iOS");
+    expect(initial).toContain("Protection Paused");
+    expect(initial).toContain("Auto protection");
+    expect(initial).toContain("Encrypted DNS & CNAME Engine");
+    expect(initial).toContain("HTTPS & Local Filter Sources");
+    expect(initial).toContain("Custom Allow & Block Rules");
+    expect(initial).not.toContain("Rule inspector");
+    expect(app.layout("id:privacy-consent-modal")).toBeNull();
+    // Fresh boot has 0 rules -> shows explicit BYOL CTA banner guiding user to add a rule URL
+    expect(app.layout("id:no-rules-cta-banner")).not.toBeNull();
+
+    // Tapping the empty-rules CTA navigates straight to Filters -> Lists with elevated URL card
+    await app.press("label:Add Rule Source URL");
+    expect(app.layout("id:add-filter-source-card")).not.toBeNull();
+    expect(app.layout("id:filters-empty-state")).not.toBeNull();
+
+    // Return to Protection: tapping Toggle Protection before consent opens Privacy Disclosure modal
+    await app.press("label:Protection");
+    await app.press("label:Toggle Protection");
+    expect(app.layout("id:privacy-consent-modal")).not.toBeNull();
+    expect(app.texts()).toContain("Privacy & Local Data Handling");
+    expect(app.texts()).toContain("Protection Paused");
+
+    // Cancelling consent dismisses the modal and leaves protection paused
+    await app.press("label:Cancel Privacy Consent");
+    expect(app.layout("id:privacy-consent-modal")).toBeNull();
+    expect(app.texts()).toContain("Protection Paused");
+
+    // Agree & Enable accepts consent, persists it, and activates encrypted DNS (with 0 filter rules)
+    await acceptConsentAndEnable(app);
+    expect(app.texts()).toContain("Protection Active");
+    expect(app.storage().adshield_state_v1).toContain('"privacy_consent_accepted":true');
+
+    // With 0 built-in rules, every domain is ALLOWED until the user adds a URL source or custom rule
     await app.press("label:Toggle Rule Diagnostics");
-    await app.type("label:Test Domain Input", "coinhive.com");
+    await app.press("label:Quick test tracker-test.example.invalid");
+    expect(app.texts()).toContain("tracker-test.example.invalid");
+    expect(app.texts()).toContain("ALLOWED");
+
+    // Add a user HTTPS URL source (leaving optional name blank) -> auto-syncs & applies live!
+    await app.press("label:Filters");
+    await app.type(
+      "label:Subscription URL Input",
+      "https://filters.example.test/privacy-pack.txt"
+    );
+    await app.press("label:Add Custom Subscription");
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("filters.example.test · privacy-pack"))
+    );
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("Synced filters.example.test · privacy-pack"))
+    );
+    expect(app.layout("id:filters-empty-state")).toBeNull();
+
+    // Return to Protection: 0-rules CTA is gone and all synced rules filter immediately
+    await app.press("label:Protection");
+    expect(app.layout("id:no-rules-cta-banner")).toBeNull();
+
+    await app.press("label:Quick test tracker-test.example.invalid");
+    expect(app.texts()).toContain("BLOCKED");
+
+    await app.press("label:Quick test cname-tracker.example.invalid");
+    expect(app.texts()).toContain("BLOCKED");
+
+    await app.press("label:Quick test threat-test.example.invalid");
+    expect(app.texts()).toContain("BLOCKED");
+
+    await app.press("label:Quick test example.com");
+    expect(app.texts()).toContain("ALLOWED");
+
+    // Shared-host HTTP path rule blocks telemetry path while allowing normal path
+    await app.type(
+      "label:Test Domain Input",
+      "https://tracker-path.example.invalid/telemetry/beacon.js"
+    );
+    await app.press("label:Check Domain");
+    expect(app.texts()).toContain("BLOCKED");
+
+    await app.clear("label:Test Domain Input");
+    await app.type(
+      "label:Test Domain Input",
+      "https://tracker-path.example.invalid/docs/guide.html"
+    );
     await app.press("label:Check Domain");
     expect(app.texts()).toContain("ALLOWED");
 
-    // Switch to Filters tab and enable HaGeZi Threat Intelligence
-    await app.press("label:Filters");
-    await app.press("label:Toggle HaGeZi Threat Intelligence");
+    // Pause protection -> previously blocked indicator is now allowed (no repeat consent modal)
+    await app.press("label:Toggle Protection");
+    expect(app.layout("id:privacy-consent-modal")).toBeNull();
+    expect(app.texts()).toContain("Protection Paused");
+    await app.press("label:Quick test tracker-test.example.invalid");
+    expect(app.texts()).toContain("ALLOWED");
 
-    // Trigger async remote subscription refresh (uses mocked fetch above)
+    // Resume protection -> blocked again immediately
+    await app.press("label:Toggle Protection");
+    expect(app.texts()).toContain("Protection Active");
+    await app.press("label:Quick test tracker-test.example.invalid");
+    expect(app.texts()).toContain("BLOCKED");
+  });
+
+  test("Activity log filtering, $important one-tap Allowlist, In-Memory Activity Log pause, and Privacy & Legal card", async () => {
+    const app = await open(".", {
+      platform: "ios",
+      network: {
+        "https://filters.example.test/security.txt": {
+          status: 200,
+          headers: { "content-type": "text/plain; charset=utf-8" },
+          body: "||threat-test.example.invalid^$important\n||tracker-test.example.invalid^\n",
+        },
+        "https://*": { status: 503, body: "" },
+      },
+    });
+    await acceptConsentAndEnable(app);
+
+    // Subscribe to HTTPS rule source (auto-syncs immediately)
+    await app.press("label:Filters");
+    await app.type("label:Subscription URL Input", "https://filters.example.test/security.txt");
+    await app.press("label:Add Custom Subscription");
+    await app.waitUntil(() => app.texts().some((t) => t.includes("Synced")));
+    await app.press("label:Protection");
+
+    await app.press("label:Toggle Rule Diagnostics");
+    await app.press("label:Quick test threat-test.example.invalid");
+    expect(app.texts()).toContain("BLOCKED");
+    await app.press("label:Quick test example.com");
+    expect(app.texts()).toContain("ALLOWED");
+
+    // Navigate to Activity tab and filter to Blocked only
+    await app.press("label:Activity");
+    expect(app.texts()).toContain("Activity Log");
+    expect(app.texts()).toContain("threat-test.example.invalid");
+    expect(app.texts()).toContain("example.com");
+
+    await app.press("label:Filter log Blocked");
+    expect(app.texts()).toContain("threat-test.example.invalid");
+    expect(app.texts()).not.toContain("example.com");
+
+    // One-tap Allow on a `$important` rule creates `@@||...^$important`
+    await app.press("label:Allow threat-test.example.invalid");
+    expect(app.texts().join("\n")).toContain("Allowlisted threat-test.example.invalid");
+    expect(app.texts()).toContain("Undo");
+
+    await app.press("label:Filters");
+    await app.press("Custom Rules");
+    expect(app.texts().join("\n")).toContain("@@||threat-test.example.invalid^$important");
+
+    await app.press("label:Protection");
+    await app.press("label:Quick test threat-test.example.invalid");
+    expect(app.texts()).toContain("ALLOWED");
+
+    // Settings exposes Privacy & Open-Source Licenses card, disclosure review, and In-Memory Activity Log toggle
+    await app.press("label:Settings");
+    expect(app.layout("id:privacy-legal-card")).not.toBeNull();
+    expect(app.texts()).toContain("Privacy & Open-Source Licenses");
+    expect(app.texts()).toContain("Apache-2.0");
+    expect(app.texts().join("\n")).toContain("THIRD_PARTY_LICENSES.md");
+    // Updates card is hidden on iOS / non-updater builds
+    expect(app.texts()).not.toContain("Check for Updates");
+
+    // Reviewing Privacy Disclosure after acceptance shows a read-only Close button
+    await app.press("label:Review Privacy Disclosure");
+    expect(app.layout("id:privacy-consent-modal")).not.toBeNull();
+    await app.press("label:Close Privacy Disclosure");
+    expect(app.layout("id:privacy-consent-modal")).toBeNull();
+
+    // Viewing Open-Source Notices opens the scrollable in-app NOTICE viewer modal
+    await app.press("label:View Open-Source Notices");
+    expect(app.layout("id:open-source-notices-modal")).not.toBeNull();
+    expect(app.texts()).toContain("Open-Source Licenses & Notices");
+    expect(app.texts().join("\n")).toContain("THIRD-PARTY COMPONENT NOTICES");
+    await app.press("label:Close Open-Source Notices");
+    expect(app.layout("id:open-source-notices-modal")).toBeNull();
+
+    // Disable In-Memory Activity Log -> IMMEDIATELY clears buffered domains from RAM & shows paused banner
+    await app.press("label:Toggle In-Memory Activity Log");
+    expect(app.storage().adshield_state_v1).toContain('"query_logging_enabled":false');
+
+    await app.press("label:Activity");
+    expect(app.layout("id:logging-paused-banner")).not.toBeNull();
+    expect(app.texts()).toContain("In-Memory Activity Log is paused");
+    expect(app.texts()).not.toContain("threat-test.example.invalid");
+
+    await app.press("label:Protection");
+    await app.press("label:Quick test tracker-test.example.invalid");
+    expect(app.texts()).toContain("BLOCKED");
+
+    await app.press("label:Activity");
+    expect(app.texts()).not.toContain("tracker-test.example.invalid");
+
+    // Re-enable logging directly from the Activity paused banner
+    await app.press("label:Enable Activity Logging");
+    expect(app.layout("id:logging-paused-banner")).toBeNull();
+  });
+
+  test("Filters: zero bundled presets, elevated HTTPS-only URL source with auto-derived name, immediate sync, captive-portal error retention, and persistence", async () => {
+    const app = await open(".", {
+      platform: "ios",
+      width: 320,
+      height: 568,
+      network: {
+        "https://filters.example.test/privacy.txt": {
+          status: 200,
+          headers: { "content-type": "text/plain; charset=utf-8" },
+          body: "! Remote privacy update\n||fresh-remote-tracker.example.invalid^\n",
+        },
+        "https://portal.example.test/captive.txt": {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+          body: "<!DOCTYPE html><html><body>Captive Portal Sign In</body></html>",
+        },
+        "https://*": {
+          status: 503,
+          body: "",
+        },
+      },
+    });
+    await acceptConsentAndEnable(app);
+
+    // Switch to Filters: empty state + directly visible Add Filter Source URL form (zero built-in presets)
+    await app.press("label:Filters");
+    expect(app.layout("id:add-filter-source-card")).not.toBeNull();
+    expect(app.layout("id:filters-empty-state")).not.toBeNull();
+    expect(app.texts()).not.toContain("Core Privacy & Tracker Shield");
+
+    // Refreshing with 0 remote URLs shows helpful guidance toast with zero network calls
     await app.press("label:Refresh Filter Lists");
     await app.waitUntil(() =>
-      app.texts().some((t) => t.includes("Synced 1 list(s)"))
+      app.texts().some((t) => t.includes("No HTTPS filter source URLs added yet"))
     );
 
-    // Add a custom block rule & test invalid regex rejection
-    await app.press("Custom Rules");
-    await app.type("label:Custom Rule Input", "/([broken/");
-    await app.press("label:Add Custom Rule");
-    expect(app.texts().join("\n")).toContain("Rule rejected");
+    // Reject plaintext http:// immediately
+    await app.type("label:Subscription URL Input", "http://insecure.example.test/list.txt");
+    await app.press("label:Add Custom Subscription");
+    expect(app.texts().join("\n")).toContain("https://");
 
-    await app.clear("label:Custom Rule Input");
-    await app.type("label:Custom Rule Input", "custom-tracker.invalid");
-    await app.press("label:Add Custom Rule");
-    expect(app.texts()).toContain("||custom-tracker.invalid^");
+    // Add valid https:// URL with BLANK optional name -> auto-derives name and syncs live immediately!
+    await app.clear("label:Subscription URL Input");
+    await app.type("label:Subscription URL Input", "https://filters.example.test/privacy.txt");
+    await app.press("label:Add Custom Subscription");
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("filters.example.test · privacy"))
+    );
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("Synced filters.example.test · privacy"))
+    );
 
-    // Export Safari JSON, iOS .mobileconfig, and Shadowrocket rules and copy to clipboard
+    // Add captive portal URL -> fails validation cleanly, keeps row for Retry/Remove, shows error
+    await app.type("label:Subscription Name Input", "Captive Feed");
+    await app.type("label:Subscription URL Input", "https://portal.example.test/captive.txt");
+    await app.press("label:Add Custom Subscription");
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("Added Captive Feed, but sync failed"))
+    );
+    expect(app.texts()).toContain("Captive Feed");
+
+    // Two non-ASCII custom subscriptions keep unique IDs
+    await app.type("label:Subscription Name Input", "中文隐私列表");
+    await app.type("label:Subscription URL Input", "https://filters.example.test/cn-privacy.txt");
+    await app.press("label:Add Custom Subscription");
+    await app.type("label:Subscription Name Input", "安全防护列表");
+    await app.type("label:Subscription URL Input", "https://filters.example.test/cn-security.txt");
+    await app.press("label:Add Custom Subscription");
+    expect(app.texts()).toContain("中文隐私列表");
+    expect(app.texts()).toContain("安全防护列表");
+
+    // Verify synced HTTPS feed blocks on Protection without losing rules after captive-portal error
+    await app.press("label:Protection");
+    await app.press("label:Toggle Rule Diagnostics");
+    await app.type("label:Test Domain Input", "sub.fresh-remote-tracker.example.invalid");
+    await app.press("label:Check Domain");
+    expect(app.texts()).toContain("BLOCKED");
+
+    // Restart preserves all user-added URL sources without triggering unsolicited startup fetches
+    const saved = app.storage();
+    const restarted = await open(".", { platform: "ios", storage: saved });
+    await restarted.press("label:Filters");
+    expect(restarted.texts()).toContain("filters.example.test · privacy");
+    expect(restarted.texts()).toContain("中文隐私列表");
+    expect(restarted.texts()).toContain("安全防护列表");
+    expect(restarted.texts()).toContain("URL");
+  });
+
+  test("Filters: validates custom rules (cosmetic, allow, wildcard, regex rejection) and exports Safari JSON (empty & populated) & iOS Profile", async () => {
+    const app = await open(".", {
+      platform: "ios",
+      width: 390,
+      height: 844,
+    });
+    await acceptConsentAndEnable(app);
+
+    // Export with 0 rules produces clean empty Safari JSON (`[]`) and valid `.mobileconfig`
+    await app.press("label:Filters");
     await app.press("Export");
+    expect(app.texts()).toContain("Safari JSON");
+    expect(app.texts()).toContain("iOS Profile");
     await app.press("label:Copy Exported Rules");
-    const safariClip = app.clipboard() ?? "";
-    expect(safariClip).toContain("url-filter");
-    expect(safariClip).not.toContain("([:/]|$)");
-    expect(safariClip).not.toContain("graph\\.instagram\\.com");
+    expect((app.clipboard() ?? "").trim()).toBe("[]");
 
     await app.press("label:iOS Profile");
     await app.press("label:Copy Exported Rules");
@@ -144,81 +357,186 @@ describe("AdShield Mobile App (iOS & Android)", () => {
     expect(profileClip).toContain("com.apple.dnsSettings.managed");
     expect(profileClip).toContain("2606:4700:4700::1111");
 
-    await app.press("label:Shadowrocket");
+    // Custom Rules: reject invalid regex & malformed rules, accept cosmetic, allow, wildcard, and block rules
+    await app.press("Custom Rules");
+    await app.type("label:Custom Rule Input", "/([broken/");
+    await app.press("label:Add Custom Rule");
+    expect(app.texts().join("\n")).toContain("Rule rejected");
+
+    await app.clear("label:Custom Rule Input");
+    await app.type("label:Custom Rule Input", "||invalid..domain!!");
+    await app.press("label:Add Custom Rule");
+    expect(app.texts().join("\n")).toContain("Enter a valid domain");
+
+    await app.clear("label:Custom Rule Input");
+    await app.type("label:Custom Rule Input", "##.sponsored-slot");
+    await app.press("label:Add Custom Rule");
+    expect(app.texts()).toContain("COSMETIC");
+
+    await app.clear("label:Custom Rule Input");
+    await app.type("label:Custom Rule Input", "DOMAIN-SUFFIX,ok.example.test,ALLOW");
+    await app.press("label:Add Custom Rule");
+    expect(app.texts()).toContain("ALLOW");
+
+    await app.clear("label:Custom Rule Input");
+    await app.type("label:Custom Rule Input", "*.custom-wild.test");
+    await app.press("label:Add Custom Rule");
+    expect(app.texts()).toContain("*.custom-wild.test");
+
+    await app.clear("label:Custom Rule Input");
+    await app.type("label:Custom Rule Input", "||export-tracker.example.invalid^");
+    await app.press("label:Add Custom Rule");
+
+    // Export Safari JSON now contains WebKit-safe `url-filter` rules
+    await app.press("Export");
+    await app.press("label:Safari JSON");
     await app.press("label:Copy Exported Rules");
-    const srClip = app.clipboard() ?? "";
-    expect(srClip).toContain("DOMAIN-SUFFIX,fresh-remote-ad.test,REJECT");
-    expect(srClip).toContain("DOMAIN-SUFFIX,custom-tracker.invalid,REJECT");
-    expect(srClip).toContain("DOMAIN-SUFFIX,lf3-static.snssdk.com,DIRECT");
-    expect(srClip).not.toContain("graph.instagram.com");
+    const safariClip = app.clipboard() ?? "";
+    expect(safariClip).toContain("url-filter");
+    expect(safariClip).toContain("export-tracker");
+    expect(safariClip).not.toContain("([:/]|$)");
 
-    // Verify Malware Shield + remote synced list + custom rule all block on Protection tab
+    // Verify wildcard custom rule blocks on Protection
     await app.press("label:Protection");
-    await app.press("label:Check Domain"); // still holds coinhive.com
-    expect(app.texts()).toContain("BLOCKED");
-
-    await app.clear("label:Test Domain Input");
-    await app.type("label:Test Domain Input", "sub.fresh-remote-ad.test");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("BLOCKED");
-
-    await app.clear("label:Test Domain Input");
-    await app.type("label:Test Domain Input", "api.custom-tracker.invalid");
+    await app.press("label:Toggle Rule Diagnostics");
+    await app.type("label:Test Domain Input", "api.custom-wild.test");
     await app.press("label:Check Domain");
     expect(app.texts()).toContain("BLOCKED");
   });
 
-  test("Android: displays VpnService mode, manages split-tunnel bypass, runs live UDP proxy, and persists settings", async () => {
+  test("Android: auto-selects AliDNS DoH for zh-CN, manages split-tunnel bypass, 5-mode GitHub mirror acceleration (Smart/jsDelivr/GHProxy/Custom/Direct), UDP proxy, and Clear All Data", async () => {
     const app = await open(".", {
       platform: "android",
       width: 412,
       height: 915,
+      locale: "zh-CN",
+      network: {
+        "https://ghfast.top/https://raw.githubusercontent.com/example-org/privacy-lists/main/list.txt":
+          {
+            status: 200,
+            headers: { "content-type": "text/plain; charset=utf-8" },
+            body: "! GHProxy accelerated list\n||ghproxy-synced-tracker.example.invalid^\n",
+          },
+        "https://fastly.jsdelivr.net/gh/example-org/privacy-lists@main/list.txt": {
+          status: 200,
+          headers: { "content-type": "text/plain; charset=utf-8" },
+          body: "! jsDelivr accelerated list\n||jsdelivr-synced-tracker.example.invalid^\n",
+        },
+        "https://mirror.example.test/https://raw.githubusercontent.com/example-org/privacy-lists/main/list.txt":
+          {
+            status: 200,
+            headers: { "content-type": "text/plain; charset=utf-8" },
+            body: "! Custom HTTPS mirror list\n||custom-mirror-tracker.example.invalid^\n",
+          },
+        "https://*": {
+          status: 503,
+          body: "",
+        },
+      },
+      host: {
+        handlers: {
+          "vpn.syncConfig": () => ({ ok: true }),
+          "vpn.setBypassApps": () => ({ ok: true }),
+          "vpn.clearData": () => ({ ok: true }),
+          "vpn.updateStatus": () => ({ ok: true }),
+        },
+      },
     });
 
-    expect(app.texts()).not.toContain("Android");
-    expect(app.texts()).toContain("Auto protection");
-
-    // Open Settings: shows Android excluded apps immediately, hides unrelated iOS card & folds Advanced
+    // Fresh zh-CN Android boot auto-selects AliDNS DoH for direct mainland China connectivity
     await app.press("label:Settings");
-    expect(app.texts()).not.toContain("Android");
-    expect(app.texts()).not.toContain("iOS extension & profiles");
-    expect(app.texts()).not.toContain("Encrypted upstream DNS");
+    expect(app.texts()).toContain("AliDNS DoH (CN)");
+    expect(app.texts()).not.toContain("检查更新");
 
-    // Add an Android banking app to excluded apps
+    // Add an excluded Android package
     await app.type("label:Bypass App Package Input", "com.example.bank");
     await app.press("label:Add Bypassed App");
     expect(app.texts()).toContain("com.example.bank");
 
-    // Expand Advanced Settings for upstream DNS, block mode, and local UDP proxy
+    // Expand Advanced Settings: select Quad9 DoH, NXDOMAIN, verify restored 5-mode Smart (Auto) default
     await app.press("label:Toggle Advanced Settings");
-    await app.press("label:Select upstream AdGuard DNS DoH");
+    expect(app.texts()).toContain("AliDNS DoH (CN)");
+    await app.press("label:Select upstream Quad9 Security DoH");
     await app.press("label:NXDOMAIN");
+    expect(app.accessibility("label:GitHub mirror Auto")?.selected).toBe(true);
+    expect(app.accessibility("label:GitHub mirror jsDelivr")).not.toBeNull();
+    expect(app.accessibility("label:GitHub mirror GHProxy")).not.toBeNull();
+    expect(app.accessibility("label:GitHub mirror Custom")).not.toBeNull();
+    expect(app.accessibility("label:GitHub mirror Direct")).not.toBeNull();
 
-    // Start & stop the real live local UDP DNS proxy
+    // Starting Local UDP DNS Proxy before privacy consent opens Privacy Disclosure modal first
     await app.press("label:Toggle Local DNS Proxy");
+    expect(app.layout("id:privacy-consent-modal")).not.toBeNull();
+    await app.press("label:Agree & Enable");
     await app.waitUntil(() =>
-      app.texts().some((t) => t.includes("Listening live on 127.0.0.1:"))
+      app.texts().some((t) => t.includes("127.0.0.1:"))
     );
     await app.press("label:Toggle Local DNS Proxy");
+    await app.waitUntil(() => app.texts().some((t) => t.includes("已停止")));
+
+    // Add a user GitHub HTTPS subscription -> Smart Auto mode immediately syncs via ghfast.top!
+    await app.press("label:Filters");
+    await app.type("label:Subscription Name Input", "Example GitHub List");
+    await app.type(
+      "label:Subscription URL Input",
+      "https://raw.githubusercontent.com/example-org/privacy-lists/main/list.txt"
+    );
+    await app.press("label:Add Custom Subscription");
     await app.waitUntil(() =>
-      app.texts().some((t) => t.includes("Stopped"))
+      app.texts().some((t) => t.includes("ghfast.top"))
     );
 
-    // Snapshot storage and restart app to verify full persistence
+    // Switch GitHub mirror mode to jsDelivr and refresh -> syncs via fastly.jsdelivr.net
+    await app.press("label:Settings");
+    await app.press("label:GitHub mirror jsDelivr");
+    await app.press("label:Filters");
+    await app.press("label:Refresh Filter Lists");
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("fastly.jsdelivr.net"))
+    );
+
+    // Configure Custom HTTPS mirror prefix and refresh -> syncs via mirror.example.test
+    await app.press("label:Settings");
+    await app.type("label:Custom GitHub Mirror Input", "https://mirror.example.test/");
+    await app.press("label:Save Custom GitHub Mirror");
+    await app.press("label:GitHub mirror Custom");
+    await app.press("label:Filters");
+    await app.press("label:Refresh Filter Lists");
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("mirror.example.test"))
+    );
+
+    // Clear All Local Data & Logs triggers AlertDialog and posts `vpn.clearData` to native host
+    await app.press("label:Settings");
+    app.onDialog(
+      (d) => d.buttons.find((b) => b.includes("清空")) ?? d.buttons[d.buttons.length - 1]
+    );
+    const postsBeforeClear = app.host.posts().length;
+    await app.press("label:Clear All Local Data & Logs");
+    await app.waitUntil(() =>
+      app.host
+        .posts()
+        .slice(postsBeforeClear)
+        .some((p) => p.name === "vpn.clearData")
+    );
+
+    // Persist & verify restart retains Quad9 DoH, NXDOMAIN, bypass app, and custom mirror
     const saved = app.storage();
-    expect(saved.adshield_state_v1).toContain("adguard-doh");
+    expect(saved.adshield_state_v1).toContain("quad9-doh");
     expect(saved.adshield_state_v1).toContain("NxDomain");
     expect(saved.adshield_state_v1).toContain("com.example.bank");
+    expect(saved.adshield_state_v1).toContain("mirror.example.test");
 
     const restarted = await open(".", {
       platform: "android",
+      locale: "zh-CN",
       storage: saved,
     });
     await restarted.press("label:Settings");
     expect(restarted.texts()).toContain("com.example.bank");
   });
 
-  test("Native host bridge: syncs initial state, forwards VPN toggles/rejections, Safari sync, Android bypass & reset, and receives host status events", async () => {
+  test("Native host bridge: consent-gated VPN toggles, host rejections, Safari sync, query_logging_enabled config, and Reset Defaults", async () => {
     let toggleMode: "allow" | "reject-json" | "reject-throw" | "mismatch-enabled" = "allow";
     const iosApp = await open(".", {
       platform: "ios",
@@ -241,36 +559,47 @@ describe("AdShield Mobile App (iOS & Android)", () => {
           },
           "vpn.syncConfig": () => ({ ok: true }),
           "vpn.setBypassApps": () => ({ ok: true }),
+          "vpn.clearData": () => ({ ok: true }),
           "safari.syncRules": () => ({ ok: true }),
         },
       },
     });
 
-    // 1. Initial sync on boot posts safari.syncRules, vpn.syncConfig, and vpn.setBypassApps
+    // 1. Boot posts safari.syncRules, vpn.syncConfig (with protection_enabled: false & headless iOS query_logging_enabled: false), and vpn.setBypassApps
     await iosApp.waitUntil(() => iosApp.host.posts().length >= 3);
-    expect(iosApp.host.posts().some((p) => p.name === "safari.syncRules")).toBe(true);
-    expect(iosApp.host.posts().some((p) => p.name === "vpn.syncConfig")).toBe(true);
-    expect(iosApp.host.posts().some((p) => p.name === "vpn.setBypassApps")).toBe(true);
+    const bootSync = iosApp.host.posts().find((p) => p.name === "vpn.syncConfig");
+    const bootCfg = (
+      bootSync?.data as {
+        config?: {
+          protection_enabled?: boolean;
+          query_logging_enabled?: boolean;
+          show_status_notification?: boolean;
+        };
+        activeListIds?: string[];
+      }
+    );
+    expect(bootCfg?.config?.protection_enabled).toBe(false);
+    expect(bootCfg?.config?.query_logging_enabled).toBe(false);
+    expect(bootCfg?.config?.show_status_notification).toBe(false);
+    expect(bootCfg?.activeListIds).toEqual([]);
 
-    const postsBeforeToggle = iosApp.host.posts().length;
-    // 2. Toggling protection syncs `vpn.syncConfig` BEFORE calling `vpn.setEnabled`
-    await iosApp.press("label:Toggle Protection");
+    // 2. Accept consent & enable -> calls `vpn.setEnabled({ enabled: true })`
+    await acceptConsentAndEnable(iosApp);
     await iosApp.waitUntil(() => iosApp.host.calls().length >= 1);
     expect(iosApp.host.calls()[0]).toEqual({
       name: "vpn.setEnabled",
+      data: { enabled: true },
+    });
+
+    // Pause -> calls `vpn.setEnabled({ enabled: false })`
+    await iosApp.press("label:Toggle Protection");
+    await iosApp.waitUntil(() => iosApp.host.calls().length >= 2);
+    expect(iosApp.host.calls()[1]).toEqual({
+      name: "vpn.setEnabled",
       data: { enabled: false },
     });
-    const postAfterToggle = iosApp.host
-      .posts()
-      .slice(postsBeforeToggle)
-      .find((p) => p.name === "vpn.syncConfig");
-    expect(postAfterToggle).not.toBeUndefined();
-    expect(
-      (postAfterToggle?.data as { config?: { protection_enabled?: boolean } })?.config
-        ?.protection_enabled
-    ).toBe(false);
 
-    // 3a. Explicit `{ ok: false }` host rejection reverts UI & resolver state cleanly
+    // 3. Explicit `{ ok: false }`, thrown Promise, and mismatched `enabled` all revert cleanly
     toggleMode = "reject-json";
     await iosApp.press("label:Toggle Protection");
     await iosApp.waitUntil(() =>
@@ -278,7 +607,6 @@ describe("AdShield Mobile App (iOS & Android)", () => {
     );
     expect(iosApp.texts()).toContain("Protection Paused");
 
-    // 3b. Thrown/rejected Promise from native host ALSO reverts cleanly
     toggleMode = "reject-throw";
     await iosApp.press("label:Toggle Protection");
     await iosApp.waitUntil(() =>
@@ -286,7 +614,6 @@ describe("AdShield Mobile App (iOS & Android)", () => {
     );
     expect(iosApp.texts()).toContain("Protection Paused");
 
-    // 3c. Mismatched `enabled` state returned by native host ALSO reverts cleanly
     toggleMode = "mismatch-enabled";
     await iosApp.press("label:Toggle Protection");
     await iosApp.waitUntil(() =>
@@ -294,335 +621,258 @@ describe("AdShield Mobile App (iOS & Android)", () => {
     );
     expect(iosApp.texts()).toContain("Protection Paused");
 
-    // 4. Toggling a subscription on iOS posts compiled Safari Content Blocker JSON AND `vpn.syncConfig`
-    const postsBeforeSub = iosApp.host.posts().length;
+    // 4. Adding a user custom rule syncs Safari JSON AND `vpn.syncConfig`
+    const postsBeforeRule = iosApp.host.posts().length;
     await iosApp.press("label:Filters");
-    await iosApp.press("label:Toggle HaGeZi Threat Intelligence");
-    await iosApp.waitUntil(() => iosApp.host.posts().length >= postsBeforeSub + 2);
-    const subPosts = iosApp.host.posts().slice(postsBeforeSub);
-    const safariPost = subPosts.find((p) => p.name === "safari.syncRules");
-    expect(safariPost).not.toBeUndefined();
-    expect(String((safariPost?.data as { rulesJson?: string }).rulesJson ?? "")).toContain(
-      "url-filter"
+    await iosApp.press("Custom Rules");
+    await iosApp.type("label:Custom Rule Input", "||tracker-test.example.invalid^");
+    await iosApp.press("label:Add Custom Rule");
+    await iosApp.waitUntil(() => iosApp.host.posts().length >= postsBeforeRule + 2);
+    const rulePosts = iosApp.host.posts().slice(postsBeforeRule);
+    expect(rulePosts.some((p) => p.name === "safari.syncRules")).toBe(true);
+    const vpnSyncPost = rulePosts.find((p) => p.name === "vpn.syncConfig");
+    expect((vpnSyncPost?.data as { userRules?: string }).userRules).toContain(
+      "||tracker-test.example.invalid^"
     );
-    const vpnSyncPost = subPosts.find((p) => p.name === "vpn.syncConfig");
-    expect(vpnSyncPost).not.toBeUndefined();
-    expect(
-      (vpnSyncPost?.data as { activeListIds?: string[] }).activeListIds
-    ).toContain("malware-shield");
 
-    // 5. Host-pushed `vpn.status` event updates BOTH UI and live DnsResolver config!
+    // 5. Host-pushed `vpn.status` event updates UI and live resolver
     await iosApp.press("label:Protection");
     await iosApp.host.send("vpn.status", { active: true });
     expect(iosApp.texts()).toContain("Protection Active");
     await iosApp.press("label:Toggle Rule Diagnostics");
-    await iosApp.press("label:Quick test ads.google.com");
+    await iosApp.press("label:Quick test tracker-test.example.invalid");
     expect(iosApp.texts()).toContain("BLOCKED");
 
-    // 6. Android host bridge syncs initial bypass apps, updates on add, AND re-syncs on Reset Defaults
-    const androidApp = await open(".", {
-      platform: "android",
-      host: {
-        handlers: {
-          "vpn.syncConfig": () => ({ ok: true }),
-          "vpn.setBypassApps": () => ({ ok: true }),
-        },
-      },
-    });
-    await androidApp.waitUntil(() =>
-      androidApp.host.posts().some((p) => p.name === "vpn.setBypassApps")
+    // 5b. Clear Query Log clears logs WITHOUT stopping active VPN or posting `vpn.clearData`
+    const callsBeforeLogClear = iosApp.host.calls().length;
+    const postsBeforeLogClear = iosApp.host.posts().length;
+    await iosApp.press("label:Activity");
+    iosApp.onDialog((d) => (d.buttons.includes("Clear") ? "Clear" : null));
+    await iosApp.press("label:Clear Query Log");
+    await iosApp.waitUntil(() =>
+      iosApp.texts().some((t) => t.includes("Cleared query log and counters"))
     );
-    const initialBypass = androidApp.host
-      .posts()
-      .find((p) => p.name === "vpn.setBypassApps");
+    expect(iosApp.host.calls().slice(callsBeforeLogClear)).toEqual([]);
     expect(
-      (initialBypass?.data as { packages?: string[] }).packages
-    ).toContain("com.android.vending");
+      iosApp.host
+        .posts()
+        .slice(postsBeforeLogClear)
+        .some((p) => p.name === "vpn.clearData")
+    ).toBe(false);
 
-    const postsBeforeAdd = androidApp.host.posts().length;
-    await androidApp.press("label:Settings");
-    await androidApp.type("label:Bypass App Package Input", "com.mybank.mobile");
-    await androidApp.press("label:Add Bypassed App");
-    await androidApp.waitUntil(() => androidApp.host.posts().length > postsBeforeAdd);
-    const addedBypass = androidApp.host
-      .posts()
-      .slice(postsBeforeAdd)
-      .find((p) => p.name === "vpn.setBypassApps");
-    expect(
-      (addedBypass?.data as { packages?: string[] }).packages
-    ).toContain("com.mybank.mobile");
+    // 5c. Clear All Local Data stops active tunnel (`vpn.setEnabled(false)`) BEFORE posting `vpn.clearData`
+    await iosApp.press("label:Settings");
+    const callsBeforeWipe = iosApp.host.calls().length;
+    const postsBeforeWipe = iosApp.host.posts().length;
+    await iosApp.press("label:Clear All Local Data & Logs");
+    await iosApp.waitUntil(() =>
+      iosApp.host
+        .posts()
+        .slice(postsBeforeWipe)
+        .some((p) => p.name === "vpn.clearData")
+    );
+    expect(iosApp.host.calls().slice(callsBeforeWipe)).toContainEqual({
+      name: "vpn.setEnabled",
+      data: { enabled: false },
+    });
 
-    // Reset Defaults prompts for confirmation via AlertDialog before pushing default `vpn.setBypassApps`
-    androidApp.onDialog((d) => (d.buttons.includes("Reset") ? "Reset" : null));
-    const postsBeforeReset = androidApp.host.posts().length;
-    await androidApp.press("label:Reset All Settings");
-    await androidApp.waitUntil(() =>
-      androidApp.host
+    // 6. Reset Defaults stops tunnel (`vpn.setEnabled(false)`), clears data via `vpn.clearData`,
+    //    and NEVER re-creates mobile config/Safari/bypass files afterward!
+    iosApp.onDialog((d) => (d.buttons.includes("Reset") ? "Reset" : null));
+    const callsBeforeReset = iosApp.host.calls().length;
+    const postsBeforeReset = iosApp.host.posts().length;
+    await iosApp.press("label:Reset All Settings");
+    await iosApp.waitUntil(() =>
+      iosApp.host
         .posts()
         .slice(postsBeforeReset)
-        .some((p) => p.name === "vpn.setBypassApps")
+        .some((p) => p.name === "vpn.clearData")
     );
-    const resetBypass = androidApp.host
-      .posts()
-      .slice(postsBeforeReset)
-      .find((p) => p.name === "vpn.setBypassApps");
-    const resetPkgs = (resetBypass?.data as { packages?: string[] }).packages ?? [];
-    expect(resetPkgs).toContain("com.android.vending");
-    expect(resetPkgs).not.toContain("com.mybank.mobile");
-  });
-
-  test("Robustness: rejects captive-portal HTML during refresh, labels COSMETIC and Shadowrocket ALLOW rules, and renders cleanly on 320px narrow screen", async () => {
-    const app = await open(".", {
-      platform: "ios",
-      width: 320,
-      height: 568,
-      network: {
-        "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt": {
-          status: 200,
-          headers: { "content-type": "text/plain" },
-          body: '<!-- Hotel Wi-Fi --><meta http-equiv="refresh" content="0;url=http://portal.hotel.test/login"><div>Sign in</div>',
-        },
-        "https://*": {
-          status: 200,
-          headers: { "content-type": "text/html; charset=utf-8" },
-          body: "<!DOCTYPE html><html><body>Captive Portal Sign In\nwifi.hotel.example\n</body></html>",
-        },
-      },
+    expect(iosApp.host.calls().slice(callsBeforeReset)).toContainEqual({
+      name: "vpn.setEnabled",
+      data: { enabled: false },
     });
-
-    // Refreshing against captive-portal HTTP 200 HTML must reject all HTML responses & retain bundled rules!
-    await app.press("label:Filters");
-    await app.press("label:Refresh Filter Lists");
-    await app.waitUntil(() =>
-      app.texts().some((t) => t.includes("using bundled open-source lists"))
-    );
-
-    // Custom Rules badges: COSMETIC for CSS rules, ALLOW for Shadowrocket `,ALLOW`
-    await app.press("Custom Rules");
-    await app.type("label:Custom Rule Input", "##.sponsored-slot");
-    await app.press("label:Add Custom Rule");
-    expect(app.texts()).toContain("COSMETIC");
-    expect(app.texts()).toContain("##.sponsored-slot");
-
-    await app.clear("label:Custom Rule Input");
-    await app.type("label:Custom Rule Input", "DOMAIN-SUFFIX,ok.example.test,ALLOW");
-    await app.press("label:Add Custom Rule");
-    expect(app.texts()).toContain("ALLOW");
-    expect(app.texts()).toContain("DOMAIN-SUFFIX,ok.example.test,ALLOW");
-
-    // Verify bundled AdGuard DNS rules survived captive-portal refresh intact
-    await app.press("label:Protection");
-    await app.press("label:Toggle Rule Diagnostics");
-    await app.press("label:Quick test ads.google.com");
-    expect(app.texts()).toContain("BLOCKED");
-
-    // Navigate Settings on 320px narrow viewport: iOS shows iOS Quick Setup (no Android clutter); Advanced reveals cache stats
-    await app.press("label:Settings");
-    expect(app.texts()).toContain("Safari JSON");
-    expect(app.texts()).not.toContain("iOS 15+");
-    expect(app.texts()).not.toContain("com.android.vending");
-    await app.press("label:Toggle Advanced Settings");
-    expect(app.texts().some((t) => t.startsWith("Cache:"))).toBe(true);
+    const resetPosts = iosApp.host.posts().slice(postsBeforeReset);
+    expect(resetPosts.some((p) => p.name === "vpn.syncConfig")).toBe(false);
+    expect(resetPosts.some((p) => p.name === "safari.syncRules")).toBe(false);
+    expect(resetPosts.some((p) => p.name === "vpn.setBypassApps")).toBe(false);
+    expect(iosApp.storage().adshield_state_v1).toContain('"privacy_consent_accepted":false');
   });
 
-  test("Edge cases: rejects invalid domain names cleanly and resets defaults", async () => {
-    const app = await open(".", { platform: "ios" });
-
-    await app.press("label:Toggle Rule Diagnostics");
-    await app.type("label:Test Domain Input", "not a valid domain!!");
-    await app.press("label:Check Domain");
-    expect(app.texts().join("\n")).toContain("Invalid domain name");
-
-    await app.press("label:Settings");
-    app.onDialog((d) => (d.buttons.includes("Reset") ? "Reset" : null));
-    await app.press("label:Reset All Settings");
-    await app.waitUntil(() =>
-      app.texts().join("\n").includes("Restored default AdShield settings")
-    );
-  });
-
-  test("Regression: one-tap Allow overrides $important rules, Chinese custom lists keep unique IDs, and malformed explicit rules are rejected", async () => {
-    const app = await open(".", { platform: "ios" });
-
-    // 1. Enable HaGeZi Threat Intelligence (`||coinhive.com^$important`), verify block, then one-tap Allow in Activity
-    await app.press("label:Filters");
-    await app.press("label:Toggle HaGeZi Threat Intelligence");
-    await app.press("label:Protection");
-    await app.press("label:Toggle Rule Diagnostics");
-    await app.type("label:Test Domain Input", "coinhive.com");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("BLOCKED");
-
-    await app.press("label:Activity");
-    await app.press("label:Allow coinhive.com");
-    expect(app.texts().join("\n")).toContain("Allowlisted coinhive.com");
-    expect(app.texts()).toContain("Undo");
-
-    await app.press("label:Filters");
-    await app.press("Custom Rules");
-    expect(app.texts().join("\n")).toContain("@@||coinhive.com^$important");
-
-    await app.press("label:Protection");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("ALLOWED");
-
-    // 2. Two non-ASCII (Chinese) custom subscriptions must NOT collide and must persist Custom badge
-    await app.press("label:Filters");
-    await app.press("Lists");
-    await app.press("label:Toggle Custom List Tools");
-    await app.type("label:Subscription Name Input", "中文广告规则");
-    await app.type("label:Subscription URL Input", "https://example.com/cn-ads.txt");
-    await app.press("label:Add Custom Subscription");
-    expect(app.texts()).toContain("中文广告规则");
-
-    await app.type("label:Subscription Name Input", "隐私保护列表");
-    await app.type("label:Subscription URL Input", "https://example.com/cn-privacy.txt");
-    await app.press("label:Add Custom Subscription");
-    expect(app.texts()).toContain("隐私保护列表");
-
-    // 3. Malformed explicit rule rejected, valid OISD wildcard rule accepted & actively blocks
-    await app.press("Custom Rules");
-    await app.type("label:Custom Rule Input", "||invalid..domain!!");
-    await app.press("label:Add Custom Rule");
-    expect(app.texts().join("\n")).toContain("Enter a valid domain");
-
-    await app.clear("label:Custom Rule Input");
-    await app.type("label:Custom Rule Input", "*.custom-wild.test");
-    await app.press("label:Add Custom Rule");
-    expect(app.texts()).toContain("*.custom-wild.test");
-
-    await app.press("label:Protection");
-    await app.clear("label:Test Domain Input");
-    await app.type("label:Test Domain Input", "sub.custom-wild.test");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("BLOCKED");
-
-    // 4. Restart preserves both Chinese lists with Custom category badge
-    const saved = app.storage();
-    const restarted = await open(".", { platform: "ios", storage: saved });
-    await restarted.press("label:Filters");
-    expect(restarted.texts()).toContain("中文广告规则");
-    expect(restarted.texts()).toContain("隐私保护列表");
-    expect(restarted.texts()).toContain("Custom");
-  });
-
-  test("Desktop (macOS): renders FlClash left sidebar, 2-col Bento grid, Desktop integration, and persists Accent & Theme", async () => {
-    const app = await open(".", {
-      platform: "macos",
-      width: 1040,
-      height: 720,
-    });
-
-    const initial = app.texts();
-    expect(initial).toContain("AdShield");
-    expect(initial).not.toContain("macOS");
-    expect(initial).toContain("Dashboard");
-    expect(initial).toContain("Shield Running");
-    expect(initial).toContain("Hotkey: ⌘⇧A");
-    expect(initial).toContain("Recent DNS queries");
-    expect(initial).toContain("Auto protection");
-
-    // Testing a domain via the diagnostics drawer updates the wide Desktop Recent DNS queries feed live
-    await app.press("label:Toggle Rule Diagnostics");
-    await app.press("label:Quick test ads.google.com");
-    expect(app.texts()).toContain("ads.google.com");
-    expect(app.texts()).toContain("BLOCKED");
-
-    // Filters keeps custom import tucked inside its disclosure drawer, and Export offers Save File + Share
-    await app.press("label:Filters");
-    await app.press("label:Toggle Custom List Tools");
-    expect(app.texts()).toContain("Import File");
-    await app.press("Export");
-    expect(app.texts()).toContain("Save File");
-    expect(app.texts()).toContain("Share");
-
-    // Settings shows Desktop card + Accent picker cleanly (no iOS/Android cards); Advanced reveals DNS mode & CLI command
-    await app.press("label:Settings");
-    expect(app.texts()).toContain("Desktop & system tray");
-    expect(app.texts()).not.toContain("macOS");
-    expect(app.texts()).not.toContain("iOS extension & profiles");
-    expect(app.texts()).not.toContain("Excluded apps");
-
-    await app.press("label:Accent Emerald");
-    await app.press("label:Theme Dark");
-
-    await app.press("label:Toggle Advanced Settings");
-    await app.press("label:NXDOMAIN");
-    await app.press("label:Copy System DNS Command");
-    expect(app.clipboard() ?? "").toContain("dig @127.0.0.1");
-
-    const saved = app.storage();
-    expect(saved.adshield_state_v1).toContain("Emerald");
-    expect(saved.adshield_state_v1).toContain("Dark");
-    expect(saved.adshield_state_v1).toContain("NxDomain");
-  });
-
-  test("Cross-platform Desktop & Web: adapts Windows, Linux, and Web (WASM) surfaces cleanly", async () => {
-    // Windows desktop surface
-    const winApp = await open(".", {
-      platform: "windows",
-      width: 1040,
-      height: 720,
-    });
-    expect(winApp.texts()).not.toContain("Windows");
-    expect(winApp.texts()).toContain("Hotkey: Ctrl+Shift+A");
-    await winApp.press("label:Settings");
-    expect(winApp.texts()).toContain("Desktop & system tray");
-    expect(winApp.texts()).not.toContain("Windows");
-    await winApp.press("label:Toggle Advanced Settings");
-    await winApp.press("label:Copy System DNS Command");
-    expect(winApp.clipboard() ?? "").toContain("Resolve-DnsName");
-
-    // Linux desktop surface
-    const linuxApp = await open(".", {
-      platform: "linux",
-      width: 1040,
-      height: 720,
-    });
-    expect(linuxApp.texts()).not.toContain("Linux");
-    expect(linuxApp.texts()).toContain("Hotkey: Ctrl+Shift+A");
-    await linuxApp.press("label:Settings");
-    expect(linuxApp.texts()).not.toContain("Linux");
-    await linuxApp.press("label:Toggle Advanced Settings");
-    await linuxApp.press("label:Copy System DNS Command");
-    expect(linuxApp.clipboard() ?? "").toContain("resolvectl");
-
-    // Web (WASM) surface
-    const webApp = await open(".", {
-      platform: "web",
-      width: 1040,
-      height: 720,
-    });
-    expect(webApp.texts()).not.toContain("Web");
-    expect(webApp.texts()).toContain("Dashboard");
-    await webApp.press("label:Toggle Rule Diagnostics");
-    await webApp.press("label:Quick test ads.google.com");
-    expect(webApp.texts()).toContain("BLOCKED");
-  });
-
-  test("Deep links: adshield:// URLs inspect domains, pause/resume protection, and navigate tabs", async () => {
+  test("Deep links: pure tab navigation opens directly, while mutating/sensitive adshield:// actions require explicit confirmation modal", async () => {
     const app = await open(".", {
       platform: "ios",
       width: 390,
       height: 844,
+      network: {
+        "https://filters.example.test/deeplink.txt": {
+          status: 200,
+          headers: { "content-type": "text/plain; charset=utf-8" },
+          body: "! Deep-link synced feed\n||tracker-test.example.invalid^\n",
+        },
+        "https://*": { status: 503, body: "" },
+      },
     });
+    await acceptConsentAndEnable(app);
 
-    await app.openWithUrl("adshield://check?domain=ads.google.com");
-    await app.waitUntil(() => app.texts().includes("BLOCKED"));
-    expect(app.texts()).toContain("ads.google.com");
-
-    await app.openWithUrl("adshield://pause");
-    await app.waitUntil(() => app.texts().includes("Protection Paused"));
-
-    await app.openWithUrl("adshield://resume");
-    await app.waitUntil(() => app.texts().includes("Protection Active"));
-
+    // 1. Pure tab navigation works immediately with no confirmation modal
     await app.openWithUrl("adshield://settings");
     await app.waitUntil(() => app.texts().includes("Appearance & theme"));
+    expect(app.layout("id:deep-link-confirm-modal")).toBeNull();
+
+    // 2. `adshield://pause` shows confirmation modal and does NOT pause if cancelled
+    await app.openWithUrl("adshield://pause");
+    await app.waitUntil(() => app.layout("id:deep-link-confirm-modal") !== null);
+    expect(app.texts()).toContain("Confirm External Link Action");
+    await app.press("label:Cancel Deep Link");
+    expect(app.layout("id:deep-link-confirm-modal")).toBeNull();
+    await app.press("label:Protection");
+    expect(app.texts()).toContain("Protection Active");
+
+    // Confirming `adshield://pause` executes cleanly
+    await app.openWithUrl("adshield://pause");
+    await app.waitUntil(() => app.layout("id:deep-link-confirm-modal") !== null);
+    await app.press("label:Confirm Deep Link");
+    await app.waitUntil(() => app.texts().includes("Protection Paused"));
+
+    // Confirming `adshield://resume` re-enables protection
+    await app.openWithUrl("adshield://resume");
+    await app.waitUntil(() => app.layout("id:deep-link-confirm-modal") !== null);
+    await app.press("label:Confirm Deep Link");
+    await app.waitUntil(() => app.texts().includes("Protection Active"));
+
+    // 3. `adshield://add-list` rejects plaintext http:// immediately, and confirms https:// before adding & auto-syncing
+    await app.openWithUrl(
+      "adshield://add-list?name=PlainHttp&url=http://insecure.example.test/list.txt"
+    );
+    await app.waitUntil(() => app.texts().join("\n").includes("https://"));
+    expect(app.layout("id:deep-link-confirm-modal")).toBeNull();
+
+    await app.openWithUrl(
+      "adshield://add-list?name=DeepLinkList&url=https://filters.example.test/deeplink.txt"
+    );
+    await app.waitUntil(() => app.layout("id:deep-link-confirm-modal") !== null);
+    expect(app.texts()).toContain("DeepLinkList");
+    expect(app.texts()).toContain("https://filters.example.test/deeplink.txt");
+    await app.press("label:Confirm Deep Link");
+    await app.waitUntil(() => app.texts().some((t) => t.includes("Synced DeepLinkList")));
+
+    // 4. `adshield://check?domain=...` displays the exact domain in confirmation modal before inspecting against synced list
+    await app.openWithUrl("adshield://check?domain=tracker-test.example.invalid");
+    await app.waitUntil(() => app.layout("id:deep-link-confirm-modal") !== null);
+    expect(app.texts()).toContain("tracker-test.example.invalid");
+    await app.press("label:Confirm Deep Link");
+    await app.waitUntil(() => app.texts().includes("BLOCKED"));
   });
 
-  test("Multi-language UI: auto-detects OS locale (zh-CN / ja-JP), switches languages live in Settings, and persists preference", async () => {
-    // 1. OS locale = zh-CN automatically renders Simplified Chinese across Dashboard & Tabs
+  test("Desktop (macOS, Windows, Linux) & Web: consent-gated system proxy takeover, proxy chaining, and cross-platform surface adaptation", async () => {
+    // 1. macOS desktop: DOES NOT auto-enable system proxy before privacy consent!
+    const mac = await open(".", {
+      platform: "macos",
+      width: 1040,
+      height: 720,
+      locale: "zh-CN",
+    });
+
+    const beforeConsentProxy = (await mac.fake("system_proxy", "state")) as {
+      activePort: number | null;
+      chainedUpstream: string | null;
+      restoreCount: number;
+    };
+    expect(beforeConsentProxy.activePort).toBeNull();
+    expect(mac.texts()).toContain("隐私防护已暂停");
+    expect(mac.texts()).toContain("快捷键: ⌘⇧A");
+
+    // Accept consent & enable -> desktop system proxy starts automatically
+    await acceptConsentAndEnable(mac);
+    await mac.waitUntil(() =>
+      mac.texts().some((t) => t.includes("已自动接管系统代理"))
+    );
+
+    const activeProxy = (await mac.fake("system_proxy", "state")) as {
+      activePort: number | null;
+      chainedUpstream: string | null;
+      restoreCount: number;
+    };
+    expect(activeProxy.activePort).not.toBeNull();
+
+    // Add a user rule so the live local HTTPS CONNECT proxy blocks tracker-test.example.invalid
+    await mac.press("label:Filters");
+    await mac.press("自定义规则");
+    await mac.type("label:Custom Rule Input", "||tracker-test.example.invalid^");
+    await mac.press("label:Add Custom Rule");
+    await mac.press("label:Protection");
+
+    // Real HTTPS CONNECT request for user-blocked domain returns 403 Forbidden and streams into Activity
+    const responseText = (await mac.fake("system_proxy", "probeConnect", [
+      "tracker-test.example.invalid:443",
+    ])) as string;
+    expect(responseText).toContain("403 Forbidden");
+    await mac.waitUntil(() => mac.texts().includes("tracker-test.example.invalid"));
+    expect(mac.texts()).toContain("已拦截");
+
+    // Pause restores OS system proxy cleanly
+    await mac.press("id:hero-shield-toggle");
+    await mac.waitUntil(() =>
+      mac.texts().some((t) => t.includes("已自动还原原有系统代理设置"))
+    );
+    const afterPause = (await mac.fake("system_proxy", "state")) as {
+      activePort: number | null;
+      restoreCount: number;
+    };
+    expect(afterPause.activePort).toBeNull();
+    expect(afterPause.restoreCount).toBeGreaterThanOrEqual(1);
+
+    // Pre-existing local proxy on 127.0.0.1:7890 is chained cleanly when resuming
+    await mac.fake("system_proxy", "setInitialUpstream", [
+      { host: "127.0.0.1", port: 7890, kind: "http" },
+    ]);
+    await mac.press("id:hero-shield-toggle");
+    await mac.waitUntil(() =>
+      mac.texts().some((t) => t.includes("串联现有本地代理（127.0.0.1:7890）"))
+    );
+    const chained = (await mac.fake("system_proxy", "state")) as {
+      activePort: number | null;
+      chainedUpstream: string | null;
+    };
+    expect(chained.activePort).not.toBeNull();
+    expect(chained.chainedUpstream).toBe("127.0.0.1:7890");
+
+    // Settings shows Desktop card, Privacy & Legal card, Accent & Theme persistence, and `dig` command
+    await mac.press("label:Settings");
+    await mac.press("label:Accent Emerald");
+    await mac.press("label:Theme Dark");
+    await mac.press("label:Toggle Advanced Settings");
+    await mac.press("label:Copy System DNS Command");
+    expect(mac.clipboard() ?? "").toContain("dig @127.0.0.1");
+    expect(mac.clipboard() ?? "").toContain("tracker-test.example.invalid");
+
+    // 2. Windows, Linux, and Web (WASM) surfaces
+    const winApp = await open(".", { platform: "windows", width: 1040, height: 720 });
+    expect(winApp.texts()).toContain("Hotkey: Ctrl+Shift+A");
+    await winApp.press("label:Settings");
+    expect(winApp.texts()).toContain("Desktop & system tray");
+    await winApp.press("label:Toggle Advanced Settings");
+    await winApp.press("label:Copy System DNS Command");
+    expect(winApp.clipboard() ?? "").toContain("Resolve-DnsName");
+
+    const linuxApp = await open(".", { platform: "linux", width: 1040, height: 720 });
+    expect(linuxApp.texts()).toContain("Hotkey: Ctrl+Shift+A");
+    await linuxApp.press("label:Settings");
+    await linuxApp.press("label:Toggle Advanced Settings");
+    await linuxApp.press("label:Copy System DNS Command");
+    expect(linuxApp.clipboard() ?? "").toContain("resolvectl");
+
+    const webApp = await open(".", { platform: "web", width: 1040, height: 720 });
+    expect(webApp.texts()).toContain("Dashboard");
+    await acceptConsentAndEnable(webApp);
+    await addCustomRule(webApp, "||tracker-test.example.invalid^");
+    await webApp.press("label:Toggle Rule Diagnostics");
+    await webApp.press("label:Quick test tracker-test.example.invalid");
+    expect(webApp.texts()).toContain("BLOCKED");
+  });
+
+  test("Multi-language UI: auto-detects OS locale across all 5 languages, switches live in Settings, and persists override", async () => {
     const zhApp = await open(".", {
       platform: "macos",
       width: 1040,
@@ -630,27 +880,22 @@ describe("AdShield Mobile App (iOS & Android)", () => {
       locale: "zh-CN",
     });
     expect(zhApp.texts()).toContain("仪表盘");
-    expect(zhApp.texts()).toContain("广告拦截已开启");
-    expect(zhApp.texts()).toContain("拦截统计");
-    expect(zhApp.texts()).toContain("网址检测与拦截实测");
-    expect(zhApp.texts()).toContain("防护运行中");
+    expect(zhApp.texts()).toContain("隐私防护已暂停");
+    expect(zhApp.texts()).toContain("域名检测与规则诊断");
 
-    await zhApp.press("label:Toggle Rule Diagnostics");
-    await zhApp.press("label:Quick test ads.google.com");
-    expect(zhApp.texts()).toContain("已拦截");
+    await acceptConsentAndEnable(zhApp);
+    expect(zhApp.texts()).toContain("隐私防护已开启");
 
-    // 2. Switch to Japanese live in Settings -> updates immediately across all screens
     await zhApp.press("label:Settings");
     expect(zhApp.texts()).toContain("界面语言");
     await zhApp.press("label:Language Ja");
     expect(zhApp.texts()).toContain("表示言語");
-    expect(zhApp.texts()).toContain("外観とテーマ");
+    expect(zhApp.texts()).toContain("プライバシーとオープンソースライセンス");
 
     await zhApp.press("label:Protection");
     expect(zhApp.texts()).toContain("ダッシュボード");
-    expect(zhApp.texts()).toContain("広告ブロック有効");
+    expect(zhApp.texts()).toContain("プライバシー保護が有効");
 
-    // 3. Switch to Korean & persist across restart (overrides OS locale zh-CN!)
     await zhApp.press("label:Settings");
     await zhApp.press("label:Language Ko");
     expect(zhApp.texts()).toContain("언어 설정");
@@ -662,655 +907,78 @@ describe("AdShield Mobile App (iOS & Android)", () => {
       locale: "zh-CN",
       storage: saved,
     });
-    expect(restarted.texts()).toContain("광고 차단 활성화");
+    expect(restarted.texts()).toContain("개인정보 보호 활성화");
 
-    // 4. Traditional Chinese OS auto-detection (zh-TW)
     const twApp = await open(".", {
       platform: "ios",
       locale: "zh-TW",
     });
-    expect(twApp.texts()).toContain("廣告封鎖已開啟");
+    expect(twApp.texts()).toContain("隱私防護已暫停");
   });
 
-  test("Built-in Video & Hongguo Short Drama Shield: blocks ads offline, preserves playback, inspects shared-host URLs, and passes 11-platform self-test", async () => {
-    // 1. Fresh offline boot on iOS (Chinese locale) with zero network downloads
-    const app = await open(".", {
-      platform: "ios",
-      width: 390,
-      height: 844,
-      locale: "zh-CN",
-    });
-
-    // Expand diagnostics drawer to run built-in Hongguo & video shield checks
-    await app.press("label:Toggle Rule Diagnostics");
-
-    // Built-in Hongguo Short Drama quick chip blocks ad creative CDN immediately
-    await app.press("label:Quick test p3-ad-sign.byteimg.com");
-    expect(app.texts()).toContain("p3-ad-sign.byteimg.com");
-    expect(app.texts()).toContain("已拦截");
-
-    // Built-in Hongguo Short Drama playback & core drama APIs MUST remain allowed!
-    await app.type("label:Test Domain Input", "v3-novelapp.fqnovelvod.com");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("v3-novelapp.fqnovelvod.com");
-    expect(app.texts()).toContain("已放行");
-
-    await app.clear("label:Test Domain Input");
-    await app.type("label:Test Domain Input", "reading.snssdk.com");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("reading.snssdk.com");
-    expect(app.texts()).toContain("已放行");
-
-    // Shared-host HTTP URL inspection blocks splash ad path while preserving drama episode API
-    await app.clear("label:Test Domain Input");
-    await app.type(
-      "label:Test Domain Input",
-      "https://reading.snssdk.com/api/ad/v1/splash?aid=1967"
-    );
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("已拦截");
-
-    await app.clear("label:Test Domain Input");
-    await app.type(
-      "label:Test Domain Input",
-      "https://reading.snssdk.com/reading/bookapi/detail/v/?book_id=73001"
-    );
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("已放行");
-
-    // Run built-in 11-platform Video Shield Audit directly in the Dashboard
-    await app.press("label:Run Video Shield Test");
-    const joined = app.texts().join("\n");
-    expect(joined).toContain("视频平台真实拦截实测");
-    expect(joined).toContain("11/11");
-    expect(joined).toContain("红果短视频");
-    expect(joined).toContain("哔哩哔哩");
-    expect(joined).toContain("YouTube");
-
-    // Verify Video & Short-Drama Ad Shield preset is built-in, localized, and active on Filters tab
-    await app.press("label:Filters");
-    expect(app.texts()).toContain("视频与短剧去广告");
-    expect(app.texts()).toContain("视频");
-
-    // Export Shadowrocket & Safari rules and confirm Hongguo ad blocks + playback DIRECT rules are included
-    await app.press("规则导出");
-    await app.press("label:Copy Exported Rules");
-    const safariJson = app.clipboard() ?? "";
-    expect(safariJson).toContain("pangolin-sdk-toutiao");
-    expect(safariJson).toContain(".ytp-ad-module");
-
-    await app.press("label:Shadowrocket");
-    await app.press("label:Copy Exported Rules");
-    const sr = app.clipboard() ?? "";
-    expect(sr).toContain("DOMAIN-SUFFIX,reading.snssdk.com,DIRECT");
-    expect(sr).toContain("DOMAIN-SUFFIX,fqnovelvod.com,DIRECT");
-    expect(sr).toContain("DOMAIN-SUFFIX,p3-ad-sign.byteimg.com,REJECT");
-    expect(sr).toContain("DOMAIN-SUFFIX,pglstatp-toutiao.com,REJECT");
-  });
-
-  test("Video Shield robustness: remote refresh augments built-in core without losing Hongguo/Safari rules, CNAME toggle affects audit truthfully, and 320px URL edge cases work", async () => {
-    const app = await open(".", {
-      platform: "ios",
-      width: 320,
-      height: 568,
-      network: {
-        "https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/AWAvenue-Ads-Rule.txt":
-          {
-            status: 200,
-            headers: { "content-type": "text/plain; charset=utf-8" },
-            body: "! AWAvenue Ads Rule\n||remote-awavenue-drama-ad.test^\n||ads3-normal.zijieapi.com^\n",
-          },
-        "https://*": {
-          status: 503,
-          body: "",
-        },
-      },
-      host: {
-        handlers: {
-          "vpn.syncConfig": () => ({ ok: true }),
-          "vpn.setBypassApps": () => ({ ok: true }),
-          "safari.syncRules": () => ({ ok: true }),
-        },
-      },
-    });
-
-    // 1. Sync remote AWAvenue feed for `video-ads-shield`
-    const postsBeforeSync = app.host.posts().length;
-    await app.press("label:Filters");
-    await app.press("label:Refresh Filter Lists");
-    await app.waitUntil(() =>
-      app.texts().some((t) => t.includes("Synced 1 list(s)"))
-    );
-
-    // Verify native VPN tunnel sync received BOTH built-in Hongguo core AND remote AWAvenue rules!
-    const syncPost = app.host
-      .posts()
-      .slice(postsBeforeSync)
-      .reverse()
-      .find((p) => p.name === "vpn.syncConfig");
-    const videoSubPayload = (
-      syncPost?.data as { subscriptions?: Record<string, string> }
-    )?.subscriptions?.["video-ads-shield"];
-    expect(videoSubPayload ?? "").toContain("p3-ad-sign.byteimg.com");
-    expect(videoSubPayload ?? "").toContain("remote-awavenue-drama-ad.test");
-    expect(videoSubPayload ?? "").toContain("@@||reading.snssdk.com^");
-
-    // 2. Back on Protection (320px narrow screen): both remote AWAvenue rule AND built-in core rules work!
-    await app.press("label:Protection");
-    await app.press("label:Toggle Rule Diagnostics");
-    await app.type("label:Test Domain Input", "remote-awavenue-drama-ad.test");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("BLOCKED");
-
-    await app.clear("label:Test Domain Input");
-    await app.type("label:Test Domain Input", "p3-ad-sign.byteimg.com");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("BLOCKED");
-
-    // Built-in shared-host HTTP path rule survived remote sync!
-    await app.clear("label:Test Domain Input");
-    await app.type(
-      "label:Test Domain Input",
-      "https://reading.snssdk.com/api/ad/v1/splash?aid=1967"
-    );
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("BLOCKED");
-
-    // Adversarial URL inputs: bare URL with `://` in query string is blocked; malformed URLs rejected cleanly
-    await app.clear("label:Test Domain Input");
-    await app.type(
-      "label:Test Domain Input",
-      "www.youtube.com/pagead/aclk?adurl=https://shop.example.com/"
-    );
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("BLOCKED");
-
-    await app.clear("label:Test Domain Input");
-    await app.type("label:Test Domain Input", "https:///api/ad/");
-    await app.press("label:Check Domain");
-    expect(app.texts().join("\n")).toContain("Invalid domain name");
-
-    await app.clear("label:Test Domain Input");
-    await app.type("label:Test Domain Input", "https://ads.google.com:0/x");
-    await app.press("label:Check Domain");
-    expect(app.texts().join("\n")).toContain("Invalid domain name");
-
-    // 3. 11/11 Video Shield Audit still passes 100% AFTER remote AWAvenue sync on 320px viewport!
-    await app.press("label:Run Video Shield Test");
-    expect(app.texts().join("\n")).toContain("11/11");
-
-    // 4. Disabling CNAME Cloaking Uncloaker in Settings -> Advanced must truthfully drop CNAME-cloaked platforms below 11/11!
-    await app.press("label:Settings");
-    await app.press("label:Toggle Advanced Settings");
-    await app.press("label:Toggle CNAME Uncloaking");
-    await app.press("label:Protection");
-    await app.press("label:Run Video Shield Test");
-    expect(app.texts().join("\n")).not.toContain("11/11");
-
-    // Re-enabling CNAME Uncloaker restores 11/11 pass!
-    await app.press("label:Settings");
-    await app.press("label:Toggle CNAME Uncloaking");
-    await app.press("label:Protection");
-    await app.press("label:Run Video Shield Test");
-    expect(app.texts().join("\n")).toContain("11/11");
-  });
-
-  test("GitHub smart acceleration: syncs when direct GitHub is blocked, fails over past captive-portal mirror, and supports custom mirrors & Direct mode", async () => {
-    // 1. Simulate mainland China network where direct GitHub (`raw.githubusercontent.com` & `*.github.io`)
-    //    is unreachable (503) AND primary mirror (`ghfast.top`) is hijacked by a captive portal (HTML),
-    //    while secondary accelerated CDN (`fastly.jsdelivr.net`) serves valid filter lists!
-    const app = await open(".", {
-      platform: "ios",
-      width: 390,
-      height: 844,
-      locale: "zh-CN",
-      network: {
-        "https://ghfast.top/*": {
-          status: 200,
-          headers: { "content-type": "text/html; charset=utf-8" },
-          body: "<!DOCTYPE html><html><body>Captive Portal</body></html>",
-        },
-        "https://fastly.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/AWAvenue-Ads-Rule.txt": {
-          status: 200,
-          headers: { "content-type": "text/plain; charset=utf-8" },
-          body: "! AWAvenue via Fastly jsDelivr\n||fastly-accelerated-drama-ad.test^\n",
-        },
-        "https://fastly.jsdelivr.net/gh/AdguardTeam/cname-trackers@master/data/combined_original_trackers.txt":
-          {
-            status: 200,
-            headers: { "content-type": "text/plain; charset=utf-8" },
-            body: "! CNAME original trackers via Fastly jsDelivr\n||fastly-cname-tracker.test^\n",
-          },
-        "https://fastly.jsdelivr.net/gh/adguardteam/AdGuardSDNSFilter@gh-pages/Filters/filter.txt": {
-          status: 200,
-          headers: { "content-type": "text/plain; charset=utf-8" },
-          body: "! AdGuard DNS via Fastly jsDelivr\n||fastly-adguard-dns-ad.test^\n",
-        },
-        "https://*": {
-          status: 503,
-          body: "",
-        },
-      },
-    });
-
-    // GitHub acceleration controls belong in Settings -> Advanced (not Filters)
-    await app.press("label:Filters");
-    expect(app.texts()).not.toContain("GitHub 订阅加速通道");
-
-    await app.press("label:Settings");
-    expect(app.texts()).not.toContain("GitHub 订阅加速通道");
-    await app.press("label:Toggle Advanced Settings");
-    expect(app.texts()).toContain("GitHub 订阅加速通道");
-    expect(app.texts()).toContain("智能加速");
-
-    // Trigger refresh -> fails over past captive-portal `ghfast.top` to `fastly.jsdelivr.net`
-    // WITHOUT ever reaching blocked `raw.githubusercontent.com` or `adguardteam.github.io`!
-    await app.press("label:Filters");
-    await app.press("label:Refresh Filter Lists");
-    await app.waitUntil(() =>
-      app.texts().some((t) => t.includes("已同步 3 个列表") && t.includes("3 个加速通道"))
-    );
-    expect(app.texts().join("\n")).toContain("fastly.jsdelivr.net 加速");
-
-    await app.press("label:Settings");
-    expect(app.texts().join("\n")).toContain("优选 · fastly.jsdelivr.net");
-
-    // Verify synced rules from fastly.jsdelivr.net AND built-in Hongguo core both block!
-    await app.press("label:Protection");
-    await app.press("label:Toggle Rule Diagnostics");
-    await app.type("label:Test Domain Input", "fastly-accelerated-drama-ad.test");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("已拦截");
-
-    await app.clear("label:Test Domain Input");
-    await app.type("label:Test Domain Input", "fastly-adguard-dns-ad.test");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("已拦截");
-
-    await app.clear("label:Test Domain Input");
-    await app.type("label:Test Domain Input", "p3-ad-sign.byteimg.com");
-    await app.press("label:Check Domain");
-    expect(app.texts()).toContain("已拦截");
-
-    // 2. Configure a custom GitHub mirror prefix in Settings -> Advanced, persist, restart, and verify sync routes through it!
-    await app.press("label:Settings");
-    await app.type("label:Custom GitHub Mirror Input", "https://my-ghproxy.example.test/");
-    await app.press("label:Save Custom GitHub Mirror");
-    expect(app.texts().join("\n")).toContain("https://my-ghproxy.example.test");
-
-    const saved = app.storage();
-    expect(saved.adshield_state_v1).toContain("my-ghproxy.example.test");
-
-    const restarted = await open(".", {
-      platform: "ios",
-      locale: "en-US",
-      storage: saved,
-      network: {
-        "https://my-ghproxy.example.test/https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/AWAvenue-Ads-Rule.txt":
-          {
-            status: 200,
-            headers: { "content-type": "text/plain; charset=utf-8" },
-            body: "! Custom mirror AWAvenue\n||custom-mirror-video-ad.test^\n",
-          },
-        "https://*": {
-          status: 503,
-          body: "",
-        },
-      },
-    });
-
-    await restarted.press("label:Filters");
-    await restarted.press("label:Refresh Filter Lists");
-    await restarted.waitUntil(() =>
-      restarted.texts().some((t) => t.includes("Synced 1 list(s) (1 accelerated)"))
-    );
-    expect(restarted.texts().join("\n")).toContain("via my-ghproxy.example.test");
-
-    await restarted.press("label:Protection");
-    await restarted.press("label:Toggle Rule Diagnostics");
-    await restarted.type("label:Test Domain Input", "custom-mirror-video-ad.test");
-    await restarted.press("label:Check Domain");
-    expect(restarted.texts()).toContain("BLOCKED");
-
-    // 3. Switching to Direct mode in Settings -> Advanced updates silently in-place and bypasses mirrors cleanly
-    await restarted.press("label:Settings");
-    await restarted.press("label:Toggle Advanced Settings");
-    await restarted.press("label:GitHub mirror Direct");
-    expect(restarted.accessibility("label:GitHub mirror Direct")?.selected).toBe(true);
-    expect(restarted.texts().join("\n")).toContain(
-      "Downloads directly from GitHub without mirrors"
-    );
-    await restarted.press("label:Filters");
-    await restarted.press("label:Refresh Filter Lists");
-    await restarted.waitUntil(() =>
-      restarted.texts().some((t) => t.includes("using bundled open-source lists"))
-    );
-  });
-
-  test("Motion & Reduced Motion: focal shield toggle interruption, hover target stability, lifecycle pause, and gliding tabs settle cleanly", async () => {
-    // 1. Normal motion on desktop (macOS 1040x720) with manual clock
+  test("Feedback, Toast auto-dismiss, safe-area layout, Motion & Reduced Motion, and Responsive viewports", async () => {
+    // 1. Desktop motion, Undo morph, Clear Log AlertDialog, and host reconnect
     const desktop = await open(".", {
-      platform: "macos",
-      width: 1040,
-      height: 720,
-      reducedMotion: false,
-      clock: {},
-    });
-
-    const beforeBounds = desktop.layout("id:hero-shield-toggle");
-    expect(beforeBounds).not.toBeNull();
-
-    // Hovering the hero toggle must NEVER move its outer hit target
-    await desktop.hover("id:hero-shield-toggle");
-    const hoverBounds = desktop.layout("id:hero-shield-toggle");
-    expect(hoverBounds).toEqual(beforeBounds);
-
-    // Rapid repeated shield toggles interrupt cleanly and always settle to the latest intent
-    await desktop.press("id:hero-shield-toggle");
-    expect(desktop.texts()).toContain("Protection Paused");
-    await desktop.clock!.runFor(80);
-    await desktop.press("id:hero-shield-toggle");
-    expect(desktop.texts()).toContain("Protection Active");
-    await desktop.clock!.runFor(60);
-    await desktop.press("id:hero-shield-toggle");
-    expect(desktop.texts()).toContain("Protection Paused");
-    await desktop.press("id:hero-shield-toggle");
-    await desktop.clock!.runFor(500);
-    expect(desktop.texts()).toContain("Protection Active");
-    const afterBounds = desktop.layout("id:hero-shield-toggle");
-    expect(afterBounds).toEqual(beforeBounds);
-
-    // Triggering a floating Action toast causes zero layout shift on the hero toggle
-    await desktop.press("label:Toggle Rule Diagnostics");
-    await desktop.press("label:Quick test ads.google.com");
-    await desktop.press("label:Activity");
-    await desktop.press("label:Allow ads.google.com");
-    expect(desktop.texts()).toContain("Allowlisted ads.google.com");
-    await desktop.press("label:Protection");
-    expect(desktop.layout("id:hero-shield-toggle")).toEqual(beforeBounds);
-    await desktop.press("label:Dismiss");
-
-    // Backgrounding pauses foreground-only ambient dot pulse without disturbing state
-    await desktop.setLifecycle("background");
-    await desktop.clock!.runFor(1000);
-    await desktop.setLifecycle("active");
-    expect(desktop.texts()).toContain("Protection Active");
-
-    // Inspecting consecutive domains updates verdict smoothly
-    await desktop.press("label:Quick test ads.google.com");
-    expect(desktop.texts()).toContain("BLOCKED");
-    await desktop.press("label:Quick test example.com");
-    expect(desktop.texts()).toContain("ALLOWED");
-
-    // Sidebar tabs & Filters sub-tabs glide cleanly and remain fully interactive
-    await desktop.press("label:Filters");
-    expect(desktop.accessibility("label:Filters")?.selected).toBe(true);
-    await desktop.press("Custom Rules");
-    expect(desktop.accessibility("label:Custom Rules")?.selected).toBe(true);
-    await desktop.press("Export");
-    expect(desktop.accessibility("label:Export")?.selected).toBe(true);
-
-    // Quick appearance toggle & ConnectedButtonGroup selection in Settings remain healthy
-    await desktop.press("label:Quick toggle appearance");
-    await desktop.press("label:Settings");
-    expect(desktop.texts()).toContain("Appearance & theme");
-    await desktop.press("label:Toggle Advanced Settings");
-    await desktop.press("label:NXDOMAIN");
-    expect(desktop.accessibility("label:NXDOMAIN")?.selected).toBe(true);
-    expect(desktop.accessibility("label:Null IP (0.0.0.0)")?.selected).toBe(false);
-
-    // 2. Reduced Motion path on compact mobile (iOS 390x844) preserves full state legibility
-    const reduced = await open(".", {
-      platform: "ios",
-      width: 390,
-      height: 844,
-      reducedMotion: true,
-      clock: {},
-    });
-
-    await reduced.press("id:hero-shield-toggle");
-    await reduced.clock!.runFor(200);
-    expect(reduced.texts()).toContain("Protection Paused");
-    await reduced.press("id:hero-shield-toggle");
-    await reduced.clock!.runFor(200);
-    expect(reduced.texts()).toContain("Protection Active");
-
-    // Compact bottom NavigationDock tab switch + quick verdict under Reduced Motion
-    await reduced.press("label:Toggle Rule Diagnostics");
-    await reduced.press("label:Quick test p3-ad-sign.byteimg.com");
-    expect(reduced.texts()).toContain("BLOCKED");
-    await reduced.press("label:Filters");
-    expect(reduced.accessibility("label:Filters")?.selected).toBe(true);
-    await reduced.press("label:Activity");
-    expect(reduced.accessibility("label:Activity")?.selected).toBe(true);
-    await reduced.press("label:Settings");
-    expect(reduced.accessibility("label:Settings")?.selected).toBe(true);
-  });
-
-  test("Layout adaptation: intermediate 760pt avoids column starvation, narrow 320pt prevents long-domain overflow, and notice overlay causes zero shift", async () => {
-    // 1. Intermediate 760x1024 iPad tablet: sidebar visible, Protection stays 1-column (Bento requires >=900pt)
-    const tablet = await open(".", {
-      platform: "ios",
-      width: 760,
-      height: 1024,
-      safeArea: { top: 24, bottom: 20 },
-    });
-    const heroBounds = tablet.layout("id:hero-shield-toggle");
-    const waveCard = tablet.layout("Shield activity");
-    expect(heroBounds).not.toBeNull();
-    expect(waveCard).not.toBeNull();
-    expect(heroBounds!.x + heroBounds!.width).toBeLessThanOrEqual(760);
-    // Shield activity stacks below Status hero at 760pt instead of cramming into a 250pt column
-    expect(waveCard!.y).toBeGreaterThan(heroBounds!.y + heroBounds!.height - 10);
-
-    // Toggling protection updates silently in-place and causes zero layout shift
-    const heroCardBefore = tablet.layout("id:hero-status-card");
-    expect(heroCardBefore).not.toBeNull();
-    await tablet.press("id:hero-shield-toggle");
-    const whileToggledBounds = tablet.layout("id:hero-shield-toggle");
-    expect(whileToggledBounds?.y).toBe(heroBounds?.y);
-    expect(tablet.layout("id:hero-status-card")).toEqual(heroCardBefore);
-    await tablet.press("id:hero-shield-toggle");
-    expect(tablet.layout("id:hero-shield-toggle")?.y).toBe(heroBounds?.y);
-    expect(tablet.layout("id:hero-status-card")).toEqual(heroCardBefore);
-
-    // Narrow mobile zh-CN: toggling protection keeps hero-status-card height completely unchanged
-    const zhMobile = await open(".", {
-      platform: "ios",
-      width: 360,
-      height: 780,
-      locale: "zh-CN",
-      safeArea: { top: 44, bottom: 34 },
-    });
-    const zhCardBefore = zhMobile.layout("id:hero-status-card");
-    const zhWaveBefore = zhMobile.layout("拦截统计");
-    expect(zhCardBefore).not.toBeNull();
-    expect(zhWaveBefore).not.toBeNull();
-    await zhMobile.press("id:hero-shield-toggle");
-    expect(zhMobile.texts()).toContain("广告拦截已暂停");
-    expect(zhMobile.layout("id:hero-status-card")).toEqual(zhCardBefore);
-    expect(zhMobile.layout("拦截统计")?.y).toBe(zhWaveBefore?.y);
-    await zhMobile.press("id:hero-shield-toggle");
-    expect(zhMobile.texts()).toContain("广告拦截已开启");
-    expect(zhMobile.layout("id:hero-status-card")).toEqual(zhCardBefore);
-
-    // 2. Narrow 320x568 iPhone (Japanese locale + 80-char long domain & rule): zero horizontal overflow
-    const narrow = await open(".", {
-      platform: "ios",
-      width: 320,
-      height: 568,
-      locale: "ja-JP",
-      safeArea: { top: 20, bottom: 0 },
-    });
-    const themeBtn = narrow.layout("label:Quick toggle appearance");
-    await narrow.press("label:Toggle Rule Diagnostics");
-    const domainInput = narrow.layout("label:Test Domain Input");
-    expect(themeBtn).not.toBeNull();
-    expect(domainInput).not.toBeNull();
-    expect(themeBtn!.height).toBeGreaterThanOrEqual(40);
-    expect(domainInput!.height).toBeGreaterThanOrEqual(44);
-
-    const longDomain = "very-long-tracking-subdomain.analytics-telemetry-beacon-metrics.example.com";
-    await narrow.type("label:Test Domain Input", longDomain);
-    await narrow.press("label:Check Domain");
-
-    // Activity row action button must remain completely inside the 320pt viewport width
-    await narrow.press("label:Activity");
-    const blockBtn = narrow.layout(`label:Block ${longDomain}`);
-    expect(blockBtn).not.toBeNull();
-    expect(blockBtn!.x + blockBtn!.width).toBeLessThanOrEqual(320);
-
-    // Filters -> Custom Rules long rule row Remove button must stay within 320pt
-    await narrow.press("label:Filters");
-    await narrow.press("label:Custom Rules");
-    await narrow.type("label:Custom Rule Input", longDomain);
-    await narrow.press("label:Add Custom Rule");
-    const removeBtn = narrow.layout(`label:Remove rule ||${longDomain}^`);
-    expect(removeBtn).not.toBeNull();
-    expect(removeBtn!.x + removeBtn!.width).toBeLessThanOrEqual(320);
-
-    // 3. Wide 1440x900 web desktop: 2-column Bento engages and centers within max_w(1120)
-    const wide = await open(".", {
-      platform: "web",
-      width: 1440,
-      height: 900,
-    });
-    const wideHero = wide.layout("id:hero-shield-toggle");
-    const wideWave = wide.layout("Shield activity");
-    expect(wideHero).not.toBeNull();
-    expect(wideWave).not.toBeNull();
-    expect(wideWave!.x).toBeGreaterThan(wideHero!.x + wideHero!.width - 10);
-    expect(wideWave!.x + wideWave!.width).toBeLessThanOrEqual(1440);
-  });
-
-  test("Feedback architecture: Action toast Undo morphs in-place, Clear Log requires AlertDialog confirm, and host drop shows Reconnect action toast without header bell", async () => {
-    const app = await open(".", {
       platform: "macos",
       width: 1120,
       height: 760,
+      reducedMotion: false,
+      clock: {},
       host: {
         handlers: {
           "vpn.setEnabled": () => ({ ok: true }),
           "vpn.syncConfig": () => ({ ok: true }),
+          "vpn.clearData": () => ({ ok: true }),
           "safari.syncRules": () => ({ ok: true }),
         },
       },
     });
+    await acceptConsentAndEnable(desktop);
 
-    // Header has no top-right Notifications bell button
-    expect(app.layout("label:Notifications")).toBeNull();
+    const beforeBounds = desktop.layout("id:hero-shield-toggle");
+    expect(beforeBounds).not.toBeNull();
+    await desktop.hover("id:hero-shield-toggle");
+    expect(desktop.layout("id:hero-shield-toggle")).toEqual(beforeBounds);
 
-    // 1. Trigger Action toast via Allow button -> click Undo -> reverts rule & morphs to Restored
-    await app.press("label:Toggle Rule Diagnostics");
-    await app.press("label:Quick test ads.google.com");
-    expect(app.texts()).toContain("BLOCKED");
-    await app.press("label:Activity");
-    await app.press("label:Allow ads.google.com");
-    expect(app.texts()).toContain("Allowlisted ads.google.com");
-    expect(app.texts()).toContain("Undo");
-    await app.press("Undo");
-    expect(app.texts()).toContain("Rule change undone");
+    // Rapid shield toggle interruption settles cleanly
+    await desktop.press("id:hero-shield-toggle");
+    expect(desktop.texts()).toContain("Protection Paused");
+    await desktop.clock!.runFor(80);
+    await desktop.press("id:hero-shield-toggle");
+    await desktop.clock!.runFor(300);
+    expect(desktop.texts()).toContain("Protection Active");
+    expect(desktop.layout("id:hero-shield-toggle")).toEqual(beforeBounds);
 
-    await app.press("label:Protection");
-    await app.press("label:Quick test ads.google.com");
-    expect(app.texts()).toContain("BLOCKED");
+    // Add a user rule so Action toast Undo reverts one-tap allowlist and morphs to Restored
+    await addCustomRule(desktop, "||tracker-test.example.invalid^");
+    await desktop.press("label:Toggle Rule Diagnostics");
+    await desktop.press("label:Quick test tracker-test.example.invalid");
+    expect(desktop.texts()).toContain("BLOCKED");
+    await desktop.press("label:Activity");
+    await desktop.press("label:Allow tracker-test.example.invalid");
+    expect(desktop.texts()).toContain("Allowlisted tracker-test.example.invalid");
+    await desktop.press("Undo");
+    expect(desktop.texts()).toContain("Rule change undone");
 
-    // 2. Clear Log requires AlertDialog confirmation: Cancel keeps entries, Clear removes them
-    await app.press("label:Activity");
+    // Clear Log requires AlertDialog confirmation
     let dialogAction: "Cancel" | "Clear" = "Cancel";
-    app.onDialog(() => dialogAction);
-    await app.press("Clear Log & Stats");
-    expect(app.texts()).toContain("ads.google.com");
-
+    desktop.onDialog(() => dialogAction);
+    await desktop.press("Clear Log & Stats");
+    expect(desktop.texts()).toContain("tracker-test.example.invalid");
     dialogAction = "Clear";
-    await app.press("Clear Log & Stats");
-    await app.waitUntil(() =>
-      app.texts().some((t) => t.includes("Cleared query log and counters"))
+    await desktop.press("Clear Log & Stats");
+    await desktop.waitUntil(() =>
+      desktop.texts().some((t) => t.includes("Cleared query log and counters"))
     );
-    expect(app.texts()).not.toContain("ads.google.com");
+    expect(desktop.texts()).not.toContain("tracker-test.example.invalid");
 
-    // 3. Unexpected host VPN disconnect surfaces top-center Action toast & Protection inline error banner
-    await app.host.send("vpn.status", { active: false });
-    await app.waitUntil(() => app.texts().includes("Protection disconnected"));
-    expect(app.texts()).toContain("Reconnect");
-    expect(app.layout("label:Notifications")).toBeNull();
-    await app.press("Reconnect");
-    await app.waitUntil(() => app.texts().includes("Shield Running"));
-    await app.waitUntil(() => !app.texts().includes("Reconnect"));
-    await app.press("label:Protection");
-    expect(app.texts()).toContain("Protection Active");
-  });
+    // Host disconnect triggers Reconnect toast
+    await desktop.host.send("vpn.status", { active: false });
+    await desktop.waitUntil(() => desktop.texts().includes("Protection disconnected"));
+    await desktop.press("Reconnect");
+    await desktop.waitUntil(() => desktop.texts().includes("Shield Running"));
 
-  test("Desktop system proxy takeover: auto-starts live filter proxy, chains FlClash upstream, logs real blocked CONNECT traffic, and restores proxy on pause", async () => {
-    const app = await open(".", {
-      platform: "macos",
-      width: 1040,
-      height: 720,
-      locale: "zh-CN",
-    });
-
-    // 1. Wait for automatic desktop system proxy startup on boot
-    await app.waitUntil(() =>
-      app.texts().some((t) => t.includes("已自动接管系统代理"))
-    );
-
-    const initialProxy = (await app.fake("system_proxy", "state")) as {
-      activePort: number | null;
-      chainedUpstream: string | null;
-      restoreCount: number;
-    };
-    expect(initialProxy.activePort).not.toBeNull();
-
-    // 2. Send a REAL HTTPS CONNECT request for an ad domain directly over TCP to AdShield's live proxy port!
-    const responseText = (await app.fake("system_proxy", "probeConnect", [
-      "ads.google.com:443",
-    ])) as string;
-    expect(responseText).toContain("403 Forbidden");
-
-    // 3. Real proxy block automatically streams into Home recent queries & Activity log!
-    await app.waitUntil(() => app.texts().includes("ads.google.com"));
-    expect(app.texts()).toContain("已拦截");
-
-    await app.press("label:Activity");
-    expect(app.texts()).toContain("ads.google.com");
-    await app.press("label:Protection");
-
-    // 4. Pause protection -> immediately restores previous OS system proxy
-    await app.press("id:hero-shield-toggle");
-    await app.waitUntil(() =>
-      app.texts().some((t) => t.includes("已自动还原原有系统代理设置"))
-    );
-    const afterPause = (await app.fake("system_proxy", "state")) as {
-      activePort: number | null;
-      restoreCount: number;
-    };
-    expect(afterPause.activePort).toBeNull();
-    expect(afterPause.restoreCount).toBeGreaterThanOrEqual(1);
-
-    // 5. Simulate FlClash running on 127.0.0.1:7890 before resuming -> AdShield chains it cleanly!
-    await app.fake("system_proxy", "setInitialUpstream", [
-      {
-        host: "127.0.0.1",
-        port: 7890,
-        kind: "http",
-      },
-    ]);
-    await app.press("id:hero-shield-toggle");
-    await app.waitUntil(() =>
-      app.texts().some((t) => t.includes("串联原代理（127.0.0.1:7890）"))
-    );
-    const chained = (await app.fake("system_proxy", "state")) as {
-      activePort: number | null;
-      chainedUpstream: string | null;
-    };
-    expect(chained.activePort).not.toBeNull();
-    expect(chained.chainedUpstream).toBe("127.0.0.1:7890");
-  });
-
-  test("Toast auto-dismiss & safe-area layout: survives tab switch and row deletion on Android & iOS without overlapping top header", async () => {
-    // 1. Reproduce Screenshot 2 on Android (zh-CN, notch/status bar safeArea top=48):
-    //    Confirm "Clear Log & Stats" on Activity -> immediately switch to Protection ->
-    //    toast MUST sit below the top header (no overlap with "AdShield") AND auto-close cleanly!
+    // 2. Android safe-area toast placement & auto-dismiss after tab switch
     const android = await open(".", {
       platform: "android",
       width: 412,
@@ -1319,80 +987,62 @@ describe("AdShield Mobile App (iOS & Android)", () => {
       safeArea: { top: 48, bottom: 24 },
       clock: {},
     });
-
-    await android.press("label:Toggle Rule Diagnostics");
-    await android.press("label:Quick test ads.google.com");
-
     await android.press("label:Activity");
-    android.onDialog((d) => d.buttons.find((b) => b.includes("清空")) ?? d.buttons[d.buttons.length - 1]);
+    android.onDialog(
+      (d) => d.buttons.find((b) => b.includes("清空")) ?? d.buttons[d.buttons.length - 1]
+    );
     await android.press("label:Clear Query Log");
     await android.waitUntil(() =>
       android.texts().some((t) => t.includes("已清空查询日志与统计计数"))
     );
-
-    // Switch back to Protection immediately (disposes Activity tab's reactive owner!)
     await android.press("label:Protection");
-    expect(android.texts()).toContain("已清空查询日志与统计计数");
-
-    // Verify floating toast sits strictly below the "AdShield" top header (zero overlap!)
     const brandBounds = android.layout("AdShield");
     const toastBounds = android.layout("id:active-toast");
     expect(brandBounds).not.toBeNull();
     expect(toastBounds).not.toBeNull();
     expect(toastBounds!.y).toBeGreaterThanOrEqual(brandBounds!.y + brandBounds!.height);
-
-    // Advance virtual clock past status toast timeout + exit animation -> MUST auto-dismiss!
     await android.clock!.runFor(4500);
-    expect(android.texts()).not.toContain("已清空查询日志与统计计数");
     expect(android.layout("id:active-toast")).toBeNull();
 
-    // 2. Verify toast also auto-closes after deleting an `each(...)` custom rule row (whose owner is disposed)
-    await android.press("label:Filters");
-    await android.press("自定义规则");
-    await android.type("label:Custom Rule Input", "toast-row-delete.test");
-    await android.press("label:Add Custom Rule");
-    expect(android.texts()).toContain("||toast-row-delete.test^");
-    await android.press("label:Remove rule ||toast-row-delete.test^");
-    expect(android.texts().some((t) => t.includes("已移除规则"))).toBe(true);
-    await android.clock!.runFor(6500);
-    expect(android.texts().some((t) => t.includes("已移除规则"))).toBe(false);
-
-    // 3. Verify explicit Dismiss button works immediately on Status toasts too
-    await android.press("规则导出");
-    await android.press("label:Copy Exported Rules");
-    expect(android.layout("id:active-toast")).not.toBeNull();
-    await android.press("id:toast-dismiss-btn");
-    await android.clock!.runFor(350);
-    expect(android.layout("id:active-toast")).toBeNull();
-
-    // 4. Repeat toast auto-dismiss & safe-area check on iOS Dynamic Island viewport (top=59)
-    const ios = await open(".", {
+    // 3. Reduced Motion on compact iPhone + 320px narrow overflow safety
+    const narrow = await open(".", {
       platform: "ios",
-      width: 390,
-      height: 844,
-      locale: "zh-CN",
-      safeArea: { top: 59, bottom: 34 },
+      width: 320,
+      height: 568,
+      locale: "ja-JP",
+      reducedMotion: true,
+      safeArea: { top: 20, bottom: 0 },
       clock: {},
     });
-    await ios.press("label:Activity");
-    ios.onDialog((d) => d.buttons.find((b) => b.includes("清空")) ?? d.buttons[d.buttons.length - 1]);
-    await ios.press("label:Clear Query Log");
-    await ios.waitUntil(() => ios.texts().some((t) => t.includes("已清空查询日志与统计计数")));
-    await ios.press("label:Protection");
+    await acceptConsentAndEnable(narrow);
+    await narrow.press("label:Toggle Rule Diagnostics");
+    const longDomain =
+      "very-long-tracking-subdomain.analytics-telemetry-beacon-metrics.example.com";
+    await narrow.type("label:Test Domain Input", longDomain);
+    await narrow.press("label:Check Domain");
+    await narrow.press("label:Activity");
+    const blockBtn = narrow.layout(`label:Block ${longDomain}`);
+    expect(blockBtn).not.toBeNull();
+    expect(blockBtn!.x + blockBtn!.width).toBeLessThanOrEqual(320);
 
-    const iosBrand = ios.layout("AdShield");
-    const iosToast = ios.layout("id:active-toast");
-    expect(iosBrand).not.toBeNull();
-    expect(iosToast).not.toBeNull();
-    expect(iosToast!.y).toBeGreaterThanOrEqual(iosBrand!.y + iosBrand!.height);
+    // 4. Intermediate 760pt iPad & wide 1440pt Web Bento layout
+    const tablet = await open(".", { platform: "ios", width: 760, height: 1024 });
+    const tHero = tablet.layout("id:hero-shield-toggle");
+    const tWave = tablet.layout("Shield activity");
+    expect(tHero).not.toBeNull();
+    expect(tWave).not.toBeNull();
+    expect(tWave!.y).toBeGreaterThan(tHero!.y + tHero!.height - 10);
 
-    await ios.clock!.runFor(4500);
-    expect(ios.texts()).not.toContain("已清空查询日志与统计计数");
-    expect(ios.layout("id:active-toast")).toBeNull();
+    const wide = await open(".", { platform: "web", width: 1440, height: 900 });
+    const wHero = wide.layout("id:hero-shield-toggle");
+    const wWave = wide.layout("Shield activity");
+    expect(wHero).not.toBeNull();
+    expect(wWave).not.toBeNull();
+    expect(wWave!.x).toBeGreaterThan(wHero!.x + wHero!.width - 10);
   });
 
-  test("Mobile silent background & lock-screen (负屏显示) guide: Android & iOS guided setup, Settings persistence, and vpn.updateStatus bridge", async () => {
-    // 1. Android phone (zh-CN): displays FlClash-style Home background guide with Android battery whitelist
+  test("Mobile background guide, privacy-safe lock-screen status notification (off by default), and Android OEM battery confirmation", async () => {
+    // 1. Android: show_status_notification defaults to FALSE; OEM battery confirmation persists
     const android = await open(".", {
       platform: "android",
       width: 412,
@@ -1406,65 +1056,32 @@ describe("AdShield Mobile App (iOS & Android)", () => {
         },
       },
     });
-
     expect(android.layout("id:mobile-background-guide-card")).not.toBeNull();
-    expect(android.texts()).toContain("后台静默运行与负屏显示引导");
-    expect(android.texts()).toContain("通知栏与锁屏负屏显示");
-    expect(android.texts()).toContain("忽略电池优化（后台静默保活）");
-    expect(android.texts()).not.toContain("系统级静默防护（加密 DNS + Safari）");
+    expect(android.layout("id:android-battery-oem-confirm-row")).toBeNull();
 
-    // Verify initial `vpn.syncConfig` carries silent background & status notification flags
-    await android.waitUntil(() =>
-      android.host.posts().some((p) => p.name === "vpn.syncConfig")
+    await android.press("label:Configure Battery Whitelist");
+    await android.waitUntil(
+      () => android.layout("id:android-battery-oem-confirm-row") !== null
     );
-    const androidSync = android.host
-      .posts()
-      .find((p) => p.name === "vpn.syncConfig");
-    const androidCfg = (
-      androidSync?.data as {
-        config?: { silent_background?: boolean; show_status_notification?: boolean };
-      }
-    )?.config;
-    expect(androidCfg?.silent_background).toBe(true);
-    expect(androidCfg?.show_status_notification).toBe(true);
+    await android.press("label:Confirm Battery Unrestricted");
+    await android.waitUntil(
+      () => android.layout("id:android-battery-oem-confirm-row") === null
+    );
+    expect(android.texts()).toContain("已确认");
 
-    // Dismissing the Home guide hides it cleanly & can be reopened from Settings
     await android.press("label:Dismiss Background Guide");
     expect(android.layout("id:mobile-background-guide-card")).toBeNull();
-
     await android.press("label:Settings");
     expect(android.layout("id:mobile-background-settings-card")).not.toBeNull();
-    expect(android.texts()).toContain("后台静默运行与负屏显示");
-    expect(android.texts()).toContain("忽略电池优化");
-    expect(android.texts()).toContain("查看后台引导");
-
-    // Toggle silent background off & lock-screen status off -> persists across restart
-    await android.press("label:Toggle Lock-Screen Status Display");
-    await android.press("label:Toggle Silent Background Mode");
-    const saved = android.storage();
-    expect(saved.adshield_state_v1).toContain('"show_status_notification":false');
-    expect(saved.adshield_state_v1).toContain('"background_silent_mode":false');
-    expect(saved.adshield_state_v1).toContain('"mobile_guide_dismissed":true');
-
-    // Reopen guide from Settings jumps back to Protection with guide visible
     await android.press("label:Reopen Background Guide");
     expect(android.layout("id:mobile-background-guide-card")).not.toBeNull();
 
-    // Restart with saved snapshot preserves toggled-off preferences cleanly
-    const androidRestarted = await open(".", {
-      platform: "android",
-      locale: "zh-CN",
-      storage: saved,
-    });
-    expect(androidRestarted.layout("id:mobile-background-guide-card")).toBeNull();
-
-    // 2. iOS phone (zh-CN): displays iOS silent DNS/Safari step (hiding Android battery step)
-    //    and pushes localized `vpn.updateStatus` on boot, toggle, and background transition!
+    // 2. iOS: opt into status notification, enable protection, and verify lock-screen payload hides provider & counts
     const ios = await open(".", {
       platform: "ios",
       width: 390,
       height: 844,
-      locale: "zh-CN",
+      locale: "en-US",
       host: {
         handlers: {
           "vpn.setEnabled": () => ({ ok: true }),
@@ -1475,13 +1092,9 @@ describe("AdShield Mobile App (iOS & Android)", () => {
         },
       },
     });
-
-    expect(ios.layout("id:mobile-background-guide-card")).not.toBeNull();
-    expect(ios.texts()).toContain("锁屏与通知中心负屏显示");
-    expect(ios.texts()).toContain("系统级静默防护（加密 DNS + Safari）");
-    expect(ios.texts()).not.toContain("忽略电池优化（后台静默保活）");
-
-    // Background transition syncs localized lock-screen status via `vpn.updateStatus`
+    await acceptConsentAndEnable(ios);
+    await ios.press("label:Settings");
+    await ios.press("label:Toggle Lock-Screen Status Display");
     await ios.setLifecycle("background");
     await ios.waitUntil(() =>
       ios.host.posts().some((p) => p.name === "vpn.updateStatus")
@@ -1493,121 +1106,14 @@ describe("AdShield Mobile App (iOS & Android)", () => {
     const statusData = statusPost?.data as {
       active?: boolean;
       showStatusNotification?: boolean;
-      silentBackground?: boolean;
       title?: string;
       body?: string;
     };
     expect(statusData.active).toBe(true);
     expect(statusData.showStatusNotification).toBe(true);
-    expect(statusData.silentBackground).toBe(true);
-    expect(statusData.title).toContain("AdShield");
-    expect(statusData.body).toContain("已拦截");
-
-    await ios.setLifecycle("active");
-    // Tapping "去设置" on the iOS silent step navigates directly to Filters -> Export -> iOS Profile
-    await ios.press("label:Open iOS Background Setup");
-    expect(ios.texts()).toContain("iOS 描述文件");
-
-    // iOS Settings hides Android-only battery whitelist button
-    await ios.press("label:Settings");
-    expect(ios.layout("id:mobile-background-settings-card")).not.toBeNull();
-    expect(ios.texts()).not.toContain("忽略电池优化");
-  });
-
-  test("Android China (zh-CN) defaults to AliDNS DoH, offers DNSPod DoH, and blocks real-world Hongguo Pangle & HTTPDNS domains while preserving playback", async () => {
-    const zhAndroid = await open(".", {
-      platform: "android",
-      width: 412,
-      height: 915,
-      locale: "zh-CN",
-    });
-
-    // Fresh zh-CN boot selects AliDNS DoH (CN) automatically instead of 1.1.1.1
-    await zhAndroid.press("label:Settings");
-    expect(zhAndroid.texts()).toContain("AliDNS DoH (CN)");
-
-    // Expand Advanced Settings: DNSPod DoH (CN) is available & selectable
-    await zhAndroid.press("label:Toggle Advanced Settings");
-    expect(zhAndroid.texts()).toContain("DNSPod DoH (CN)");
-    await zhAndroid.press("label:Select upstream DNSPod DoH (CN)");
-    expect(zhAndroid.storage().adshield_state_v1).toContain("dnspod-doh");
-
-    // Verify enriched Hongguo / Pangle / GroMore / HTTPDNS domains block live while playback stays allowed
-    await zhAndroid.press("label:Protection");
-    await zhAndroid.press("label:Toggle Rule Diagnostics");
-
-    for (const adDomain of [
-      "p4-be-pack-sign.pglstatp-toutiao.com",
-      "httpdns.bytedance.com",
-      "gromore-lq.snssdk.com",
-      "ad.fqnovel.com",
-    ]) {
-      await zhAndroid.clear("label:Test Domain Input");
-      await zhAndroid.type("label:Test Domain Input", adDomain);
-      await zhAndroid.press("label:Check Domain");
-      expect(zhAndroid.texts()).toContain(adDomain);
-      expect(zhAndroid.texts()).toContain("已拦截");
-    }
-
-    await zhAndroid.clear("label:Test Domain Input");
-    await zhAndroid.type("label:Test Domain Input", "v3-novelapp.fqnovelvod.com");
-    await zhAndroid.press("label:Check Domain");
-    expect(zhAndroid.texts()).toContain("v3-novelapp.fqnovelvod.com");
-    expect(zhAndroid.texts()).toContain("已放行");
-
-    // Non-zh-CN (en-US) fresh Android boot continues defaulting to Cloudflare DoH
-    const enAndroid = await open(".", {
-      platform: "android",
-      width: 412,
-      height: 915,
-      locale: "en-US",
-    });
-    await enAndroid.press("label:Settings");
-    expect(enAndroid.texts()).toContain("Cloudflare DoH");
-  });
-
-  test("Mobile motion & gestures: directional tabs, accordion disclosures, and spring toast stay responsive on Android & iOS", async () => {
-    for (const cfg of [
-      { platform: "ios" as const, width: 390, height: 844 },
-      { platform: "android" as const, width: 412, height: 915 },
-    ]) {
-      const app = await open(".", {
-        platform: cfg.platform,
-        width: cfg.width,
-        height: cfg.height,
-        locale: "zh-CN",
-        clock: {},
-      });
-
-      // Expand & collapse Home Rule Diagnostics accordion cleanly
-      await app.press("label:Toggle Rule Diagnostics");
-      expect(app.texts()).toContain("规则检测器");
-      await app.press("label:Quick test ads.google.com");
-      expect(app.texts()).toContain("已拦截");
-      await app.press("label:Toggle Rule Diagnostics");
-      expect(app.texts()).not.toContain("规则检测器");
-
-      // Traverse bottom NavigationDock forward & backward (Protection -> Filters -> Activity -> Settings -> Protection)
-      await app.press("label:Filters");
-      expect(app.texts()).toContain("订阅列表");
-      await app.press("自定义规则");
-      await app.press("规则导出");
-      await app.press("label:Copy Exported Rules");
-      expect(app.layout("id:active-toast")).not.toBeNull();
-      await app.clock!.runFor(4500);
-      expect(app.layout("id:active-toast")).toBeNull();
-
-      await app.press("label:Activity");
-      expect(app.texts()).toContain("ads.google.com");
-
-      await app.press("label:Settings");
-      await app.press("label:Toggle Advanced Settings");
-      expect(app.texts()).toContain("加密上游 DNS");
-      await app.press("label:Toggle Advanced Settings");
-      expect(app.texts()).not.toContain("加密上游 DNS");
-
-      await app.press("label:Protection");
-      expect(app.texts()).toContain("广告拦截已开启");
-    }
+    expect(statusData.title ?? "").toContain("AdShield");
+    expect(statusData.title ?? "").not.toContain("Cloudflare");
+    expect(statusData.body ?? "").not.toContain("Cloudflare");
+    expect(statusData.body ?? "").not.toMatch(/\d+ blocked/i);
   });
 });

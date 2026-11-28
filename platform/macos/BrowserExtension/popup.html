@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AdShield Assistant</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="header">
+        <div class="title">AdShield</div>
+        <span id="status-badge" class="badge">Connecting…</span>
+      </header>
+
+      <section class="card">
+        <div class="label">Current site</div>
+        <div id="site-host" class="host">—</div>
+        <div id="site-state" class="muted">Checking status…</div>
+        <div class="actions">
+          <button id="btn-toggle-allowlist" type="button" disabled>Allowlist site</button>
+          <button id="btn-toggle-protection" type="button" disabled>Pause protection</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <label class="label" for="rule-input">Add user rule</label>
+        <div class="row">
+          <input
+            id="rule-input"
+            type="text"
+            placeholder="example.com##.promo-banner"
+            autocomplete="off"
+          />
+          <button id="btn-add-rule" type="button">Add</button>
+        </div>
+        <div id="feedback" class="muted" role="status"></div>
+      </section>
+
+      <section class="card">
+        <div class="label">Original upstream certificate</div>
+        <div id="cert-info" class="muted">Layer 1 zero-CA mode (direct TLS).</div>
+      </section>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,8 +1,9 @@
 // AdShield iOS Host Bridge for NSH (`NshAppView` host channel handlers).
 //
 // Connects `host_call("vpn.setEnabled", ...)`, `host_post("vpn.syncConfig", ...)`,
-// `host_post("vpn.updateStatus", ...)`, and `host_post("safari.syncRules", ...)` from
-// the Rust NSH UI to Apple's NetworkExtension, SafariServices, and UserNotifications frameworks.
+// `host_post("vpn.updateStatus", ...)`, `host_call("vpn.clearData", ...)`, and
+// `host_post("safari.syncRules", ...)` from the Rust NSH UI to Apple's
+// NetworkExtension, SafariServices, and UserNotifications frameworks.
 
 import Foundation
 import NetworkExtension
@@ -15,9 +16,14 @@ final class AdShieldHostBridge {
     static let safariBlockerBundleId = "com.adshield.app.safari-blocker"
     static let statusNotificationId = "adshield.status"
 
+    private static let protectedWriteOptions: Data.WritingOptions = [
+        .atomic,
+        .completeFileProtectionUntilFirstUserAuthentication,
+    ]
+
     private let stateLock = NSLock()
     private var silentBackgroundEnabled = true
-    private var showStatusNotification = true
+    private var showStatusNotification = false
 
     /// Starts or stops the local `NEPacketTunnelProvider` VPN configuration.
     ///
@@ -105,8 +111,10 @@ final class AdShieldHostBridge {
         }
 
         do {
+            try? Self.excludeFromBackup(dir)
             let subsDir = dir.appendingPathComponent("subscriptions", isDirectory: true)
             try FileManager.default.createDirectory(at: subsDir, withIntermediateDirectories: true)
+            try Self.excludeFromBackup(subsDir)
 
             // 1. Write subscription payloads atomically BEFORE updating `active-lists.json`
             //    so the tunnel extension never observes a manifest referencing a missing file.
@@ -122,29 +130,17 @@ final class AdShieldHostBridge {
                 guard !safeId.isEmpty else { continue }
                 let filename = "\(safeId).txt"
                 activeFilenames.insert(filename)
-                try body.write(
-                    to: subsDir.appendingPathComponent(filename),
-                    atomically: true,
-                    encoding: .utf8
-                )
+                try Self.writeProtectedUTF8(body, to: subsDir.appendingPathComponent(filename))
             }
 
-            // 2. Write resolver config and user rules atomically.
-            try configJson.write(
-                to: dir.appendingPathComponent("resolver-config.json"),
-                atomically: true,
-                encoding: .utf8
-            )
-            try userRules.write(
-                to: dir.appendingPathComponent("user-rules.txt"),
-                atomically: true,
-                encoding: .utf8
-            )
+            // 2. Write resolver config and user rules atomically with file protection.
+            try Self.writeProtectedUTF8(configJson, to: dir.appendingPathComponent("resolver-config.json"))
+            try Self.writeProtectedUTF8(userRules, to: dir.appendingPathComponent("user-rules.txt"))
 
             // 3. Commit `active-lists.json` last so `adshield_engine_reload_from_dir` sees
             //    a consistent directory snapshot.
             let manifestData = try JSONEncoder().encode(activeListIds)
-            try manifestData.write(to: dir.appendingPathComponent("active-lists.json"), options: .atomic)
+            try Self.writeProtectedData(manifestData, to: dir.appendingPathComponent("active-lists.json"))
 
             // 4. Prune orphaned `.txt` subscription files no longer referenced.
             if let existing = try? FileManager.default.contentsOfDirectory(atPath: subsDir.path) {
@@ -258,6 +254,41 @@ final class AdShieldHostBridge {
         center.removeDeliveredNotifications(withIdentifiers: [Self.statusNotificationId])
     }
 
+    /// Handles `vpn.clearData` host messages by removing cached tunnel config, subscription
+    /// lists, user rules, and Safari content blocker files from the shared App Group container,
+    /// and clearing any delivered or pending status notifications.
+    func clearTunnelData(completion: @escaping (Error?) -> Void) {
+        stateLock.lock()
+        showStatusNotification = false
+        stateLock.unlock()
+        clearStatusNotification()
+
+        guard let dir = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: Self.appGroupId
+        ) else {
+            completion(Self.missingAppGroupError())
+            return
+        }
+
+        let itemsToRemove = [
+            dir.appendingPathComponent("subscriptions", isDirectory: true),
+            dir.appendingPathComponent("resolver-config.json"),
+            dir.appendingPathComponent("user-rules.txt"),
+            dir.appendingPathComponent("active-lists.json"),
+            dir.appendingPathComponent("safari-blocker-rules.json"),
+        ]
+
+        let fm = FileManager.default
+        do {
+            for item in itemsToRemove where fm.fileExists(atPath: item.path) {
+                try fm.removeItem(at: item)
+            }
+            completion(nil)
+        } catch {
+            completion(error)
+        }
+    }
+
     private func readSilentBackgroundFlag() -> Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
@@ -275,7 +306,8 @@ final class AdShieldHostBridge {
 
         let fileURL = dir.appendingPathComponent("safari-blocker-rules.json")
         do {
-            try json.write(to: fileURL, atomically: true, encoding: .utf8)
+            try? Self.excludeFromBackup(dir)
+            try Self.writeProtectedUTF8(json, to: fileURL)
             SFContentBlockerManager.reloadContentBlocker(
                 withIdentifier: Self.safariBlockerBundleId,
                 completionHandler: completion
@@ -283,6 +315,22 @@ final class AdShieldHostBridge {
         } catch {
             completion(error)
         }
+    }
+
+    private static func excludeFromBackup(_ url: URL) throws {
+        var mutableURL = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try mutableURL.setResourceValues(values)
+    }
+
+    private static func writeProtectedUTF8(_ text: String, to url: URL) throws {
+        try writeProtectedData(Data(text.utf8), to: url)
+    }
+
+    private static func writeProtectedData(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: protectedWriteOptions)
+        try excludeFromBackup(url)
     }
 
     /// Sanitizes a subscription `listId` to `[A-Za-z0-9_-]` matching Rust `adshield-ffi`

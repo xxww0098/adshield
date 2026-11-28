@@ -2,6 +2,8 @@
 //! DoH/DoT/UDP encrypted upstreams, TTL cache, query log store, and local DNS server.
 
 pub mod cache;
+#[cfg(all(feature = "dnscrypt", not(target_arch = "wasm32")))]
+pub mod dnscrypt;
 pub mod error;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod http_proxy;
@@ -10,18 +12,15 @@ pub mod packet;
 pub mod resolver;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod server;
+pub mod stamp;
+pub mod svcb;
 pub mod upstream;
 pub mod wire;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use crate::{
-    http_proxy::{
-        DEFAULT_MAX_PROXY_CONNECTIONS, DEFAULT_SYSTEM_PROXY_PORT, HttpFilterProxy, UpstreamProxy,
+    cache::{
+        CacheLookup, CacheStats, DEFAULT_CACHE_CAPACITY, DnsCache, EchConfigCache,
     },
-    server::{DEFAULT_MAX_INFLIGHT_QUERIES, LocalDnsServer},
-};
-pub use crate::{
-    cache::{CacheStats, DEFAULT_CACHE_CAPACITY, DnsCache},
     error::DnsError,
     log_store::{
         DEFAULT_MAX_LOG_ENTRIES, DomainHitCount, QueryLogEntry, QueryLogStore, QueryOutcome,
@@ -32,16 +31,31 @@ pub use crate::{
         build_tun_udp_reply, internet_checksum, parse_tun_udp_packet, udp_checksum_v4,
         udp_checksum_v6,
     },
-    resolver::{DnsResolver, DomainInspection, ProxyVerdict, ResolvedPacket, ResolverConfig},
+    resolver::{
+        DnsResolver, DnsRewriteRule, DomainInspection, ProxyVerdict, ResolvedPacket, ResolverConfig,
+    },
+    stamp::{DnsStamp, StampError, StampProps},
+    svcb::{SVCPARAM_ALPN, SVCPARAM_ECH, SvcbRewriteOutcome, rewrite_svcb_https_response},
     upstream::{
         DEFAULT_UPSTREAM_TIMEOUT, ExchangeFuture, NetworkUpstream, UPSTREAM_PRESETS,
-        UpstreamPreset, UpstreamPresetKind, UpstreamProtocol, UpstreamTransport,
+        UpstreamPreset, UpstreamPresetKind, UpstreamProtocol, UpstreamStrategy, UpstreamTransport,
+        discover_system_dns_servers, parse_resolv_conf_nameservers, parse_upstream_uri,
         upstream_preset_by_id,
     },
     wire::{
-        BlockMode, DNS_HEADER_LEN, DnsHeader, DnsQuestion, ParsedDnsMessage, build_query_packet,
+        BlockMode, DEFAULT_BLOCKED_ANSWER_TTL_SECS, DNS_HEADER_LEN, DnsHeader, DnsQuestion,
+        DnsRewriteAction, ParsedDnsMessage, build_query_packet, ensure_edns0_do_bit,
         parse_message, rewrite_transaction_id, synthesize_blocked_response,
+        synthesize_blocked_response_with_ttl, synthesize_dnsrewrite_response,
     },
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::{
+    http_proxy::{
+        DEFAULT_MAX_PROXY_CONNECTIONS, DEFAULT_SYSTEM_PROXY_PORT, HttpFilterProxy, UpstreamProxy,
+    },
+    server::{DEFAULT_MAX_INFLIGHT_QUERIES, LocalDnsServer},
+    upstream::MultiUpstream,
 };
 
 #[cfg(test)]
@@ -135,14 +149,11 @@ mod tests {
 
     #[test]
     fn wire_roundtrip_and_compression_loop_protection() {
-        let query = build_query_packet(0x1234, "Ads.DoubleClick.NET.", DnsRecordType::A)
-            .expect("valid query");
+        let query =
+            build_query_packet(0x1234, "Ads.Tracker.TEST.", DnsRecordType::A).expect("valid query");
         let parsed = parse_message(&query).expect("parse query");
         assert_eq!(parsed.header.id, 0x1234);
-        assert_eq!(
-            parsed.question.as_ref().unwrap().name,
-            "ads.doubleclick.net"
-        );
+        assert_eq!(parsed.question.as_ref().unwrap().name, "ads.tracker.test");
         assert_eq!(
             parsed.question.as_ref().unwrap().record_type,
             DnsRecordType::A
@@ -175,7 +186,8 @@ mod tests {
 
     #[test]
     fn tun_ipv4_and_ipv6_packet_roundtrip_with_valid_checksums() {
-        let dns_query = build_query_packet(0xBEEF, "ads.google.com", DnsRecordType::A).unwrap();
+        let dns_query =
+            build_query_packet(0xBEEF, "tracker.example.test", DnsRecordType::A).unwrap();
 
         // IPv4 roundtrip
         let v4 = build_ipv4_udp_packet(
@@ -279,7 +291,10 @@ mod tests {
     #[tokio::test]
     async fn resolver_blocks_caches_uncloaks_cname_and_serves_live_udp_proxy() {
         let mut builder = FilterEngineBuilder::new();
-        builder.add_subscription_list("test", "||doubleclick.net^\n||eulerian.net^\n");
+        builder.add_subscription_list(
+            "test",
+            "||tracker.example.test^\n||cname-sink.example.test^\n",
+        );
         let engine = Arc::new(builder.build().unwrap());
 
         let mock = Arc::new(MockUpstream::new(Ipv4Addr::new(93, 184, 216, 34), None));
@@ -296,7 +311,8 @@ mod tests {
                 .expect("start local UDP DNS proxy");
 
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let blocked_q = build_query_packet(0x0042, "ad.doubleclick.net", DnsRecordType::A).unwrap();
+        let blocked_q =
+            build_query_packet(0x0042, "ad.tracker.example.test", DnsRecordType::A).unwrap();
         client
             .send_to(&blocked_q, server.local_addr())
             .await
@@ -335,11 +351,12 @@ mod tests {
         // 3. CNAME cloaking through TUN IPv4 packet!
         let cname_mock = Arc::new(MockUpstream::new(
             Ipv4Addr::new(1, 2, 3, 4),
-            Some("shop.eulerian.net"),
+            Some("shop.cname-sink.example.test"),
         ));
         resolver.replace_upstream("Mock CNAME".to_owned(), cname_mock);
 
-        let cloaked_q = build_query_packet(0x7777, "metrics.shop.com", DnsRecordType::A).unwrap();
+        let cloaked_q =
+            build_query_packet(0x7777, "metrics.shop.example.test", DnsRecordType::A).unwrap();
         let tun_pkt = build_ipv4_udp_packet(
             Ipv4Addr::new(10, 111, 222, 1),
             Ipv4Addr::new(10, 111, 222, 2),
@@ -524,11 +541,11 @@ mod tests {
     #[tokio::test]
     async fn resuming_cname_uncloaking_flushes_stale_cache_and_udp_checks_txid() {
         let mut builder = FilterEngineBuilder::new();
-        builder.add_subscription_list("cname", "||eulerian.net^\n");
+        builder.add_subscription_list("cname", "||cname-sink.example.test^\n");
         let engine = Arc::new(builder.build().unwrap());
         let cname_mock = Arc::new(MockUpstream::new(
             Ipv4Addr::new(1, 2, 3, 4),
-            Some("shop.eulerian.net"),
+            Some("shop.cname-sink.example.test"),
         ));
 
         let resolver = DnsResolver::new(
@@ -541,15 +558,15 @@ mod tests {
         );
         let mut events = resolver.subscribe_query_events();
 
-        // While CNAME uncloaking is disabled, `metrics.shop.com` is allowed & cached
-        let q1 = build_query_packet(0x5501, "metrics.shop.com", DnsRecordType::A).unwrap();
+        // While CNAME uncloaking is disabled, `metrics.shop.example.test` is allowed & cached
+        let q1 = build_query_packet(0x5501, "metrics.shop.example.test", DnsRecordType::A).unwrap();
         let r1 = resolver.resolve_wire(&q1).await.unwrap();
         assert_eq!(r1.entry.outcome, QueryOutcome::Allowed);
         assert!(*events.borrow_and_update() >= 1);
 
         // Re-enable CNAME uncloaking -> cache MUST flush so cloaked tracker is blocked!
         resolver.update_config(|cfg| cfg.cname_uncloaking = true);
-        let q2 = build_query_packet(0x5502, "metrics.shop.com", DnsRecordType::A).unwrap();
+        let q2 = build_query_packet(0x5502, "metrics.shop.example.test", DnsRecordType::A).unwrap();
         let r2 = resolver.resolve_wire(&q2).await.unwrap();
         assert_eq!(r2.entry.outcome, QueryOutcome::CnameBlocked);
 
@@ -686,10 +703,14 @@ mod tests {
         let mut roots = RootCertStore::empty();
         roots.add(ca_cert).expect("valid test CA cert");
 
-        let mut server_cfg = ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![leaf_cert], leaf_key)
-            .expect("valid test server cert/key");
+        let mut server_cfg = ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("ring TLS versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![leaf_cert], leaf_key)
+        .expect("valid test server cert/key");
         server_cfg.alpn_protocols = vec![b"http/1.1".to_vec(), b"dot".to_vec()];
         (roots, tokio_rustls::TlsAcceptor::from(Arc::new(server_cfg)))
     }
@@ -1296,7 +1317,11 @@ mod tests {
         assert_eq!(cache.stats().entries, 1);
         assert!(
             cache
-                .get_at("fresh.test", DnsRecordType::A, base + Duration::from_secs(20))
+                .get_at(
+                    "fresh.test",
+                    DnsRecordType::A,
+                    base + Duration::from_secs(20)
+                )
                 .is_some()
         );
 
@@ -1325,5 +1350,173 @@ mod tests {
         assert_eq!(burst.0, 4);
         assert_eq!(burst.1, "e3.test");
         assert!(store.check_error_burst_since(burst.0, 12, 3).is_none());
+    }
+
+    #[cfg(feature = "doh-h2")]
+    #[tokio::test]
+    async fn loopback_tls_doh_http2_multiplexed_exchange() {
+        use rustls::{
+            RootCertStore, ServerConfig,
+            pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
+        };
+        use tokio::net::TcpListener;
+
+        let ca_cert = CertificateDer::from(TEST_CA_CERT_DER.to_vec());
+        let leaf_cert = CertificateDer::from(TEST_LEAF_CERT_DER.to_vec());
+        let leaf_key =
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(TEST_LEAF_KEY_PKCS8_DER.to_vec()));
+        let mut roots = RootCertStore::empty();
+        roots.add(ca_cert).unwrap();
+
+        let mut server_cfg = ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![leaf_cert], leaf_key)
+        .unwrap();
+        server_cfg.alpn_protocols = vec![b"h2".to_vec()];
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_cfg));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted_conns = Arc::new(AtomicUsize::new(0));
+        let conns_srv = Arc::clone(&accepted_conns);
+
+        let srv = tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                conns_srv.fetch_add(1, Ordering::SeqCst);
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(tls) = acceptor.accept(tcp).await else {
+                        return;
+                    };
+                    let Ok(mut conn) = h2::server::handshake(tls).await else {
+                        return;
+                    };
+                    while let Some(Ok((req, mut respond))) = conn.accept().await {
+                        let mut body_stream = req.into_body();
+                        let mut req_body = Vec::new();
+                        while let Some(Ok(chunk)) = body_stream.data().await {
+                            req_body.extend_from_slice(&chunk);
+                            let _ = body_stream.flow_control().release_capacity(chunk.len());
+                        }
+                        let mut reply = req_body;
+                        if reply.len() >= DNS_HEADER_LEN {
+                            reply[2] = 0x81;
+                            reply[3] = 0x80;
+                        }
+                        let resp = http::Response::builder()
+                            .status(200)
+                            .header(http::header::CONTENT_TYPE, "application/dns-message")
+                            .body(())
+                            .unwrap();
+                        if let Ok(mut send) = respond.send_response(resp, false) {
+                            let _ = send.send_data(bytes::Bytes::from(reply), true);
+                        }
+                    }
+                });
+            }
+        });
+
+        let upstream = NetworkUpstream::with_custom_root_store(
+            UpstreamProtocol::Doh {
+                url: format!("https://dns.test:{port}/dns-query"),
+                server_name: "dns.test".to_owned(),
+                bootstrap_ip: std::net::IpAddr::V4(Ipv4Addr::LOCALHOST),
+                fallback_ips: Vec::new(),
+                port,
+                path: "/dns-query".to_owned(),
+            },
+            Duration::from_secs(3),
+            roots,
+            Duration::from_secs(30),
+        );
+
+        // Two sequential DoH queries must share a single multiplexed HTTP/2 connection!
+        for txid in [0x8801u16, 0x8802u16] {
+            let q = build_query_packet(txid, "h2.example.test", DnsRecordType::A).unwrap();
+            let reply = upstream.exchange(&q).await.expect("DoH H2 exchange");
+            assert_eq!(&reply[..2], &txid.to_be_bytes());
+        }
+        assert_eq!(
+            accepted_conns.load(Ordering::SeqCst),
+            1,
+            "HTTP/2 DoH must multiplex queries on a single TLS connection"
+        );
+        srv.abort();
+    }
+
+    #[cfg(feature = "doq")]
+    #[tokio::test]
+    async fn loopback_doq_rfc9250_zeroes_txid_and_restores_caller_txid() {
+        use rustls::{
+            RootCertStore, ServerConfig,
+            pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
+        };
+
+        let ca_cert = CertificateDer::from(TEST_CA_CERT_DER.to_vec());
+        let leaf_cert = CertificateDer::from(TEST_LEAF_CERT_DER.to_vec());
+        let leaf_key =
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(TEST_LEAF_KEY_PKCS8_DER.to_vec()));
+        let mut roots = RootCertStore::empty();
+        roots.add(ca_cert).unwrap();
+
+        let mut tls_srv = ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![leaf_cert], leaf_key)
+        .unwrap();
+        tls_srv.alpn_protocols = vec![b"doq".to_vec()];
+        let quic_srv = quinn::crypto::rustls::QuicServerConfig::try_from(tls_srv).unwrap();
+        let server_cfg = quinn::ServerConfig::with_crypto(Arc::new(quic_srv));
+
+        let endpoint =
+            quinn::Endpoint::server(server_cfg, SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let srv_addr = endpoint.local_addr().unwrap();
+
+        let srv = tokio::spawn(async move {
+            if let Some(incoming) = endpoint.accept().await
+                && let Ok(conn) = incoming.await
+                && let Ok((mut send, mut recv)) = conn.accept_bi().await
+            {
+                let mut len_buf = [0u8; 2];
+                recv.read_exact(&mut len_buf).await.unwrap();
+                let qlen = usize::from(u16::from_be_bytes(len_buf));
+                let mut q = vec![0u8; qlen];
+                recv.read_exact(&mut q).await.unwrap();
+                // RFC 9250 §4.2.1: verify client zeroed Message ID on the wire!
+                assert_eq!(&q[..2], &[0, 0]);
+                let mut reply = q;
+                reply[2] = 0x81;
+                reply[3] = 0x80;
+                send.write_all(&(reply.len() as u16).to_be_bytes())
+                    .await
+                    .unwrap();
+                send.write_all(&reply).await.unwrap();
+                send.finish().unwrap();
+                let _ = send.stopped().await;
+            }
+        });
+
+        let upstream = NetworkUpstream::with_custom_root_store(
+            UpstreamProtocol::Doq {
+                server_name: "dns.test".to_owned(),
+                addr: srv_addr,
+                fallback_addrs: Vec::new(),
+            },
+            Duration::from_secs(3),
+            roots,
+            Duration::from_secs(30),
+        );
+
+        let q = build_query_packet(0x9a9b, "doq.example.test", DnsRecordType::A).unwrap();
+        let reply = upstream.exchange(&q).await.expect("DoQ RFC 9250 exchange");
+        assert_eq!(&reply[..2], &0x9a9bu16.to_be_bytes());
+        let _ = srv.await;
     }
 }

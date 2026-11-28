@@ -1,0 +1,29 @@
+[package]
+name = "adshield-tls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TLS 1.3 MITM acceptor (LazyConfigAcceptor), two-stage async upstream verification (OCSP/CT/CRLite/EV), 3-layer CA key isolation, optional ECH (aws-lc-rs), and bounded RFC 9001 PQ QUIC Initial pre-reassembler"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Enable aws-lc-rs CryptoProvider for production upstream ECH (`EchMode::Enable`) and PQ key exchange.
+ech-aws-lc = ["rustls/aws_lc_rs", "tokio-rustls/aws_lc_rs"]
+
+[dependencies]
+parking_lot.workspace = true
+rcgen = { version = "0.13", default-features = false, features = ["ring", "crypto", "pem", "x509-parser"] }
+ring = "0.17"
+rustls.workspace = true
+rustls-pki-types = "1"
+rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
+thiserror.workspace = true
+time = "0.3"
+tokio.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+x509-parser = "0.17"
+zeroize = { version = "1", features = ["derive"] }

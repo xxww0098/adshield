@@ -1,20 +1,22 @@
-//! FlClash-inspired Settings ("Tools") tab: Material You appearance & accent picker,
-//! multi-language selector, desktop integration, encrypted upstream DNS selector, block mode,
-//! FlClash `Memory info` bar + local DNS proxy, GitHub subscription acceleration, Android
-//! split-tunnel bypass, iOS extension shortcuts, and reset controls.
+//! Settings tab: appearance & accent picker, multi-language selector, desktop integration,
+//! encrypted upstream DNS selector, block mode, memory info bar + local DNS proxy, opt-in
+//! GitHub subscription routing, Android split-tunnel bypass, iOS extension shortcuts,
+//! privacy & open-source license controls, and reset controls.
 
 use adshield_dns::{BlockMode, UPSTREAM_PRESETS, upstream_preset_by_id};
 use adshield_filter::GithubMirrorMode;
 use nsh_base::button;
 use nsh_core::{TransformKind, notifications::NotificationPermission, prelude::*};
 
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+use crate::state::{APP_VERSION, GITHUB_REPO};
 use crate::{
     desktop_shell::GLOBAL_TOGGLE_SHORTCUT,
     i18n::AppLanguage,
-    state::{
-        APP_VERSION, AppAppearance, AppController, AppTab, ExportFormat, FilterSubTab, GITHUB_REPO,
-        ThemeAccent,
-    },
+    state::{AppAppearance, AppController, AppTab, ExportFormat, FilterSubTab, ThemeAccent},
     ui::{
         icons::{
             ICON_APPS, ICON_BELL, ICON_BRANCH, ICON_CHECK, ICON_CHIP, ICON_COPY, ICON_DEVICE,
@@ -25,9 +27,8 @@ use crate::{
         theme::{
             PAGE_MAX_WIDTH, Palette, SegmentPos, Space, action_button, badge, card,
             card_error_banner, card_header, connected_segment, danger_action_button,
-            disclosure_button, divider, icon_action_button, inline_field_error,
-            is_wide_layout, page_scroll_body, section_heading, text_input, toggle_switch,
-            tone_tile,
+            disclosure_button, divider, icon_action_button, inline_field_error, is_wide_layout,
+            page_scroll_body, section_heading, text_input, toggle_switch, tone_tile,
         },
     },
 };
@@ -51,6 +52,12 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
     let mobile_bg_ctrl = ctrl.clone();
     let ios_ctrl = ctrl.clone();
     let android_ctrl = ctrl.clone();
+    let privacy_ctrl = ctrl.clone();
+    #[cfg(all(
+        feature = "desktop-updater",
+        not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+    ))]
+    let updates_ctrl = ctrl.clone();
 
     scroll().flex_1().child(page_scroll_body(
         PAGE_MAX_WIDTH,
@@ -93,9 +100,7 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
                                     mobile_background_card(mob_bg.clone())
                                 }))
                                 .child(when(is_ios, move || ios_integration_card(ios.clone())))
-                                .child(when(is_android, move || {
-                                    android_bypass_card(and.clone())
-                                })),
+                                .child(when(is_android, move || android_bypass_card(and.clone()))),
                         )
                 },
             ))
@@ -105,7 +110,9 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
                     .gap(px(Space::ITEM))
                     .child(disclosure_button(
                         ICON_SLIDERS,
-                        move || SharedString::from(language.get().resolve().advanced_settings_title()),
+                        move || {
+                            SharedString::from(language.get().resolve().advanced_settings_title())
+                        },
                         move || {
                             SharedString::from(
                                 language.get().resolve().advanced_settings_subtitle(),
@@ -125,6 +132,9 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
                         move || {
                             let dns = dns_ctrl.clone();
                             let mirror = mirror_ctrl.clone();
+                            let https_desk = dns_ctrl.clone();
+                            let stealth_desk = dns_ctrl.clone();
+                            let adv_dns_desk = dns_ctrl.clone();
                             let (op, ty) = reveal_on_mount(8.0, 200.0);
                             view()
                                 .gap(px(Space::SECTION))
@@ -134,15 +144,52 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
                                 .child(engine_options_card(dns.clone()))
                                 .child(memory_proxy_and_cache_card(dns))
                                 .child(github_acceleration_card(mirror))
+                                .child(when(is_desktop, move || {
+                                    view()
+                                        .gap(px(Space::SECTION))
+                                        .child(desktop_https_mitm_card(https_desk.clone()))
+                                        .child(desktop_stealth_antidpi_card(stealth_desk.clone()))
+                                        .child(desktop_advanced_dns_and_apps_card(
+                                            adv_dns_desk.clone(),
+                                        ))
+                                }))
                         },
                     )),
             )
-            .child(updates_card(ctrl.clone()))
+            // Section 4: Privacy, In-Memory Logging, Local Data Erasure & Open-Source Licenses
+            .child(
+                view()
+                    .gap(px(Space::ITEM))
+                    .child(section_heading(move || {
+                        SharedString::from(
+                            language.get().resolve().settings_section_privacy_legal(),
+                        )
+                    }))
+                    .child(privacy_legal_card(privacy_ctrl)),
+            )
+            .child({
+                #[cfg(all(
+                    feature = "desktop-updater",
+                    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+                ))]
+                {
+                    when(crate::state::has_packaged_updater, move || {
+                        updates_card(updates_ctrl.clone())
+                    })
+                }
+                #[cfg(not(all(
+                    feature = "desktop-updater",
+                    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+                )))]
+                {
+                    view()
+                }
+            })
             .child(reset_card(ctrl)),
     ))
 }
 
-/// FlClash-styled multi-language selector card with native-script pills & live OS locale auto-detect.
+/// Multi-language selector card with native-script pills & live OS locale auto-detect.
 fn language_card(ctrl: AppController) -> View {
     let language = ctrl.language;
     let accent = ctrl.accent;
@@ -312,7 +359,7 @@ fn desktop_integration_card(ctrl: AppController) -> impl IntoElement {
         )
 }
 
-/// FlClash Material You Appearance + Dynamic Accent Color Seed Picker.
+/// Appearance + Dynamic Accent Color Seed Picker.
 fn appearance_and_theme_card(ctrl: AppController) -> View {
     let appearance = ctrl.appearance;
     let accent = ctrl.accent;
@@ -451,7 +498,7 @@ fn appearance_and_theme_card(ctrl: AppController) -> View {
         )
 }
 
-/// FlClash Proxy-Group-styled selectable encrypted upstream DNS list.
+/// Selectable encrypted upstream DNS list.
 fn upstream_dns_card(ctrl: AppController) -> impl IntoElement {
     let selected_id = ctrl.upstream_id;
     let accent = ctrl.accent;
@@ -516,7 +563,7 @@ fn upstream_dns_card(ctrl: AppController) -> impl IntoElement {
                         .justify_between()
                         .gap_2()
                         .child(
-                            // Leading protocol squircle matching FlClash's Proxy Group items.
+                            // Leading protocol squircle showing DoH / DoT transport badge.
                             view()
                                 .w(px(34.0))
                                 .h(px(34.0))
@@ -695,7 +742,7 @@ fn engine_toggle_row(
         ))
 }
 
-/// FlClash `Memory info` proportional bar paired with live Local UDP DNS Proxy & Cache controls.
+/// Proportional memory-budget bar paired with live Local UDP DNS Proxy & Cache controls.
 fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoElement {
     let proxy_ctrl = ctrl.clone();
     let cache_ctrl = ctrl.clone();
@@ -718,7 +765,7 @@ fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoElement {
             SharedString::from(language.get().resolve().memory_proxy_cache_title())
         }))
         .child(
-            // FlClash-style Memory Info readout + proportional segmented usage bar.
+            // Engine memory readout + proportional segmented usage bar.
             view()
                 .gap_2()
                 .child(
@@ -895,7 +942,8 @@ fn memory_proxy_and_cache_card(ctrl: AppController) -> impl IntoElement {
         ))
 }
 
-/// GitHub subscription smart-acceleration selector & custom mirror configuration card.
+/// GitHub subscription smart-acceleration selector (`Auto / jsDelivr / GHProxy / Custom / Direct`)
+/// & custom HTTPS mirror configuration card.
 fn github_acceleration_card(ctrl: AppController) -> impl IntoElement {
     let mode_sig = ctrl.github_mirror_mode;
     let active_channel = ctrl.active_github_channel;
@@ -905,13 +953,6 @@ fn github_acceleration_card(ctrl: AppController) -> impl IntoElement {
     let language = ctrl.language;
     let apply_ctrl = ctrl.clone();
     let submit_ctrl = ctrl.clone();
-
-    let modes = [
-        (GithubMirrorMode::Auto, SegmentPos::First),
-        (GithubMirrorMode::JsDelivr, SegmentPos::Middle),
-        (GithubMirrorMode::GhProxy, SegmentPos::Middle),
-        (GithubMirrorMode::Direct, SegmentPos::Last),
-    ];
 
     card()
         .gap_2()
@@ -951,27 +992,64 @@ fn github_acceleration_card(ctrl: AppController) -> impl IntoElement {
                     },
                 )),
         )
-        .child(
-            view()
-                .flex_row()
-                .gap_1()
-                .children(modes.into_iter().map(move |(choice, pos)| {
-                    let pick_ctrl = ctrl.clone();
-                    connected_segment(
-                        None,
-                        move || {
-                            SharedString::from(
-                                language.get().resolve().github_mirror_mode_label(choice),
-                            )
-                        },
-                        format!("GitHub mirror {}", choice.a11y_key()),
-                        pos,
-                        move || mode_sig.get() == choice,
-                        accent,
-                        move || pick_ctrl.select_github_mirror_mode(choice),
+        .child(view().flex_row().flex_wrap().gap_2().children(
+            GithubMirrorMode::ALL.into_iter().map(move |choice| {
+                let pick_ctrl = ctrl.clone();
+                button()
+                    .selected(move || mode_sig.get() == choice)
+                    .accessibility_label(Some(
+                        format!("GitHub mirror {}", choice.a11y_key()).into(),
+                    ))
+                    .on_press(move || pick_ctrl.select_github_mirror_mode(choice))
+                    .cursor_pointer()
+                    .min_h(px(34.0))
+                    .hit_slop(EdgeInsets::all(px(4.0)))
+                    .px_3()
+                    .py_1()
+                    .rounded_full()
+                    .items_center()
+                    .justify_center()
+                    .bg(move || {
+                        if mode_sig.get() == choice {
+                            accent.get().tokens().primary
+                        } else {
+                            Palette::TONE
+                        }
+                    })
+                    .transition()
+                    .duration(DURATION_FEEDBACK_MS)
+                    .ease_bezier(0.16, 1.0, 0.3, 1.0)
+                    .hover(move |s| {
+                        s.bg(move || {
+                            if mode_sig.get() == choice {
+                                accent.get().tokens().primary
+                            } else {
+                                Palette::TONE_HOVER
+                            }
+                        })
+                    })
+                    .active(|s| s.scale(0.96).opacity(0.82))
+                    .focus_visible(move |s| {
+                        s.ring(px(2.0))
+                            .ring_color(move || accent.get().tokens().primary)
+                            .ring_offset(px(1.5))
+                    })
+                    .child(
+                        text(move || language.get().resolve().github_mirror_mode_label(choice))
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || {
+                                if mode_sig.get() == choice {
+                                    accent.get().tokens().on_primary
+                                } else {
+                                    Palette::TEXT_PRIMARY
+                                }
+                            })
+                            .transition_colors()
+                            .duration(DURATION_FEEDBACK_MS),
                     )
-                })),
-        )
+            }),
+        ))
         .child(
             view()
                 .gap_1()
@@ -1015,9 +1093,442 @@ fn github_acceleration_card(ctrl: AppController) -> impl IntoElement {
         )
 }
 
-/// FlClash-inspired Mobile Silent Background & Lock-Screen ("负屏显示") configuration card
-/// for Android and iOS: toggles, direct OS permission / battery-whitelist shortcuts, guide restore,
-/// and OEM keep-alive tips.
+/// Desktop-only progressive-disclosure card for Layer 2 HTTPS Filtering (opt-in local CA),
+/// HTTP/3 / ECH controls, and transparent editable SSL compatibility exclusions.
+fn desktop_https_mitm_card(ctrl: AppController) -> impl IntoElement {
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let mitm_enabled = ctrl.https_mitm_enabled;
+    let filter_h3 = ctrl.https_filter_http3;
+    let strip_ech = ctrl.https_strip_ech;
+    let exclusions = ctrl.ssl_exclusions;
+    let tier_label = ctrl.runtime_tier().as_str();
+
+    let toggle_mitm = ctrl.clone();
+    let toggle_h3 = ctrl.clone();
+    let toggle_ech = ctrl.clone();
+    let add_excl_btn = ctrl.clone();
+    let add_excl_submit = ctrl.clone();
+
+    card()
+        .test_id("desktop-https-mitm-card")
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(card_header(ICON_LOCK, move || {
+                    SharedString::from(language.get().resolve().desktop_https_card_title())
+                }))
+                .child(badge(tier_label, Palette::TEXT_SECONDARY, Palette::TONE)),
+        )
+        .child(engine_toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_https_toggle_title()),
+            move || SharedString::from(language.get().resolve().desktop_https_toggle_desc()),
+            mitm_enabled,
+            "Toggle HTTPS Filtering",
+            accent,
+            move |_| toggle_mitm.request_toggle_https_mitm(),
+        ))
+        .child(when(
+            move || mitm_enabled.get(),
+            move || {
+                let h3_ctrl = toggle_h3.clone();
+                let ech_ctrl = toggle_ech.clone();
+                view()
+                    .gap_2()
+                    .child(divider())
+                    .child(engine_toggle_row(
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_https_h3_title())
+                        },
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_https_h3_desc())
+                        },
+                        filter_h3,
+                        "Toggle HTTP/3 Filtering",
+                        accent,
+                        move |_| h3_ctrl.toggle_https_filter_http3(),
+                    ))
+                    .child(divider())
+                    .child(engine_toggle_row(
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_https_ech_title())
+                        },
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_https_ech_desc())
+                        },
+                        strip_ech,
+                        "Toggle Strip ECH Parameter",
+                        accent,
+                        move |_| ech_ctrl.toggle_https_strip_ech(),
+                    ))
+            },
+        ))
+        .child(divider())
+        .child(
+            view()
+                .gap_2()
+                .child(
+                    text(move || language.get().resolve().desktop_ssl_exclusions_title())
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Palette::TEXT_SECONDARY),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .items_center()
+                        .child(text_input(
+                            ctrl.new_ssl_exclusion_input,
+                            move || {
+                                language
+                                    .get()
+                                    .resolve()
+                                    .desktop_ssl_exclusions_placeholder()
+                                    .to_owned()
+                            },
+                            "SSL Exclusion Pattern Input",
+                            move |_: &str| add_excl_submit.add_ssl_exclusion_from_input(),
+                        ))
+                        .child(action_button(
+                            move || SharedString::from(language.get().resolve().btn_add_app()),
+                            "Add SSL Exclusion",
+                            false,
+                            accent,
+                            move || add_excl_btn.add_ssl_exclusion_from_input(),
+                        )),
+                )
+                .child(view().flex_row().flex_wrap().gap_2().child(each(
+                    exclusions,
+                    |pat: &String| pat.clone(),
+                    move |pat_sig, _| {
+                        let del_ctrl = ctrl.clone();
+                        let pat = pat_sig.get_untracked();
+                        button()
+                            .accessibility_label(Some(format!("Remove SSL exclusion {pat}").into()))
+                            .on_press(move || del_ctrl.remove_ssl_exclusion(&pat))
+                            .cursor_pointer()
+                            .px_3()
+                            .py_1()
+                            .rounded_full()
+                            .bg(Palette::TONE)
+                            .child(
+                                text(move || format!("{} ×", pat_sig.get()))
+                                    .text_size(px(11.0))
+                                    .text_color(Palette::TEXT_PRIMARY),
+                            )
+                    },
+                ))),
+        )
+}
+
+/// Desktop-only Stealth Mode & AntiDPI configuration card.
+fn desktop_stealth_antidpi_card(ctrl: AppController) -> impl IntoElement {
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let stealth = ctrl.stealth_enabled;
+    let strip_tracking = ctrl.stealth_strip_tracking;
+    let dnt_gpc = ctrl.stealth_dnt_gpc;
+    let hide_ref = ctrl.stealth_hide_referrer;
+    let block_webrtc = ctrl.stealth_block_webrtc;
+    let antidpi = ctrl.antidpi_enabled;
+
+    let c_master = ctrl.clone();
+    let c_track = ctrl.clone();
+    let c_dnt = ctrl.clone();
+    let c_ref = ctrl.clone();
+    let c_rtc = ctrl.clone();
+    let c_dpi = ctrl;
+
+    card()
+        .test_id("desktop-stealth-antidpi-card")
+        .gap_3()
+        .child(card_header(ICON_SHIELD, move || {
+            SharedString::from(language.get().resolve().desktop_stealth_card_title())
+        }))
+        .child(engine_toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_stealth_master_title()),
+            move || SharedString::from(language.get().resolve().desktop_stealth_master_desc()),
+            stealth,
+            "Toggle Stealth Mode",
+            accent,
+            move |_| c_master.toggle_stealth_enabled(),
+        ))
+        .child(when(
+            move || stealth.get(),
+            move || {
+                let t = c_track.clone();
+                let d = c_dnt.clone();
+                let r = c_ref.clone();
+                let w = c_rtc.clone();
+                view()
+                    .gap_2()
+                    .child(divider())
+                    .child(engine_toggle_row(
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().desktop_stealth_tracking_title(),
+                            )
+                        },
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().desktop_stealth_tracking_desc(),
+                            )
+                        },
+                        strip_tracking,
+                        "Toggle Strip Tracking Params",
+                        accent,
+                        move |_| t.toggle_stealth_strip_tracking(),
+                    ))
+                    .child(divider())
+                    .child(engine_toggle_row(
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_stealth_dnt_title())
+                        },
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_stealth_dnt_desc())
+                        },
+                        dnt_gpc,
+                        "Toggle DNT and GPC",
+                        accent,
+                        move |_| d.toggle_stealth_dnt_gpc(),
+                    ))
+                    .child(divider())
+                    .child(engine_toggle_row(
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_stealth_ref_title())
+                        },
+                        move || {
+                            SharedString::from(language.get().resolve().desktop_stealth_ref_desc())
+                        },
+                        hide_ref,
+                        "Toggle Hide Third-Party Referer",
+                        accent,
+                        move |_| r.toggle_stealth_hide_referrer(),
+                    ))
+                    .child(divider())
+                    .child(engine_toggle_row(
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().desktop_stealth_webrtc_title(),
+                            )
+                        },
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().desktop_stealth_webrtc_desc(),
+                            )
+                        },
+                        block_webrtc,
+                        "Toggle Block WebRTC",
+                        accent,
+                        move |_| w.toggle_stealth_block_webrtc(),
+                    ))
+            },
+        ))
+        .child(divider())
+        .child(engine_toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_antidpi_title()),
+            move || SharedString::from(language.get().resolve().desktop_antidpi_desc()),
+            antidpi,
+            "Toggle AntiDPI",
+            accent,
+            move |_| c_dpi.toggle_antidpi_enabled(),
+        ))
+}
+
+/// Desktop-only Advanced DNS (`sdns://` Stamp, Browser DoH intercept, Sequoia Private Relay,
+/// Fallback Domains), Filtered Apps scanner, and strictly opt-in HAR diagnostics card.
+fn desktop_advanced_dns_and_apps_card(ctrl: AppController) -> impl IntoElement {
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let filter_doh = ctrl.dns_filter_browser_doh;
+    let sequoia = ctrl.dns_sequoia_private_relay;
+    let fallback_domains = ctrl.dns_fallback_domains;
+    let har_enabled = ctrl.har_recording_enabled;
+    let apps = ctrl.filtered_apps;
+
+    let c_doh = ctrl.clone();
+    let c_seq = ctrl.clone();
+    let c_sdns_apply = ctrl.clone();
+    let c_sdns_submit = ctrl.clone();
+    let c_reset_fb = ctrl.clone();
+    let c_har = ctrl.clone();
+    let c_scan = ctrl.clone();
+    let is_tier1 = ctrl.runtime_tier() == adshield_proto::RuntimeTier::MacOsNetExt;
+
+    card()
+        .test_id("desktop-advanced-dns-card")
+        .gap_3()
+        .child(card_header(ICON_GLOBE, move || {
+            SharedString::from(language.get().resolve().desktop_adv_dns_card_title())
+        }))
+        .child(engine_toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_doh_intercept_title()),
+            move || SharedString::from(language.get().resolve().desktop_doh_intercept_desc()),
+            filter_doh,
+            "Toggle Browser DoH Interception",
+            accent,
+            move |_| c_doh.toggle_dns_filter_browser_doh(),
+        ))
+        .child(divider())
+        .child(engine_toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_sequoia_relay_title()),
+            move || SharedString::from(language.get().resolve().desktop_sequoia_relay_desc()),
+            sequoia,
+            "Toggle Sequoia Private Relay Workaround",
+            accent,
+            move |_| c_seq.toggle_dns_sequoia_private_relay(),
+        ))
+        .child(divider())
+        .child(
+            view()
+                .gap_1()
+                .child(
+                    text(move || language.get().resolve().desktop_sdns_label())
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Palette::TEXT_SECONDARY),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .items_center()
+                        .child(text_input(
+                            ctrl.sdns_stamp_input,
+                            move || {
+                                language
+                                    .get()
+                                    .resolve()
+                                    .desktop_sdns_placeholder()
+                                    .to_owned()
+                            },
+                            "Custom SDNS Stamp Input",
+                            move |_: &str| c_sdns_submit.apply_sdns_stamp_from_input(),
+                        ))
+                        .child(action_button(
+                            move || SharedString::from(language.get().resolve().btn_apply()),
+                            "Apply Custom SDNS Stamp",
+                            false,
+                            accent,
+                            move || c_sdns_apply.apply_sdns_stamp_from_input(),
+                        )),
+                )
+                .child(inline_field_error(ctrl.sdns_input_error)),
+        )
+        .child(divider())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    text(move || {
+                        language
+                            .get()
+                            .resolve()
+                            .desktop_fallback_domains_summary(fallback_domains.get().len())
+                    })
+                    .text_size(px(12.0))
+                    .text_color(Palette::TEXT_SECONDARY),
+                )
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().btn_reset_fallback()),
+                    "Reset Fallback Domains",
+                    false,
+                    accent,
+                    move || c_reset_fb.reset_dns_fallback_domains(),
+                )),
+        )
+        .child(divider())
+        .child(engine_toggle_row(
+            move || SharedString::from(language.get().resolve().desktop_har_title()),
+            move || SharedString::from(language.get().resolve().desktop_har_desc()),
+            har_enabled,
+            "Toggle HAR Recording",
+            accent,
+            move |_| c_har.toggle_har_recording(),
+        ))
+        .child(divider())
+        .child(
+            view()
+                .gap_2()
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            text(move || language.get().resolve().desktop_apps_title())
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::TEXT_SECONDARY),
+                        )
+                        .child(action_button(
+                            move || SharedString::from(language.get().resolve().btn_scan_apps()),
+                            "Scan Desktop Applications",
+                            false,
+                            accent,
+                            move || c_scan.scan_desktop_applications(),
+                        )),
+                )
+                .child(when(
+                    move || !is_tier1,
+                    move || {
+                        text(move || language.get().resolve().desktop_apps_tier1_hint())
+                            .text_size(px(11.0))
+                            .text_color(Palette::TEXT_MUTED)
+                    },
+                ))
+                .child(each(
+                    apps,
+                    |app: &adshield_proto::FilteredAppEntry| app.bundle_id.clone(),
+                    move |app_sig, _| {
+                        let toggle_app = ctrl.clone();
+                        let bid = app_sig.get_untracked().bundle_id;
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(12.0))
+                            .border_curve(BorderCurve::Continuous)
+                            .bg(Palette::TONE)
+                            .child(
+                                text(move || app_sig.get().display_name)
+                                    .text_size(px(12.0))
+                                    .text_color(Palette::TEXT_PRIMARY),
+                            )
+                            .child(action_button(
+                                move || {
+                                    SharedString::from(if app_sig.get().enabled {
+                                        "ON"
+                                    } else {
+                                        "OFF"
+                                    })
+                                },
+                                format!("Toggle filtered app {bid}"),
+                                false,
+                                accent,
+                                move || toggle_app.toggle_filtered_app(&bid),
+                            ))
+                    },
+                )),
+        )
+}
+
+/// Mobile Silent Background & Status Notification configuration card for Android and iOS:
+/// toggles, direct OS permission / battery-whitelist shortcuts, guide restore, and keep-alive tips.
 fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
     let is_ios = ctrl.platform.is_ios;
     let is_android = ctrl.platform.is_android;
@@ -1027,12 +1538,16 @@ fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
     let show_status = ctrl.show_status_notification;
     let silent_bg = ctrl.background_silent_mode;
     let guide_dismissed = ctrl.mobile_guide_dismissed;
+    let battery_ok = ctrl.battery_unrestricted;
+    let battery_confirmed = ctrl.battery_unrestricted_confirmed;
+    let battery_visited = ctrl.battery_setup_visited;
     let private_dns = ctrl.private_dns_host;
 
     let toggle_status_ctrl = ctrl.clone();
     let toggle_silent_ctrl = ctrl.clone();
     let perm_ctrl = ctrl.clone();
     let battery_ctrl = ctrl.clone();
+    let battery_confirm_ctrl = ctrl.clone();
     let net_ctrl = ctrl.clone();
     let settings_ctrl = ctrl.clone();
     let reopen_ctrl = ctrl.clone();
@@ -1143,6 +1658,28 @@ fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
                         )
                     },
                 ))
+                .child(when(
+                    move || {
+                        is_android
+                            && battery_visited.get()
+                            && battery_ok.get() != Some(true)
+                            && !battery_confirmed.get()
+                    },
+                    move || {
+                        let confirm = battery_confirm_ctrl.clone();
+                        action_button(
+                            move || {
+                                SharedString::from(
+                                    language.get().resolve().btn_confirm_battery_unrestricted(),
+                                )
+                            },
+                            "Confirm Battery Unrestricted In Settings",
+                            true,
+                            accent,
+                            move || confirm.confirm_android_battery_unrestricted(),
+                        )
+                    },
+                ))
                 .child(action_button(
                     move || SharedString::from(language.get().resolve().btn_app_settings()),
                     "Open Mobile System Settings",
@@ -1186,20 +1723,15 @@ fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
                             .min_w(px(180.0))
                             .gap_1()
                             .child(
-                                text(move || {
-                                    language.get().resolve().android_private_dns_title()
-                                })
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(Palette::AMBER),
+                                text(move || language.get().resolve().android_private_dns_title())
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Palette::AMBER),
                             )
                             .child(
                                 text(move || {
                                     let host = private_dns.get().unwrap_or_default();
-                                    language
-                                        .get()
-                                        .resolve()
-                                        .fmt_android_private_dns_desc(&host)
+                                    language.get().resolve().fmt_android_private_dns_desc(&host)
                                 })
                                 .text_size(px(11.0))
                                 .text_color(Palette::TEXT_SECONDARY),
@@ -1207,9 +1739,7 @@ fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
                     )
                     .child(action_button(
                         move || {
-                            SharedString::from(
-                                language.get().resolve().btn_open_network_settings(),
-                            )
+                            SharedString::from(language.get().resolve().btn_open_network_settings())
                         },
                         "Open Android Network Settings",
                         false,
@@ -1359,6 +1889,171 @@ fn ios_integration_card(ctrl: AppController) -> impl IntoElement {
         )
 }
 
+fn privacy_legal_card(ctrl: AppController) -> impl IntoElement {
+    let review_ctrl = ctrl.clone();
+    let logging_ctrl = ctrl.clone();
+    let clear_ctrl = ctrl.clone();
+    let notices_ctrl = ctrl.clone();
+    let consent_accepted = ctrl.privacy_consent_accepted;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+
+    card()
+        .test_id("privacy-legal-card")
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(card_header(ICON_LOCK, move || {
+                    SharedString::from(language.get().resolve().privacy_legal_card_title())
+                }))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_1()
+                        .child(badge("Apache-2.0", Palette::TEXT_SECONDARY, Palette::TONE))
+                        .child(badge(
+                            move || {
+                                SharedString::from(
+                                    language
+                                        .get()
+                                        .resolve()
+                                        .privacy_consent_badge(consent_accepted.get()),
+                                )
+                            },
+                            move || {
+                                if consent_accepted.get() {
+                                    Palette::ALLOWED
+                                } else {
+                                    Palette::TEXT_SECONDARY
+                                }
+                            },
+                            move || {
+                                if consent_accepted.get() {
+                                    Palette::ALLOWED_SOFT
+                                } else {
+                                    Palette::TONE
+                                }
+                            },
+                        )),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    view().flex_1().min_w(px(180.0)).child(
+                        text(move || language.get().resolve().privacy_summary_desc())
+                            .text_size(px(12.0))
+                            .text_color(Palette::TEXT_SECONDARY),
+                    ),
+                )
+                .child(action_button(
+                    move || {
+                        SharedString::from(language.get().resolve().btn_review_privacy_disclosure())
+                    },
+                    "Review Privacy Disclosure",
+                    false,
+                    accent,
+                    move || review_ctrl.open_privacy_disclosure(),
+                )),
+        )
+        .child(divider())
+        .child(engine_toggle_row(
+            move || SharedString::from(language.get().resolve().query_logging_title()),
+            move || SharedString::from(language.get().resolve().query_logging_desc()),
+            ctrl.query_logging_enabled,
+            "Toggle In-Memory Activity Log",
+            accent,
+            move |_| logging_ctrl.toggle_query_logging(),
+        ))
+        .child(divider())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(180.0))
+                        .gap_1()
+                        .child(
+                            text(move || language.get().resolve().clear_local_data_title())
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::TEXT_PRIMARY),
+                        )
+                        .child(
+                            text(move || language.get().resolve().clear_local_data_desc())
+                                .text_size(px(11.0))
+                                .text_color(Palette::TEXT_MUTED),
+                        ),
+                )
+                .child(danger_action_button(
+                    move || SharedString::from(language.get().resolve().btn_clear_all_data()),
+                    "Clear All Local Data & Logs",
+                    accent,
+                    move || clear_ctrl.request_clear_all_local_data(),
+                )),
+        )
+        .child(divider())
+        .child(
+            tone_tile().gap_2().child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w(px(180.0))
+                            .gap_1()
+                            .child(
+                                text(move || language.get().resolve().licenses_title())
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Palette::TEXT_PRIMARY),
+                            )
+                            .child(
+                                text(move || language.get().resolve().licenses_desc())
+                                    .text_size(px(11.0))
+                                    .text_color(Palette::TEXT_MUTED),
+                            ),
+                    )
+                    .child(action_button(
+                        move || {
+                            SharedString::from(
+                                language.get().resolve().btn_view_open_source_notices(),
+                            )
+                        },
+                        "View Open-Source Notices",
+                        false,
+                        accent,
+                        move || notices_ctrl.open_open_source_notices(),
+                    )),
+            ),
+        )
+}
+
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
 fn updates_card(ctrl: AppController) -> impl IntoElement {
     let check_ctrl = ctrl.clone();
     let open_ctrl = ctrl.clone();

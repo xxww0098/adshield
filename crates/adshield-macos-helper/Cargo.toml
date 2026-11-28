@@ -1,0 +1,21 @@
+[package]
+name = "adshield-macos-helper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minimal-privilege SMAppService.daemon root helper for macOS (zero setuid, zero telemetry): Root CA 0600 storage, 24h ephemeral Intermediate CA minting, read-only sysctl pcblist_n PID lookup, optional TCP RST resetter, and pure local uninstall cleanup"
+
+[lints]
+workspace = true
+
+[dependencies]
+adshield-proto.workspace = true
+adshield-tls.workspace = true
+base64 = "0.22"
+libc = "0.2"
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+zeroize = { version = "1", features = ["derive"] }

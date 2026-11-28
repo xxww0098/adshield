@@ -1,8 +1,8 @@
 //! Crash-safe OS system proxy manager for desktop AdShield.
 //!
 //! On macOS, automatically discovers active network services (`networksetup`), snapshots their
-//! exact HTTP / HTTPS / SOCKS5 proxy settings to an atomic backup file, detects any existing
-//! upstream proxy (such as FlClash / Clash / Surge on `127.0.0.1:7890`) so AdShield chains
+//! exact HTTP / HTTPS / SOCKS5 proxy settings to an atomic app-private backup file, detects any
+//! existing upstream proxy (such as a local proxy on `127.0.0.1:7890`) so AdShield chains
 //! allowed traffic seamlessly without breaking the user's proxy, and restores the exact prior
 //! settings on pause, app close, or `SIGTERM` / `SIGINT`.
 //!
@@ -32,7 +32,10 @@ impl ProxyEndpoint {
     }
 
     fn as_http_upstream(&self, ignore_port: u16) -> Option<UpstreamProxy> {
-        if self.enabled && !self.host.is_empty() && self.port > 0 && !self.points_to_local_port(ignore_port) {
+        if self.enabled
+            && is_valid_proxy_endpoint(&self.host, self.port)
+            && !self.points_to_local_port(ignore_port)
+        {
             Some(UpstreamProxy::Http {
                 host: self.host.clone(),
                 port: self.port,
@@ -43,7 +46,10 @@ impl ProxyEndpoint {
     }
 
     fn as_socks_upstream(&self, ignore_port: u16) -> Option<UpstreamProxy> {
-        if self.enabled && !self.host.is_empty() && self.port > 0 && !self.points_to_local_port(ignore_port) {
+        if self.enabled
+            && is_valid_proxy_endpoint(&self.host, self.port)
+            && !self.points_to_local_port(ignore_port)
+        {
             Some(UpstreamProxy::Socks5 {
                 host: self.host.clone(),
                 port: self.port,
@@ -73,7 +79,7 @@ pub struct SystemProxyBackup {
 /// Outcome of activating OS system proxy takeover.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemProxyActivation {
-    /// Previously configured upstream proxy (e.g. FlClash `127.0.0.1:7890`) to chain allowed traffic through.
+    /// Previously configured upstream proxy (e.g. a local proxy on `127.0.0.1:7890`) to chain allowed traffic through.
     pub chained_upstream: Option<UpstreamProxy>,
     /// Active OS network services routed through AdShield.
     pub active_services: Vec<String>,
@@ -112,7 +118,7 @@ pub fn is_headless_fake() -> bool {
 }
 
 /// Headless stand-in automatically installed by `nsh test` so E2E tests exercise the exact
-/// desktop system-proxy lifecycle & FlClash upstream chaining without touching host Wi-Fi settings.
+/// desktop system-proxy lifecycle & upstream proxy chaining without touching host Wi-Fi settings.
 pub struct HeadlessSystemProxyFake;
 
 impl Fake for HeadlessSystemProxyFake {
@@ -155,10 +161,8 @@ impl Fake for HeadlessSystemProxyFake {
                 Ok(JsonValue::Null)
             }
             "failNextEnable" => {
-                guard.fail_next_enable = args
-                    .first()
-                    .and_then(JsonValue::as_str)
-                    .map(str::to_owned);
+                guard.fail_next_enable =
+                    args.first().and_then(JsonValue::as_str).map(str::to_owned);
                 Ok(JsonValue::Null)
             }
             "probeConnect" => {
@@ -200,7 +204,7 @@ impl Fake for HeadlessSystemProxyFake {
 
 /// Activates OS system proxy pointing to `127.0.0.1:<adshield_port>`, saving a crash-recovery
 /// snapshot, invoking `on_upstream_detected` *before* mutating OS network settings so upstream
-/// chaining (e.g. FlClash) is armed before the first packet arrives, and returning the activation summary.
+/// proxy chaining is armed before the first packet arrives, and returning the activation summary.
 ///
 /// # Errors
 ///
@@ -243,7 +247,7 @@ pub fn enable_system_proxy(
 }
 
 /// Restores the OS system proxy to the exact snapshot saved before AdShield activation
-/// (preserving any manual change the user made in another app such as FlClash).
+/// (preserving any manual change the user made in another app or System Settings).
 pub fn restore_system_proxy() {
     if is_headless_fake() {
         if let Ok(mut guard) = fake_state().lock()
@@ -260,7 +264,7 @@ pub fn restore_system_proxy() {
 
 /// Installs a one-time safe signal handler (`SIGTERM` / `SIGINT`) in real desktop builds so
 /// `./dev.sh stop`, `./dev.sh` restart, or `Ctrl+C` always restores the original system proxy
-/// (e.g. FlClash) cleanly before process exit.
+/// cleanly before process exit.
 ///
 /// Reuses the active Tokio runtime when called inside an async context (avoiding an extra OS
 /// thread and standalone Tokio runtime), falling back to a dedicated current-thread runtime only
@@ -286,16 +290,25 @@ pub fn install_exit_restore_handler() {
                 _ = sigterm.recv() => "SIGTERM",
                 _ = sigint.recv() => "SIGINT",
             };
-            tracing::info!(signal = sig_name, "Termination signal received; restoring OS system proxy");
+            tracing::info!(
+                signal = sig_name,
+                "Termination signal received; restoring OS system proxy"
+            );
             restore_system_proxy();
             std::process::exit(0);
         };
 
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            tracing::debug!(reused_runtime = true, "Installed exit system-proxy restore handler");
+            tracing::debug!(
+                reused_runtime = true,
+                "Installed exit system-proxy restore handler"
+            );
             handle.spawn(wait_and_restore);
         } else {
-            tracing::debug!(reused_runtime = false, "Installed exit system-proxy restore handler");
+            tracing::debug!(
+                reused_runtime = false,
+                "Installed exit system-proxy restore handler"
+            );
             std::thread::spawn(move || {
                 let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -358,9 +371,7 @@ pub fn parse_networksetup_services(stdout: &str) -> Vec<String> {
         .lines()
         .map(str::trim)
         .filter(|line| {
-            !line.is_empty()
-                && !line.starts_with("An asterisk")
-                && !line.starts_with('*')
+            !line.is_empty() && !line.starts_with("An asterisk") && !line.starts_with('*')
         })
         .map(str::to_owned)
         .collect()
@@ -390,9 +401,197 @@ fn is_loopback_host(host: &str) -> bool {
     h.eq_ignore_ascii_case("localhost") || h == "127.0.0.1" || h == "::1"
 }
 
+/// Validates that a proxy host is a safe IPv4/IPv6 literal or DNS hostname without whitespace,
+/// control characters, shell/CLI metacharacters, or a leading `-`.
+#[must_use]
+pub fn is_valid_proxy_host(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 || host.starts_with('-') {
+        return false;
+    }
+    if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+
+    let unbracketed = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    if unbracketed.parse::<std::net::IpAddr>().is_ok() {
+        if host.starts_with('[') {
+            return unbracketed.parse::<std::net::Ipv6Addr>().is_ok();
+        }
+        return true;
+    }
+    if host.starts_with('[') || host.ends_with(']') {
+        return false;
+    }
+
+    let trimmed = host.strip_suffix('.').unwrap_or(host);
+    if trimmed.is_empty() || trimmed.starts_with('.') || trimmed.ends_with('.') {
+        return false;
+    }
+    trimmed.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+/// Validates that a proxy endpoint has a safe hostname/IP and a valid TCP port (`1..=65535`).
+#[must_use]
+pub fn is_valid_proxy_endpoint(host: &str, port: u16) -> bool {
+    port > 0 && is_valid_proxy_host(host)
+}
+
 #[cfg(target_os = "macos")]
-fn backup_file_path() -> std::path::PathBuf {
-    std::env::temp_dir().join("adshield-sysproxy-backup.json")
+fn is_valid_service_name(service: &str) -> bool {
+    !service.is_empty() && !service.starts_with('-') && !service.chars().any(char::is_control)
+}
+
+#[cfg(any(target_os = "macos", test))]
+const BACKUP_FILE_NAME: &str = "sysproxy-backup.json";
+
+#[cfg(any(target_os = "macos", test))]
+fn backup_file_path_from_home(home: Option<&std::ffi::OsStr>) -> Option<std::path::PathBuf> {
+    let home = home.filter(|h| !h.is_empty())?;
+    Some(
+        std::path::PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join(crate::logging::LOG_SUBSYSTEM)
+            .join(BACKUP_FILE_NAME),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn backup_file_path() -> Option<std::path::PathBuf> {
+    backup_file_path_from_home(std::env::var_os("HOME").as_deref())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn ensure_not_symlink(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "refusing to access symlinked system proxy backup path",
+                ));
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn read_backup_file(path: &std::path::Path) -> Option<SystemProxyBackup> {
+    use std::io::Read as _;
+
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        tracing::warn!("Refusing to read non-regular or symlinked system proxy backup file");
+        return None;
+    }
+
+    let mut open_opts = std::fs::OpenOptions::new();
+    open_opts.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        const O_NOFOLLOW: i32 = 0x0100;
+        open_opts.custom_flags(O_NOFOLLOW);
+    }
+
+    let mut file = open_opts.open(path).ok()?;
+    let opened_meta = file.metadata().ok()?;
+    if !opened_meta.file_type().is_file() {
+        return None;
+    }
+    let mut raw = String::new();
+    file.read_to_string(&mut raw).ok()?;
+    serde_json::from_str::<SystemProxyBackup>(&raw).ok()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn write_backup_file(path: &std::path::Path, backup: &SystemProxyBackup) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "system proxy backup path has no parent directory",
+        )
+    })?;
+
+    ensure_not_symlink(parent)?;
+    std::fs::create_dir_all(parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+    }
+
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && (meta.file_type().is_symlink() || !meta.file_type().is_file())
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to overwrite symlinked or non-regular system proxy backup file",
+        ));
+    }
+
+    let json = serde_json::to_string_pretty(backup).map_err(std::io::Error::other)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let tmp_path = parent.join(format!(
+        ".{BACKUP_FILE_NAME}.tmp.{}.{nanos}",
+        std::process::id()
+    ));
+
+    let mut open_opts = std::fs::OpenOptions::new();
+    open_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open_opts.mode(0o600);
+    }
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = open_opts.open(&tmp_path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(json.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        ensure_not_symlink(path)?;
+        std::fs::rename(&tmp_path, path)?;
+        Ok(())
+    })();
+
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    write_res
+}
+
+#[cfg(target_os = "macos")]
+fn remove_backup_file(path: &std::path::Path) {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_file()
+        && !meta.file_type().is_symlink()
+    {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -462,11 +661,11 @@ fn enable_macos_system_proxy(
     }
 
     // Crash recovery: if a prior AdShield process was SIGKILLed leaving the system proxy on its
-    // stale port, reuse the saved original snapshot so we never lose FlClash / original settings!
+    // stale port, reuse the saved original snapshot so we never lose the user's original settings.
     let backup_path = backup_file_path();
-    let recovered_services = std::fs::read_to_string(&backup_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<SystemProxyBackup>(&raw).ok())
+    let recovered_services = backup_path
+        .as_deref()
+        .and_then(read_backup_file)
         .filter(|stale| {
             current_snapshots.iter().any(|cur| {
                 cur.web.points_to_local_port(stale.adshield_port)
@@ -499,19 +698,20 @@ fn enable_macos_system_proxy(
         services: original_services,
     };
     let chained_upstream = detect_upstream_from_backup(&backup, adshield_port);
-    tracing::info!(
-        adshield_port,
-        services = ?active_services,
-        chained_upstream = ?chained_upstream.as_ref().map(UpstreamProxy::display_addr),
+    tracing::debug!(
+        service_count = active_services.len(),
+        has_chained_upstream = chained_upstream.is_some(),
         "Enabling macOS system proxy"
     );
 
-    // Arm upstream chaining (e.g. FlClash 127.0.0.1:7890) BEFORE switching macOS system proxy.
+    // Arm upstream chaining (if an existing local proxy was detected) BEFORE switching macOS system proxy.
     on_upstream_detected(chained_upstream.clone());
 
     // Persist backup BEFORE mutating any OS network settings.
-    if let Ok(json) = serde_json::to_string_pretty(&backup) {
-        let _ = std::fs::write(&backup_path, json);
+    if let Some(ref path) = backup_path
+        && let Err(err) = write_backup_file(path, &backup)
+    {
+        tracing::warn!(error = %err, "Failed to persist macOS system proxy backup file");
     }
     if let Ok(mut guard) = active_backup().lock() {
         *guard = Some(backup.clone());
@@ -520,15 +720,18 @@ fn enable_macos_system_proxy(
     let port_str = adshield_port.to_string();
     for svc_snap in &backup.services {
         let svc = svc_snap.service.as_str();
+        if !is_valid_service_name(svc) {
+            continue;
+        }
         let apply_res = (|| -> Result<(), String> {
             run_networksetup(&["-setwebproxy", svc, "127.0.0.1", &port_str])?;
             run_networksetup(&["-setsecurewebproxy", svc, "127.0.0.1", &port_str])?;
-            // If SOCKS was originally enabled (e.g. FlClash mixed-port), route SOCKS through
-            // AdShield too so SOCKS apps are filtered and chained onward to FlClash.
+            // If SOCKS was originally enabled (e.g. a local mixed-port proxy), route SOCKS through
+            // AdShield too so SOCKS apps are filtered and chained onward to the upstream proxy.
             if svc_snap.socks.enabled {
                 run_networksetup(&["-setsocksfirewallproxy", svc, "127.0.0.1", &port_str])?;
             }
-            // Only seed local bypass domains when none exist; never overwrite user/FlClash ExceptionsList.
+            // Only seed local bypass domains when none exist; never overwrite existing ExceptionsList.
             if let Ok(bypass) = run_networksetup(&["-getproxybypassdomains", svc])
                 && (bypass.trim().is_empty() || bypass.contains("There aren't any bypass domains"))
             {
@@ -537,9 +740,13 @@ fn enable_macos_system_proxy(
                     svc,
                     "localhost",
                     "127.0.0.1",
+                    "::1",
                     "*.local",
+                    "*.lan",
                     "169.254/16",
+                    "fe80::/10",
                     "10.0.0.0/8",
+                    "172.16.0.0/12",
                     "192.168.0.0/16",
                 ]);
             }
@@ -547,14 +754,18 @@ fn enable_macos_system_proxy(
         })();
 
         if let Err(err) = apply_res {
-            tracing::warn!(service = svc, error = %err, "Failed applying macOS system proxy; rolling back");
+            tracing::warn!("Failed applying macOS system proxy; rolling back");
+            tracing::debug!(error = %err, "macOS system proxy apply error detail");
             restore_macos_system_proxy();
             return Err(err);
         }
     }
 
-    let active_names = backup.services.iter().map(|s| s.service.clone()).collect();
-    tracing::info!(adshield_port, services = ?active_names, "macOS system proxy enabled");
+    let active_names: Vec<String> = backup.services.iter().map(|s| s.service.clone()).collect();
+    tracing::debug!(
+        service_count = active_names.len(),
+        "macOS system proxy enabled"
+    );
     Ok(SystemProxyActivation {
         chained_upstream,
         active_services: active_names,
@@ -569,36 +780,38 @@ fn restore_macos_system_proxy() {
         .lock()
         .ok()
         .and_then(|mut g| g.take())
-        .or_else(|| {
-            std::fs::read_to_string(&backup_path)
-                .ok()
-                .and_then(|raw| serde_json::from_str::<SystemProxyBackup>(&raw).ok())
-        });
+        .or_else(|| backup_path.as_deref().and_then(read_backup_file));
 
     let Some(backup) = backup else {
         return;
     };
 
-    tracing::info!(
-        adshield_port = backup.adshield_port,
+    tracing::debug!(
         service_count = backup.services.len(),
         "Restoring macOS system proxy from backup"
     );
 
     for orig in &backup.services {
         let svc = orig.service.as_str();
+        if !is_valid_service_name(svc) {
+            tracing::warn!("Skipping invalid network service name in system proxy backup");
+            continue;
+        }
         let current = snapshot_service(svc).ok();
 
         // Only restore each protocol if it STILL points to AdShield's port, so manual user
-        // changes made in FlClash or System Settings while AdShield ran are never overwritten.
+        // changes made in another app or System Settings while AdShield ran are never overwritten.
         let restore_web = current
             .as_ref()
             .is_none_or(|c| c.web.points_to_local_port(backup.adshield_port));
         if restore_web {
-            if orig.web.enabled && !orig.web.host.is_empty() && orig.web.port > 0 {
+            if orig.web.enabled && is_valid_proxy_endpoint(&orig.web.host, orig.web.port) {
                 let p = orig.web.port.to_string();
                 let _ = run_networksetup(&["-setwebproxy", svc, &orig.web.host, &p]);
             } else {
+                if orig.web.enabled {
+                    tracing::warn!("Skipping invalid restored HTTP proxy endpoint; turning off");
+                }
                 let _ = run_networksetup(&["-setwebproxystate", svc, "off"]);
             }
         }
@@ -608,12 +821,14 @@ fn restore_macos_system_proxy() {
             .is_none_or(|c| c.secure_web.points_to_local_port(backup.adshield_port));
         if restore_secure {
             if orig.secure_web.enabled
-                && !orig.secure_web.host.is_empty()
-                && orig.secure_web.port > 0
+                && is_valid_proxy_endpoint(&orig.secure_web.host, orig.secure_web.port)
             {
                 let p = orig.secure_web.port.to_string();
                 let _ = run_networksetup(&["-setsecurewebproxy", svc, &orig.secure_web.host, &p]);
             } else {
+                if orig.secure_web.enabled {
+                    tracing::warn!("Skipping invalid restored HTTPS proxy endpoint; turning off");
+                }
                 let _ = run_networksetup(&["-setsecurewebproxystate", svc, "off"]);
             }
         }
@@ -622,16 +837,21 @@ fn restore_macos_system_proxy() {
             .as_ref()
             .is_none_or(|c| c.socks.points_to_local_port(backup.adshield_port));
         if restore_socks {
-            if orig.socks.enabled && !orig.socks.host.is_empty() && orig.socks.port > 0 {
+            if orig.socks.enabled && is_valid_proxy_endpoint(&orig.socks.host, orig.socks.port) {
                 let p = orig.socks.port.to_string();
                 let _ = run_networksetup(&["-setsocksfirewallproxy", svc, &orig.socks.host, &p]);
             } else {
+                if orig.socks.enabled {
+                    tracing::warn!("Skipping invalid restored SOCKS proxy endpoint; turning off");
+                }
                 let _ = run_networksetup(&["-setsocksfirewallproxystate", svc, "off"]);
             }
         }
     }
 
-    let _ = std::fs::remove_file(&backup_path);
+    if let Some(ref path) = backup_path {
+        remove_backup_file(path);
+    }
 }
 
 #[cfg(test)]
@@ -639,7 +859,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_macos_networksetup_outputs_and_detects_flclash_upstream() {
+    fn parses_macos_networksetup_outputs_and_detects_local_upstream() {
         let services_out = "\
 An asterisk (*) denotes that a network service is disabled.
 USB 10/100 LAN
@@ -666,13 +886,13 @@ IPv6 IP address: none
         assert!(networksetup_info_is_active(wifi_info));
         assert!(!networksetup_info_is_active(disconnected_info));
 
-        let flclash_proxy = "\
+        let local_proxy = "\
 Enabled: Yes
 Server: 127.0.0.1
 Port: 7890
 Authenticated Proxy Enabled: 0
 ";
-        let parsed = parse_networksetup_proxy(flclash_proxy);
+        let parsed = parse_networksetup_proxy(local_proxy);
         assert_eq!(
             parsed,
             ProxyEndpoint {
@@ -700,5 +920,94 @@ Authenticated Proxy Enabled: 0
         );
         // Never self-loop if backup somehow matched our own port
         assert_eq!(detect_upstream_from_backup(&backup, 7890), None);
+    }
+
+    #[test]
+    fn validates_restored_proxy_host_and_port() {
+        assert!(is_valid_proxy_endpoint("127.0.0.1", 7890));
+        assert!(is_valid_proxy_endpoint("::1", 7890));
+        assert!(is_valid_proxy_endpoint("[::1]", 7890));
+        assert!(is_valid_proxy_endpoint("localhost", 8080));
+        assert!(is_valid_proxy_endpoint("proxy.internal.test", 65535));
+        assert!(is_valid_proxy_endpoint("proxy.internal.test.", 1));
+
+        assert!(!is_valid_proxy_endpoint("127.0.0.1", 0));
+        assert!(!is_valid_proxy_endpoint("", 7890));
+        assert!(!is_valid_proxy_endpoint("-setwebproxy", 7890));
+        assert!(!is_valid_proxy_endpoint("-127.0.0.1", 7890));
+        assert!(!is_valid_proxy_endpoint("127.0.0.1 8080", 7890));
+        assert!(!is_valid_proxy_endpoint("127.0.0.1\n-flag", 7890));
+        assert!(!is_valid_proxy_endpoint("127.0.0.1;id", 7890));
+        assert!(!is_valid_proxy_endpoint("[127.0.0.1]", 7890));
+        assert!(!is_valid_proxy_endpoint("bad..host.test", 7890));
+        assert!(!is_valid_proxy_endpoint("-bad.host.test", 7890));
+    }
+
+    #[test]
+    fn backup_file_uses_app_private_path_and_refuses_symlinks() {
+        let fake_home = std::path::PathBuf::from("/Users/example");
+        let resolved = backup_file_path_from_home(Some(fake_home.as_os_str()))
+            .expect("should resolve app-private backup path");
+        assert!(
+            resolved.ends_with("Library/Application Support/com.adshield.app/sysproxy-backup.json")
+        );
+        assert!(!resolved.starts_with(std::env::temp_dir()));
+        assert!(backup_file_path_from_home(None).is_none());
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let base_dir = std::env::temp_dir().join(format!(
+            "adshield-sysproxy-test-{}-{nanos}",
+            std::process::id()
+        ));
+        let app_dir = base_dir.join("app-private");
+        let backup_path = app_dir.join(BACKUP_FILE_NAME);
+
+        let sample = SystemProxyBackup {
+            adshield_port: 17890,
+            services: vec![ServiceProxySnapshot {
+                service: "Wi-Fi".to_owned(),
+                web: ProxyEndpoint {
+                    enabled: true,
+                    host: "127.0.0.1".to_owned(),
+                    port: 7890,
+                },
+                secure_web: ProxyEndpoint::default(),
+                socks: ProxyEndpoint::default(),
+            }],
+        };
+
+        write_backup_file(&backup_path, &sample).expect("write private backup");
+        assert_eq!(read_backup_file(&backup_path), Some(sample.clone()));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let dir_mode = std::fs::symlink_metadata(&app_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            let file_mode = std::fs::symlink_metadata(&backup_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+
+            let victim = base_dir.join("victim.json");
+            std::fs::write(&victim, b"{}").unwrap();
+            let symlink_path = app_dir.join("symlink-backup.json");
+            std::os::unix::fs::symlink(&victim, &symlink_path).unwrap();
+
+            assert!(read_backup_file(&symlink_path).is_none());
+            assert!(write_backup_file(&symlink_path, &sample).is_err());
+            assert_eq!(std::fs::read(&victim).unwrap(), b"{}");
+        }
+
+        let _ = std::fs::remove_dir_all(&base_dir);
     }
 }

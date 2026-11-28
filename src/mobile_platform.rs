@@ -1,5 +1,5 @@
 //! Native mobile platform bridges for system-wide Android `VpnService` DNS filtering,
-//! persistent lock-screen / notification-shade live status ("负屏显示"), Private DNS detection,
+//! persistent notification-shade live status, Private DNS detection,
 //! and silent background running helpers on Android & iOS.
 //!
 //! - **Android (`target_os = "android"`)**:
@@ -123,6 +123,20 @@ pub fn android_stop_vpn() -> bool {
     }
 }
 
+/// Dispatches `com.adshield.app.vpn.CLEAR_DATA` to `AdShieldVpnService` so persisted Android
+/// VPN preferences and local rule files are cleared cleanly on reset.
+#[must_use]
+pub fn android_clear_vpn_data() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::clear_vpn_data()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        false
+    }
+}
+
 /// Updates split-tunnel bypassed Android packages on the running `AdShieldVpnService`.
 #[must_use]
 pub fn android_update_vpn_bypass(bypass_packages: &[String]) -> bool {
@@ -151,6 +165,44 @@ pub fn android_update_vpn_status(title: &str, body: &str) -> bool {
     }
 }
 
+/// Returns the app-private Android subscription cache directory (`filesDir/adshield_vpn/subscriptions`).
+#[cfg(target_os = "android")]
+#[must_use]
+pub fn android_vpn_subscriptions_dir() -> Option<std::path::PathBuf> {
+    android::vpn_subscriptions_dir()
+}
+
+/// Persists compact Android VPN fallback config & user rules so `START_STICKY` background restarts
+/// (when Android recreates `AdShieldVpnService` without launching UI) preserve user upstream DNS,
+/// block mode, custom rules, and cached subscription payloads.
+pub fn android_persist_vpn_fallback_state(
+    upstream_id: &str,
+    block_mode: adshield_dns::BlockMode,
+    cname_uncloaking: bool,
+    cache_enabled: bool,
+    user_rules: &[String],
+    active_list_ids: &[String],
+) {
+    #[cfg(target_os = "android")]
+    android::persist_vpn_fallback_state(
+        upstream_id,
+        block_mode,
+        cname_uncloaking,
+        cache_enabled,
+        user_rules,
+        active_list_ids,
+    );
+    #[cfg(not(target_os = "android"))]
+    let _ = (
+        upstream_id,
+        block_mode,
+        cname_uncloaking,
+        cache_enabled,
+        user_rules,
+        active_list_ids,
+    );
+}
+
 /// Checks whether Android Strict Private DNS (custom DNS-over-TLS hostname) is currently active
 /// on the default network, which bypasses local VPN DNS interception on Android 9+.
 ///
@@ -169,10 +221,10 @@ pub fn android_is_private_dns_active() -> Option<String> {
     }
 }
 
-/// Posts or updates a persistent, silent, lock-screen-visible status notification via
-/// Android's native `NotificationManager` (`IMPORTANCE_LOW`, `setOngoing(true)`,
-/// `VISIBILITY_PUBLIC`), or updates `AdShieldVpnService`'s single foreground notification
-/// directly when the local VPN tunnel is active (avoiding duplicate shade cards).
+/// Posts or updates a persistent, silent status notification via Android's native
+/// `NotificationManager` (`IMPORTANCE_LOW`, `setOngoing(true)`, `VISIBILITY_SECRET` so private
+/// status details are hidden on lock screens), or updates `AdShieldVpnService`'s single
+/// foreground notification directly when the local VPN tunnel is active.
 #[must_use]
 pub fn show_android_ongoing_status(
     title: &str,
@@ -205,7 +257,20 @@ pub fn clear_android_ongoing_status() {
     }
 }
 
-/// Checks Android's `PowerManager.isIgnoringBatteryOptimizations(packageName)`.
+/// Returns `true` when `pkg` matches an exact token in a comma-, semicolon-, or
+/// whitespace-delimited package list.
+#[must_use]
+pub fn package_in_delimited_list(list: &str, pkg: &str) -> bool {
+    let pkg = pkg.trim();
+    if pkg.is_empty() {
+        return false;
+    }
+    list.split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .any(|entry| entry == pkg)
+}
+
+/// Checks whether Android has exempted AdShield from battery optimization via the standard
+/// `PowerManager.isIgnoringBatteryOptimizations(packageName)` API.
 #[must_use]
 pub fn android_is_ignoring_battery_optimizations() -> Option<bool> {
     #[cfg(target_os = "android")]
@@ -218,13 +283,27 @@ pub fn android_is_ignoring_battery_optimizations() -> Option<bool> {
     }
 }
 
-/// Launches Android's system "Ignore Battery Optimizations" dialog for AdShield, falling back
-/// to the system battery optimization settings list if the OEM blocks the direct dialog.
+/// Checks Android's `ActivityManager.isBackgroundRestricted()` (API 28+), returning `Some(true)`
+/// only when the user explicitly placed AdShield under strict background restriction.
 #[must_use]
-pub fn android_request_ignore_battery_optimizations() -> bool {
+pub fn android_is_background_restricted() -> Option<bool> {
     #[cfg(target_os = "android")]
     {
-        android::request_ignore_battery_optimizations()
+        android::is_background_restricted()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// Opens Android's standard battery optimization settings list (falling back to the app's
+/// system Application Details settings screen) without using restricted permissions.
+#[allow(clippy::unused_async)]
+pub async fn android_request_ignore_battery_optimizations() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::request_ignore_battery_optimizations().await
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -272,8 +351,10 @@ mod android {
         },
     };
 
-    use adshield_dns::{DnsResolver, NetworkUpstream, ResolverConfig, UPSTREAM_PRESETS, upstream_preset_by_id};
-    use adshield_filter::{BUILTIN_PRESETS, FilterEngineBuilder};
+    use adshield_dns::{
+        DnsResolver, NetworkUpstream, ResolverConfig, UPSTREAM_PRESETS, upstream_preset_by_id,
+    };
+    use adshield_filter::FilterEngine;
     use jni::{
         JNIEnv, JavaVM, NativeMethod,
         objects::{JByteArray, JClass, JObject, JValue},
@@ -290,6 +371,7 @@ mod android {
     const ACTION_STOP: &str = "com.adshield.app.vpn.STOP";
     const ACTION_UPDATE_STATUS: &str = "com.adshield.app.vpn.UPDATE_STATUS";
     const ACTION_UPDATE_BYPASS: &str = "com.adshield.app.vpn.UPDATE_BYPASS";
+    const ACTION_CLEAR_DATA: &str = "com.adshield.app.vpn.CLEAR_DATA";
     const EXTRA_BYPASS_PACKAGES: &str = "bypass_packages";
     const EXTRA_STATUS_TITLE: &str = "status_title";
     const EXTRA_STATUS_BODY: &str = "status_body";
@@ -297,7 +379,7 @@ mod android {
     const STATUS_CHANNEL_ID: &str = "adshield_live_status";
     const STATUS_NOTIFICATION_ID: i32 = 1002;
     const IMPORTANCE_LOW: i32 = 2;
-    const VISIBILITY_PUBLIC: i32 = 1;
+    const VISIBILITY_SECRET: i32 = -1;
     const PERMISSION_GRANTED: i32 = 0;
     const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
     const FLAG_ACTIVITY_SINGLE_TOP: i32 = 0x2000_0000;
@@ -352,6 +434,73 @@ mod android {
         VPN_ACTIVE.load(Ordering::Acquire)
     }
 
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct AndroidVpnFallbackSnapshot {
+        upstream_id: String,
+        block_mode: adshield_dns::BlockMode,
+        cname_uncloaking: bool,
+        cache_enabled: bool,
+        user_rules: Vec<String>,
+        active_list_ids: Vec<String>,
+    }
+
+    fn vpn_data_dir() -> Option<std::path::PathBuf> {
+        with_android_context(|env, context| {
+            let files_dir = env
+                .call_method(context, "getFilesDir", "()Ljava/io/File;", &[])?
+                .l()?;
+            if files_dir.is_null() {
+                return Ok(None);
+            }
+            let path_obj = env
+                .call_method(&files_dir, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+                .l()?;
+            if path_obj.is_null() {
+                return Ok(None);
+            }
+            let jstr = jni::objects::JString::from(path_obj);
+            let s: String = env.get_string(&jstr)?.into();
+            Ok((!s.is_empty()).then(|| std::path::PathBuf::from(s).join("adshield_vpn")))
+        })
+        .ok()
+        .flatten()
+    }
+
+    pub(super) fn vpn_subscriptions_dir() -> Option<std::path::PathBuf> {
+        vpn_data_dir().map(|d| d.join("subscriptions"))
+    }
+
+    pub(super) fn persist_vpn_fallback_state(
+        upstream_id: &str,
+        block_mode: adshield_dns::BlockMode,
+        cname_uncloaking: bool,
+        cache_enabled: bool,
+        user_rules: &[String],
+        active_list_ids: &[String],
+    ) {
+        let Some(dir) = vpn_data_dir() else {
+            return;
+        };
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let snap = AndroidVpnFallbackSnapshot {
+            upstream_id: upstream_id.to_owned(),
+            block_mode,
+            cname_uncloaking,
+            cache_enabled,
+            user_rules: user_rules.to_vec(),
+            active_list_ids: active_list_ids.to_vec(),
+        };
+        if let Ok(json) = serde_json::to_vec(&snap) {
+            let tmp = dir.join("vpn_fallback_state.tmp");
+            let dst = dir.join("vpn_fallback_state.json");
+            if std::fs::write(&tmp, &json).is_ok() {
+                let _ = std::fs::rename(&tmp, &dst);
+            }
+        }
+    }
+
     fn current_or_fallback_resolver() -> Arc<DnsResolver> {
         if let Ok(guard) = resolver_slot().read()
             && let Some(res) = guard.as_ref()
@@ -359,20 +508,53 @@ mod android {
             return Arc::clone(res);
         }
 
-        // Fallback engine for sticky OS background restarts when Activity hasn't mounted yet.
-        let mut builder = FilterEngineBuilder::new();
-        builder.disable_export_metadata();
-        for preset in BUILTIN_PRESETS.iter().filter(|p| p.enabled_by_default) {
-            builder.add_subscription_list(preset.id, preset.bundled_rules);
-        }
-        let engine = builder
-            .build()
-            .unwrap_or_else(|_| adshield_filter::FilterEngine::empty());
-        let preset = upstream_preset_by_id("alidns-doh").unwrap_or(&UPSTREAM_PRESETS[0]);
-        let cfg = ResolverConfig {
-            protection_enabled: true,
-            upstream_label: preset.name.to_owned(),
-            ..ResolverConfig::default()
+        // Sticky OS background restart recovery: restore persisted user upstream, block mode,
+        // custom rules, and cached subscription payloads from app-private storage (0 built-in rules).
+        let snap: Option<AndroidVpnFallbackSnapshot> = vpn_data_dir()
+            .and_then(|d| std::fs::read_to_string(d.join("vpn_fallback_state.json")).ok())
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+
+        let (engine, preset, cfg) = if let Some(saved) = snap {
+            let mut builder = adshield_filter::FilterEngineBuilder::new();
+            if let Some(subs_dir) = vpn_subscriptions_dir() {
+                for id in &saved.active_list_ids {
+                    let clean: String = id
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                        .take(96)
+                        .collect();
+                    if !clean.is_empty()
+                        && let Ok(text) =
+                            std::fs::read_to_string(subs_dir.join(format!("{clean}.txt")))
+                    {
+                        builder.add_subscription_list(id, &text);
+                    }
+                }
+            }
+            if !saved.user_rules.is_empty() {
+                builder.add_user_rules(&saved.user_rules.join("\n"));
+            }
+            let eng = builder.build().unwrap_or_else(|_| FilterEngine::empty());
+            let preset =
+                upstream_preset_by_id(&saved.upstream_id).unwrap_or(&UPSTREAM_PRESETS[0]);
+            let cfg = ResolverConfig {
+                protection_enabled: true,
+                block_mode: saved.block_mode,
+                cname_uncloaking: saved.cname_uncloaking,
+                cache_enabled: saved.cache_enabled,
+                upstream_label: preset.name.to_owned(),
+                ..ResolverConfig::default()
+            };
+            (eng, preset, cfg)
+        } else {
+            let preset =
+                upstream_preset_by_id("cloudflare-doh").unwrap_or(&UPSTREAM_PRESETS[0]);
+            let cfg = ResolverConfig {
+                protection_enabled: true,
+                upstream_label: preset.name.to_owned(),
+                ..ResolverConfig::default()
+            };
+            (FilterEngine::empty(), preset, cfg)
         };
         let created = Arc::new(DnsResolver::new(
             Arc::new(engine),
@@ -455,7 +637,10 @@ mod android {
             let traffic = resolver.traffic_stats();
             let rules = resolver.engine().stats().total_dns_rules();
             let saved = format_compact_bytes(traffic.estimated_bytes_saved);
-            let summary = format!("↑ {} · ↓ {} · {} rules", traffic.blocked_queries, saved, rules);
+            let summary = format!(
+                "↑ {} · ↓ {} · {} rules",
+                traffic.blocked_queries, saved, rules
+            );
             env.new_string(summary)
                 .map_or(ptr::null_mut(), jni::objects::JString::into_raw)
         }))
@@ -729,6 +914,37 @@ mod android {
         .unwrap_or(false)
     }
 
+    pub(super) fn clear_vpn_data() -> bool {
+        clear_ongoing_status();
+        if let Some(dir) = vpn_data_dir() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        with_android_context(|env, context| {
+            let cls = load_app_class(env, context, VPN_SERVICE_CLASS)?;
+            let intent = env.new_object(
+                "android/content/Intent",
+                "(Landroid/content/Context;Ljava/lang/Class;)V",
+                &[JValue::Object(context), JValue::Object(&cls)],
+            )?;
+            let j_action = env.new_string(ACTION_CLEAR_DATA)?;
+            let _ = env.call_method(
+                &intent,
+                "setAction",
+                "(Ljava/lang/String;)Landroid/content/Intent;",
+                &[JValue::Object(&j_action)],
+            )?;
+            let _ = env.call_method(
+                context,
+                "startService",
+                "(Landroid/content/Intent;)Landroid/content/ComponentName;",
+                &[JValue::Object(&intent)],
+            )?;
+            VPN_ACTIVE.store(false, Ordering::Release);
+            Ok(true)
+        })
+        .unwrap_or(false)
+    }
+
     pub(super) fn update_vpn_bypass(bypass_packages: &[String]) -> bool {
         if !is_vpn_running() {
             return false;
@@ -945,7 +1161,11 @@ mod android {
             .unwrap_or(26)
     }
 
-    fn can_post_notifications(env: &mut JNIEnv<'_>, context: &JObject<'_>, nm: &JObject<'_>) -> bool {
+    fn can_post_notifications(
+        env: &mut JNIEnv<'_>,
+        context: &JObject<'_>,
+        nm: &JObject<'_>,
+    ) -> bool {
         if sdk_int(env) >= 33 {
             let Ok(perm) = env.new_string("android.permission.POST_NOTIFICATIONS") else {
                 return false;
@@ -1015,7 +1235,7 @@ mod android {
                         &channel,
                         "setLockscreenVisibility",
                         "(I)V",
-                        &[JValue::Int(VISIBILITY_PUBLIC)],
+                        &[JValue::Int(VISIBILITY_SECRET)],
                     );
                     if let Ok(j_desc) = env.new_string(channel_desc) {
                         let _ = env.call_method(
@@ -1119,7 +1339,7 @@ mod android {
                 &builder,
                 "setVisibility",
                 "(I)Landroid/app/Notification$Builder;",
-                &[JValue::Int(VISIBILITY_PUBLIC)],
+                &[JValue::Int(VISIBILITY_SECRET)],
             )?;
             let _ = env.call_method(
                 &builder,
@@ -1222,8 +1442,21 @@ mod android {
         });
     }
 
+    fn clear_jni_exception(env: &mut JNIEnv<'_>) {
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    }
+
     pub(super) fn is_ignoring_battery_optimizations() -> Option<bool> {
         with_android_context(|env, context| {
+            let pkg_obj = env
+                .call_method(context, "getPackageName", "()Ljava/lang/String;", &[])?
+                .l()?;
+            if pkg_obj.is_null() {
+                return Ok(false);
+            }
+
             let service_name = env.new_string("power")?;
             let pm = env
                 .call_method(
@@ -1236,57 +1469,111 @@ mod android {
             if pm.is_null() {
                 return Ok(false);
             }
-            let pkg = env
-                .call_method(context, "getPackageName", "()Ljava/lang/String;", &[])?
-                .l()?;
-            if pkg.is_null() {
-                return Ok(false);
-            }
             let ignoring = env
                 .call_method(
                     &pm,
                     "isIgnoringBatteryOptimizations",
                     "(Ljava/lang/String;)Z",
-                    &[JValue::Object(&pkg)],
+                    &[JValue::Object(&pkg_obj)],
                 )?
                 .z()?;
             Ok(ignoring)
         })
     }
 
-    pub(super) fn request_ignore_battery_optimizations() -> bool {
+    pub(super) fn is_background_restricted() -> Option<bool> {
         with_android_context(|env, context| {
-            let pkg_obj = env
-                .call_method(context, "getPackageName", "()Ljava/lang/String;", &[])?
-                .l()?;
-            if pkg_obj.is_null() {
+            if sdk_int(env) < 28 {
                 return Ok(false);
             }
-            let pkg_jstr: &jni::objects::JString<'_> = (&pkg_obj).into();
-            let pkg = String::from(env.get_string(pkg_jstr)?);
+            let service_name = env.new_string("activity")?;
+            let am = env
+                .call_method(
+                    context,
+                    "getSystemService",
+                    "(Ljava/lang/String;)Ljava/lang/Object;",
+                    &[JValue::Object(&service_name)],
+                )?
+                .l()?;
+            if am.is_null() {
+                return Ok(false);
+            }
+            let restricted = env
+                .call_method(&am, "isBackgroundRestricted", "()Z", &[])?
+                .z()?;
+            Ok(restricted)
+        })
+    }
 
-            let direct_action =
-                env.new_string("android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS")?;
-            let uri_str = env.new_string(format!("package:{pkg}"))?;
+    type ActivityResultFuture = Pin<
+        Box<
+            dyn Future<
+                    Output = Result<
+                        nsh_android::activity::ActivityResult,
+                        nsh_android::activity::ActivityError,
+                    >,
+                > + Send,
+        >,
+    >;
+
+    fn build_settings_intent<'local>(
+        env: &mut JNIEnv<'local>,
+        action: &str,
+        data_uri: Option<&str>,
+        new_task: bool,
+    ) -> jni::errors::Result<JObject<'local>> {
+        let j_action = env.new_string(action)?;
+        let intent = if let Some(uri_raw) = data_uri {
+            let j_uri_str = env.new_string(uri_raw)?;
             let uri = env
                 .call_static_method(
                     "android/net/Uri",
                     "parse",
                     "(Ljava/lang/String;)Landroid/net/Uri;",
-                    &[JValue::Object(&uri_str)],
+                    &[JValue::Object(&j_uri_str)],
                 )?
                 .l()?;
-            let intent = env.new_object(
+            env.new_object(
                 "android/content/Intent",
                 "(Ljava/lang/String;Landroid/net/Uri;)V",
-                &[JValue::Object(&direct_action), JValue::Object(&uri)],
-            )?;
+                &[JValue::Object(&j_action), JValue::Object(&uri)],
+            )?
+        } else {
+            env.new_object(
+                "android/content/Intent",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&j_action)],
+            )?
+        };
+        if new_task {
             let _ = env.call_method(
                 &intent,
                 "addFlags",
                 "(I)Landroid/content/Intent;",
                 &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)],
             )?;
+        }
+        Ok(intent)
+    }
+
+    fn launch_settings_for_result(
+        action: &str,
+        data_uri: Option<&str>,
+    ) -> Option<ActivityResultFuture> {
+        with_android_context(|env, _context| {
+            // Never set FLAG_ACTIVITY_NEW_TASK with startActivityForResult, or Android cancels
+            // the result immediately before the user finishes in the settings activity.
+            let intent = build_settings_intent(env, action, data_uri, false)?;
+            Ok(
+                Box::pin(nsh_android::activity::start_for_result(env, &intent))
+                    as ActivityResultFuture,
+            )
+        })
+    }
+
+    fn launch_settings_detached(action: &str, data_uri: Option<&str>) -> bool {
+        with_android_context(|env, context| {
+            let intent = build_settings_intent(env, action, data_uri, true)?;
             if env
                 .call_method(
                     context,
@@ -1298,40 +1585,55 @@ mod android {
             {
                 return Ok(true);
             }
-            if env.exception_check().unwrap_or(false) {
-                let _ = env.exception_clear();
-            }
-
-            let list_action =
-                env.new_string("android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS")?;
-            let fallback = env.new_object(
-                "android/content/Intent",
-                "(Ljava/lang/String;)V",
-                &[JValue::Object(&list_action)],
-            )?;
-            let _ = env.call_method(
-                &fallback,
-                "addFlags",
-                "(I)Landroid/content/Intent;",
-                &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)],
-            )?;
-            if env
-                .call_method(
-                    context,
-                    "startActivity",
-                    "(Landroid/content/Intent;)V",
-                    &[JValue::Object(&fallback)],
-                )
-                .is_ok()
-            {
-                return Ok(true);
-            }
-            if env.exception_check().unwrap_or(false) {
-                let _ = env.exception_clear();
-            }
+            clear_jni_exception(env);
             Ok(false)
         })
         .unwrap_or(false)
+    }
+
+    pub(super) async fn request_ignore_battery_optimizations() -> bool {
+        let pkg_uri = with_android_context(|env, context| {
+            let pkg_obj = env
+                .call_method(context, "getPackageName", "()Ljava/lang/String;", &[])?
+                .l()?;
+            if pkg_obj.is_null() {
+                return Ok(String::new());
+            }
+            let pkg_jstr: &jni::objects::JString<'_> = (&pkg_obj).into();
+            Ok(String::from(env.get_string(pkg_jstr)?))
+        })
+        .filter(|p| !p.is_empty())
+        .map(|pkg| format!("package:{pkg}"));
+
+        // Open standard system battery optimization & app details settings screens without using
+        // restricted battery-exemption permissions or direct prompt intents.
+        let mut candidates: Vec<(&str, Option<&str>)> = vec![(
+            "android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS",
+            None,
+        )];
+        if let Some(uri) = pkg_uri.as_deref() {
+            candidates.push(("android.settings.APPLICATION_DETAILS_SETTINGS", Some(uri)));
+        }
+
+        for (action, uri) in candidates {
+            if let Some(fut) = launch_settings_for_result(action, uri) {
+                match fut.await {
+                    Ok(_) => return true,
+                    Err(
+                        nsh_android::activity::ActivityError::NoActivity(_)
+                        | nsh_android::activity::ActivityError::NotStarted,
+                    ) => {
+                        if launch_settings_detached(action, uri) {
+                            return true;
+                        }
+                    }
+                    Err(_) => {}
+                }
+            } else if launch_settings_detached(action, uri) {
+                return true;
+            }
+        }
+        false
     }
 
     pub(super) fn open_notification_settings() -> bool {
@@ -1375,5 +1677,16 @@ mod android {
             Ok(false)
         })
         .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn android_clear_vpn_data_is_noop_on_non_android() {
+        assert!(!android_clear_vpn_data());
     }
 }

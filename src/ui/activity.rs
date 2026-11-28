@@ -1,4 +1,4 @@
-//! FlClash-inspired Activity tab: live searchable DNS query stream with pill filter tabs,
+//! Activity tab: live searchable in-memory DNS query stream with pill filter tabs,
 //! top blocked summary chips, leading monogram badges, and one-tap Allow / Block actions.
 
 use adshield_dns::{DomainHitCount, QueryLogEntry, QueryOutcome};
@@ -61,12 +61,14 @@ fn log_filter_controls(ctrl: AppController) -> impl IntoElement {
         )
 }
 
-/// Renders the live DNS query Activity screen modeled on FlClash's Requests / DNS Queries view.
+/// Renders the live in-memory DNS query Activity screen.
 pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
     let clear_ctrl = ctrl.clone();
     let wide_controls_ctrl = ctrl.clone();
     let compact_controls_ctrl = ctrl.clone();
+    let enable_logging_ctrl = ctrl.clone();
     let top_blocked = ctrl.top_blocked;
+    let logging_enabled = ctrl.query_logging_enabled;
     let accent = ctrl.accent;
     let language = ctrl.language;
     let rows_ctrl = ctrl.clone();
@@ -74,6 +76,8 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
     let empty_ctrl = ctrl.clone();
     let reset_filter_ctrl = ctrl.clone();
     let has_logs = ctrl.logs;
+    let is_desktop = ctrl.platform.is_desktop;
+    let har_enabled = ctrl.har_recording_enabled;
 
     view()
         .flex_1()
@@ -124,6 +128,23 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                                                     Palette::TONE,
                                                 )
                                             },
+                                        ))
+                                        .child(when(
+                                            move || is_desktop && har_enabled.get(),
+                                            move || {
+                                                badge(
+                                                    move || {
+                                                        SharedString::from(
+                                                            language
+                                                                .get()
+                                                                .resolve()
+                                                                .har_active_badge(),
+                                                        )
+                                                    },
+                                                    Palette::AMBER,
+                                                    Palette::AMBER_SOFT,
+                                                )
+                                            },
                                         )),
                                 )
                                 .child(action_button(
@@ -149,6 +170,61 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                     .child(when(
                         move || !is_wide_layout(),
                         move || log_filter_controls(compact_controls_ctrl.clone()),
+                    ))
+                    .child(when(
+                        move || !logging_enabled.get(),
+                        move || {
+                            let enable_ctrl = enable_logging_ctrl.clone();
+                            let (op, ty) = reveal_on_mount(5.0, 180.0);
+                            card()
+                                .test_id("logging-paused-banner")
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .flex_wrap()
+                                .gap_3()
+                                .bg(Palette::AMBER_SOFT)
+                                .bind_opacity(&op)
+                                .bind_translate_y(&ty)
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(180.0))
+                                        .gap_1()
+                                        .child(
+                                            text(move || {
+                                                language
+                                                    .get()
+                                                    .resolve()
+                                                    .activity_logging_paused_title()
+                                            })
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(Palette::AMBER),
+                                        )
+                                        .child(
+                                            text(move || {
+                                                language
+                                                    .get()
+                                                    .resolve()
+                                                    .activity_logging_paused_desc()
+                                            })
+                                            .text_size(px(12.0))
+                                            .text_color(Palette::TEXT_SECONDARY),
+                                        ),
+                                )
+                                .child(action_button(
+                                    move || {
+                                        SharedString::from(
+                                            language.get().resolve().btn_enable_logging(),
+                                        )
+                                    },
+                                    "Enable Activity Logging",
+                                    true,
+                                    accent,
+                                    move || enable_ctrl.toggle_query_logging(),
+                                ))
+                        },
                     ))
                     .child(when(
                         move || !top_blocked.get().is_empty(),
@@ -293,7 +369,10 @@ fn query_log_row(ctrl: AppController, entry_sig: ReadSignal<QueryLogEntry>) -> i
         } else {
             ""
         };
-        format!("{} · {detail} · {} µs{cache_tag}", e.record_type, e.latency_us)
+        format!(
+            "{} · {detail} · {} µs{cache_tag}",
+            e.record_type, e.latency_us
+        )
     };
 
     let status_chip = move || {

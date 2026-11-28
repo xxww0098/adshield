@@ -14,6 +14,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.util.Log;
 
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -35,18 +36,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Non-root system-wide Android DNS Ad-Blocking VPN Service packaged directly into AdShield's
+ * Non-root system-wide Android Encrypted DNS Privacy VPN Service packaged directly into AdShield's
  * NSH Android APK via {@code nsh.json android.libraries} and {@code android.application}.
  *
  * <p>Routes ONLY local virtual DNS traffic ({@code 10.111.222.2/32}, {@code 10.111.222.3/32},
  * {@code fd66::2/128}, {@code fd66::3/128}) through AdShield's in-process Rust {@code libnsh.so}
- * {@code DnsResolver} so non-DNS app connections remain at native speed while all ad/tracker
- * DNS lookups (including Hongguo Short Drama, Douyin, Pangle/CSJ, GDT, etc.) are filtered and
- * streamed directly into AdShield's live Home counters and Activity log.
+ * {@code DnsResolver} so non-DNS app connections remain at native speed while DNS queries are
+ * filtered locally on-device against configured privacy and tracker rules.
  */
 public final class AdShieldVpnService extends VpnService {
     private static final String TAG = "AdShieldVpnService";
     private static final String PREFS_NAME = "adshield_vpn_prefs";
+    private static final String VPN_STATE_DIR_NAME = "adshield_vpn";
     private static final String PREF_BYPASS_PACKAGES = "bypass_packages";
     private static final String PREF_STATUS_TITLE = "status_title";
     private static final String PREF_STATUS_BODY = "status_body";
@@ -58,6 +59,7 @@ public final class AdShieldVpnService extends VpnService {
     public static final String ACTION_STOP = "com.adshield.app.vpn.STOP";
     public static final String ACTION_UPDATE_STATUS = "com.adshield.app.vpn.UPDATE_STATUS";
     public static final String ACTION_UPDATE_BYPASS = "com.adshield.app.vpn.UPDATE_BYPASS";
+    public static final String ACTION_CLEAR_DATA = "com.adshield.app.vpn.CLEAR_DATA";
 
     public static final String EXTRA_BYPASS_PACKAGES = "bypass_packages";
     public static final String EXTRA_STATUS_TITLE = "status_title";
@@ -103,7 +105,7 @@ public final class AdShieldVpnService extends VpnService {
     private final AtomicInteger lifecycleGeneration = new AtomicInteger(0);
     private final AtomicLong lastStatsNotifyMs = new AtomicLong(0L);
     private volatile String statusTitle = "AdShield";
-    private volatile String statusBody = "Local on-device DNS ad blocking active";
+    private volatile String statusBody = "Local encrypted DNS privacy protection active";
 
     private final ExecutorService lifecycleExecutor = Executors.newSingleThreadExecutor(
             new ThreadFactory() {
@@ -129,6 +131,22 @@ public final class AdShieldVpnService extends VpnService {
                 public void run() {
                     boolean stillLatest = lifecycleGeneration.get() == gen;
                     stopTunnelOnLifecycleThread(stillLatest);
+                    stopSelf(startId);
+                }
+            });
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_CLEAR_DATA.equals(action)) {
+            final int gen = lifecycleGeneration.incrementAndGet();
+            running.set(false);
+            notifyNativeState(false);
+            enqueueLifecycle(new Runnable() {
+                @Override
+                public void run() {
+                    boolean stillLatest = lifecycleGeneration.get() == gen;
+                    stopTunnelOnLifecycleThread(stillLatest);
+                    clearLocalData();
                     stopSelf(startId);
                 }
             });
@@ -465,7 +483,7 @@ public final class AdShieldVpnService extends VpnService {
                             }
                         } catch (Throwable t) {
                             if (sessionActive.get()) {
-                                Log.w(TAG, "DNS packet error: " + t.getMessage());
+                                Log.w(TAG, "DNS packet processing failed");
                             }
                         }
                     }
@@ -566,6 +584,47 @@ public final class AdShieldVpnService extends VpnService {
         }
     }
 
+    private void clearLocalData() {
+        statusTitle = "AdShield";
+        statusBody = "Local encrypted DNS privacy protection active";
+        try {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .apply();
+        } catch (Exception ignored) {
+        }
+        try {
+            File baseDir = getFilesDir();
+            if (baseDir != null) {
+                deleteRecursively(new File(baseDir, VPN_STATE_DIR_NAME));
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (manager != null) {
+                manager.cancel(NOTIFICATION_ID);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void deleteRecursively(File target) {
+        if (target == null || !target.exists()) {
+            return;
+        }
+        if (target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    deleteRecursively(child);
+                }
+            }
+        }
+        target.delete();
+    }
+
     private void ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel channel = new NotificationChannel(
@@ -573,9 +632,9 @@ public final class AdShieldVpnService extends VpnService {
                     "AdShield Live Protection Status",
                     NotificationManager.IMPORTANCE_LOW
             );
-            channel.setDescription("Silent ongoing protection status shown in the notification shade and lock screen");
+            channel.setDescription("Ongoing local encrypted DNS protection status");
             channel.setShowBadge(false);
-            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
             NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (manager != null) {
                 manager.createNotificationChannel(channel);
@@ -609,13 +668,6 @@ public final class AdShieldVpnService extends VpnService {
             }
         }
 
-        Intent stopIntent = new Intent(this, AdShieldVpnService.class);
-        stopIntent.setAction(ACTION_STOP);
-        PendingIntent stopPi = PendingIntent.getService(this, NOTIFICATION_ID + 1, stopIntent, piFlags);
-        if (stopPi != null) {
-            builder.addAction(android.R.drawable.ic_media_pause, "Pause", stopPi);
-        }
-
         return builder
                 .setSmallIcon(smallIcon)
                 .setContentTitle(title)
@@ -624,7 +676,7 @@ public final class AdShieldVpnService extends VpnService {
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(false)
                 .setShowWhen(true)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setVisibility(Notification.VISIBILITY_SECRET)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .build();
     }

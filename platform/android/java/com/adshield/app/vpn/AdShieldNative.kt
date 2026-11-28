@@ -33,7 +33,7 @@ object AdShieldNative {
     @JvmStatic
     external fun nativeReloadFromDir(handle: Long, dirPath: String): Int
 
-    /** Enables (`true`) or pauses (`false`) ad-blocking protection. */
+    /** Enables (`true`) or pauses (`false`) local DNS privacy protection. */
     @JvmStatic
     external fun nativeSetProtectionEnabled(handle: Long, enabled: Boolean): Int
 

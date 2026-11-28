@@ -1,0 +1,1495 @@
+//! Reactive application state, persistent configuration (`nsh_core::storage::Storage`),
+//! and live integration with [`adshield_filter::FilterEngine`] and [`adshield_dns::DnsResolver`].
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::net::SocketAddr;
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+    sync::Arc,
+};
+
+use adshield_dns::{
+    BlockMode, CacheStats, DnsResolver, DomainHitCount, DomainInspection, NetworkUpstream,
+    QueryLogEntry, QueryOutcome, ResolverConfig, TrafficStats, UPSTREAM_PRESETS,
+    upstream_preset_by_id,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use adshield_dns::LocalDnsServer;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use adshield_dns::DEFAULT_SYSTEM_PROXY_PORT;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use adshield_proxy::{DesktopProxyServer, HttpRuleIndex};
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use adshield_tls::{
+    RootCaMaterial, SslExclusionPolicy, TlsMitmEngine, ca::DEFAULT_INTERMEDIATE_CA_TTL,
+};
+use adshield_filter::{
+    Decision, DnsRecordType, EngineStats, FetchCandidate, FilterEngine, FilterEngineBuilder,
+    GithubMirrorMode, IosDnsProfileConfig, IosDnsProtocol, ParseLineResult, SAFARI_MAX_RULES,
+    SmartChannelRanker, export_ios_mobileconfig, export_safari_content_blocker_json,
+    is_github_subscription_url, normalize_custom_mirror_prefix, normalize_domain, parse_rule_line,
+    resolve_subscription_fetch_urls,
+};
+pub use adshield_filter::{MAX_SUBSCRIPTION_PAYLOAD_BYTES, validate_subscription_payload};
+use std::time::Duration;
+
+use nsh_base::{
+    AlertDialog, AlertDialogAction, AlertDialogOptions, AlertDialogPresentation, AlertDialogRole,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
+use nsh_core::{
+    element::{
+        Spawned,
+        desktop::{WindowRef, set_launch_at_login},
+    },
+    host_channel::HostError,
+    notifications::{Notification, NotificationPermission},
+    platform::{Lifecycle, Os},
+    prelude::*,
+    share::ShareRequest,
+    storage::Storage,
+    time::{Instant, now},
+};
+use serde::{Deserialize, Serialize};
+
+use crate::i18n::{AppLanguage, Lang};
+
+mod activity_feedback;
+mod filters;
+mod helpers;
+mod persistence;
+mod protection;
+mod settings;
+
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+pub use self::helpers::{is_newer_semver, parse_github_release_version};
+pub use self::helpers::{
+    build_local_import_metadata, default_upstream_id_for_lang, derive_subscription_name_from_url,
+    display_url_without_query, domain_matches_important_rule, format_user_rule_input,
+    has_packaged_updater, parse_persisted_state, percent_decode_simple,
+    validate_custom_subscription_url,
+};
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+use self::helpers::fetch_latest_github_release;
+use self::helpers::{
+    build_export_text, build_subscription_rows, clear_error_on_edit, compile_engine,
+    default_upstream_id_for_locale, detect_platform, effective_subscription_source,
+    fetch_subscription_smart, fnv1a_64, load_persisted_state, status_toast_duration_ms,
+    take_conflicting_user_rules,
+};
+
+/// Semantic version compiled into this build (`Cargo.toml`).
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Embedded Apache-2.0 & third-party open-source attribution notice shown in-app.
+pub const OPEN_SOURCE_NOTICES_TEXT: &str = include_str!("../../NOTICE");
+/// Upstream GitHub repository (`owner/repo`) used only in opt-in direct desktop updater builds.
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+pub const GITHUB_REPO: &str = "xxww0098/adshield";
+/// Required HTTPS URL prefix for verified GitHub release links.
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+const GITHUB_RELEASE_URL_PREFIX: &str = "https://github.com/xxww0098/adshield/";
+/// Public GitHub Releases landing page.
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+pub const GITHUB_RELEASES_URL: &str = "https://github.com/xxww0098/adshield/releases/latest";
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+const GITHUB_LATEST_MANIFEST_URL: &str =
+    "https://github.com/xxww0098/adshield/releases/latest/download/latest.json";
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+const GITHUB_LATEST_API_URL: &str =
+    "https://api.github.com/repos/xxww0098/adshield/releases/latest";
+
+/// Key under which AdShield persists its user configuration in NSH key-value storage.
+const STORAGE_KEY: &str = "adshield_state_v1";
+
+/// Top-level bottom navigation tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AppTab {
+    /// Shield toggle, KPIs, quick domain checker, and platform tunnel status.
+    Protection,
+    /// User HTTPS/local filter list sources, custom rules, and Safari / encrypted DNS exporters.
+    Filters,
+    /// Live in-memory DNS query log with search, filtering, and one-tap allow/block actions.
+    Activity,
+    /// Encrypted upstream DNS, blocking mode, privacy controls, Android app bypass, and theme settings.
+    Settings,
+}
+
+impl AppTab {
+    /// Visual ordinal index used for directional Shared-Axis navigation transitions.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Protection => 0,
+            Self::Filters => 1,
+            Self::Activity => 2,
+            Self::Settings => 3,
+        }
+    }
+}
+
+/// Sub-tabs inside the Filters screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FilterSubTab {
+    /// User-added HTTPS URL filter sources and imported local rule files.
+    Subscriptions,
+    /// User-defined allow (`@@||...^`) and block (`||...^`) rules.
+    CustomRules,
+    /// Exporters for Safari Content Blocker JSON and Apple `.mobileconfig` encrypted DNS profiles.
+    Export,
+}
+
+impl FilterSubTab {
+    /// Visual ordinal index used for directional Shared-Axis sub-tab transitions.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Subscriptions => 0,
+            Self::CustomRules => 1,
+            Self::Export => 2,
+        }
+    }
+}
+
+/// Activity log filter pill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LogFilter {
+    /// Show every query.
+    All,
+    /// Show only blocked queries (direct + CNAME cloaking).
+    Blocked,
+    /// Show only allowed queries.
+    Allowed,
+}
+
+/// Quick-add mode for custom user rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CustomRuleMode {
+    /// Wrap bare domains as `||domain^`.
+    Block,
+    /// Wrap bare domains as `@@||domain^`.
+    Allow,
+}
+
+/// Export format selectable on the Filters -> Export screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExportFormat {
+    /// Apple WebKit Safari Content Blocker JSON.
+    SafariJson,
+    /// Apple `.mobileconfig` encrypted DNS profile (`NEDNSSettings`).
+    IosMobileConfig,
+}
+
+impl ExportFormat {
+    /// Display title shown in UI tabs and copy confirmation messages.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SafariJson => "Safari JSON",
+            Self::IosMobileConfig => "iOS Profile",
+        }
+    }
+
+    /// Suggested default filename for native Save File dialogs and Share sheets.
+    #[must_use]
+    pub const fn filename(self) -> &'static str {
+        match self {
+            Self::SafariJson => "adshield-safari-blocker.json",
+            Self::IosMobileConfig => "adshield-encrypted-dns.mobileconfig",
+        }
+    }
+
+    /// File extension filter for native Save File dialogs.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::SafariJson => "json",
+            Self::IosMobileConfig => "mobileconfig",
+        }
+    }
+}
+
+/// Persisted UI color scheme preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AppAppearance {
+    /// Follow the device OS appearance.
+    #[default]
+    System,
+    /// Force light mode.
+    Light,
+    /// Force dark mode.
+    Dark,
+}
+
+impl AppAppearance {
+    /// Converts into NSH's [`Appearance`].
+    #[must_use]
+    pub const fn to_nsh(self) -> Appearance {
+        match self {
+            Self::System => Appearance::System,
+            Self::Light => Appearance::Light,
+            Self::Dark => Appearance::Dark,
+        }
+    }
+}
+
+/// Persisted Material You accent seed palette.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ThemeAccent {
+    /// Adaptive pairing: Azure Blue in Light mode, Warm Amber in Dark mode.
+    #[default]
+    Adaptive,
+    /// Cobalt / Azure Blue accent in both light and dark modes.
+    Blue,
+    /// Warm Tangerine / Amber accent in both light and dark modes.
+    Amber,
+    /// Emerald Shield accent in both light and dark modes.
+    Emerald,
+    /// Material You Violet accent in both light and dark modes.
+    Violet,
+}
+
+impl ThemeAccent {
+    /// All selectable accent presets in display order.
+    pub const ALL: [Self; 5] = [
+        Self::Adaptive,
+        Self::Blue,
+        Self::Amber,
+        Self::Emerald,
+        Self::Violet,
+    ];
+
+    /// Short display name for Settings swatches.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Adaptive => "Auto",
+            Self::Blue => "Blue",
+            Self::Amber => "Amber",
+            Self::Emerald => "Emerald",
+            Self::Violet => "Violet",
+        }
+    }
+}
+
+/// Action attached to an Action or Progress-result toast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToastActionKind {
+    UndoRemoveUserRule {
+        rule: String,
+        index: usize,
+    },
+    UndoRemoveCustomSub {
+        row: SubscriptionRow,
+        rules_text: Option<String>,
+        channel: Option<String>,
+        index: usize,
+    },
+    UndoRemoveBypassApp {
+        pkg: String,
+        index: usize,
+    },
+    UndoQuickRule {
+        domain: String,
+        added_rule: String,
+        removed_rules: Vec<(usize, String)>,
+    },
+    RefreshSubscriptions,
+    RetryVpnEnable,
+    OpenFilters,
+    OpenActivity,
+    OpenUrl(String),
+}
+
+/// Visual & behavioral category of a top-center toast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
+pub enum ToastKind {
+    /// Confirms a completed user action (done check on soft accent tile, no buttons).
+    Status,
+    /// Action already performed; holds one follow-up button (e.g. Undo) + countdown ring + close.
+    Action {
+        action_label: String,
+        action: ToastActionKind,
+    },
+    /// Ongoing work; shows progress ring and morphs in place into result.
+    Progress,
+    /// Brief post-Undo confirmation (~1.5s) after reverting an action.
+    Restored,
+}
+
+/// Active top-center toast state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToastItem {
+    pub id: u64,
+    pub content_rev: u64,
+    pub message: String,
+    pub kind: ToastKind,
+    pub duration_ms: u64,
+    pub remaining_ms: u64,
+    pub exiting: bool,
+    pub play_sheen: bool,
+}
+
+/// Pending mutating or sensitive `adshield://`, `abp:`, or `sdns://` deep-link action requiring explicit user approval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingDeepLink {
+    /// Toggle protection active/paused state.
+    ToggleProtection { currently_enabled: bool },
+    /// Pause active protection.
+    PauseProtection,
+    /// Resume paused protection.
+    ResumeProtection,
+    /// Inspect a domain locally in Rule Inspector.
+    CheckDomain { domain: String },
+    /// Add a validated `https://` remote filter list subscription (from `adshield://add-list` or `abp:subscribe`).
+    AddSubscription { name: String, url: String },
+    /// Apply a validated `sdns://` DNS Stamp as the active encrypted upstream resolver.
+    ApplyDnsStamp { stamp: String, summary: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConsentPendingAction {
+    EnableProtection {
+        show_toast: bool,
+    },
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    StartLocalProxy {
+        from_shell: bool,
+    },
+}
+
+/// User-added remote filter list subscription.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomSubscription {
+    /// Unique identifier (`custom-<slug>` or `local-<hash>`).
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Upstream HTTPS list URL or basename-only `local://<filename>` identifier.
+    pub url: String,
+    /// Whether this list is active.
+    pub enabled: bool,
+}
+
+/// Display view-model for a user-added HTTPS URL or local-file filter list subscription.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionRow {
+    /// Stable list identifier.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Short description (sanitized HTTPS URL without query string, or local filename).
+    pub description: String,
+    /// Upstream `https://` URL, or `local://<filename>` for local files.
+    pub url: String,
+    /// Category badge text (`"URL"` or `"Local"`).
+    pub category_label: String,
+    /// Whether this list is currently enabled.
+    pub enabled: bool,
+    /// Whether this is a user-added list (deletable; always `true` in pure BYOL mode).
+    pub is_custom: bool,
+    /// Compiled DNS rules currently contributed by this list.
+    pub rule_count: usize,
+    /// Whether live remote rules have been fetched or imported locally during this session.
+    pub synced_live: bool,
+    /// Active GitHub mirror/CDN channel used for the latest live sync (e.g.
+    /// `"ghfast.top"` or `"fastly.jsdelivr.net"`), or `None` when synced direct / imported locally.
+    pub synced_via: Option<String>,
+}
+
+/// Serializable snapshot stored in `nsh_core::storage::Storage`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersistedState {
+    /// Master protection switch (defaults to `false` until explicit privacy consent is accepted).
+    pub protection_enabled: bool,
+    /// Whether the user has reviewed and explicitly accepted the on-device privacy & data-handling disclosure.
+    #[serde(default)]
+    pub privacy_consent_accepted: bool,
+    /// Blocking wire synthesis mode.
+    pub block_mode: BlockMode,
+    /// Selected upstream preset ID.
+    pub upstream_id: String,
+    /// CNAME cloaking protection flag.
+    pub cname_uncloaking: bool,
+    /// DNS cache flag.
+    pub cache_enabled: bool,
+    /// Retain recent queried domains in RAM for the Activity tab (`false` = zero domain retention).
+    #[serde(default = "default_true")]
+    pub query_logging_enabled: bool,
+    /// Theme appearance preference.
+    pub appearance: AppAppearance,
+    /// Material You accent color seed.
+    pub accent: ThemeAccent,
+    /// Selected UI language (`System` follows OS locale reactively).
+    pub language: AppLanguage,
+    /// Routing strategy for user-added GitHub-hosted filter subscriptions (`Auto` by default).
+    pub github_mirror_mode: GithubMirrorMode,
+    /// Optional user-defined HTTPS GitHub mirror prefix (e.g. `https://mirror.example.com`).
+    pub custom_github_mirror: String,
+    /// Enabled built-in preset IDs.
+    pub enabled_presets: Vec<String>,
+    /// Built-in preset IDs already known to this persisted snapshot so newly shipped
+    /// default-enabled presets activate cleanly on upgrade without overriding explicit opt-outs.
+    #[serde(default = "Vec::new")]
+    pub known_presets: Vec<String>,
+    /// User-added remote subscription URLs.
+    pub custom_subscriptions: Vec<CustomSubscription>,
+    /// User-defined allow/block filter rules.
+    pub user_rules: Vec<String>,
+    /// Android package names bypassed from the local VPN tunnel.
+    pub bypassed_apps: Vec<String>,
+    /// Optional silent protection status notification on mobile (off by default).
+    #[serde(default)]
+    pub show_status_notification: bool,
+    /// Keep mobile local DNS filtering running silently in the background.
+    #[serde(default = "default_true")]
+    pub background_silent_mode: bool,
+    /// Whether the user has completed or folded the Home mobile background guidance card.
+    #[serde(default)]
+    pub mobile_guide_dismissed: bool,
+    /// Whether the user manually confirmed "Unrestricted" battery policy on OEM Android ROMs
+    /// that do not reflect their setting back to stock `PowerManager.isIgnoringBatteryOptimizations()`.
+    #[serde(default)]
+    pub battery_unrestricted_confirmed: bool,
+    /// Layer 2 opt-in desktop HTTPS MITM filtering switch (strictly `false` by default — zero CA).
+    #[serde(default)]
+    pub https_mitm_enabled: bool,
+    /// Explicit Layer 2 high-risk confirmation before any local personal Root CA may be generated.
+    #[serde(default)]
+    pub https_mitm_consent_accepted: bool,
+    /// Optional HTTP/3 (QUIC) MITM filtering when Layer 2 HTTPS filtering is enabled.
+    #[serde(default)]
+    pub https_filter_http3: bool,
+    /// Strip `ech` SvcParam from HTTPS DNS records when Layer 2 HTTPS filtering is active.
+    #[serde(default)]
+    pub https_strip_ech: bool,
+    /// Transparent, user-editable SSL compatibility exclusion patterns (never an ad blocklist).
+    #[serde(default = "default_ssl_exclusions")]
+    pub ssl_exclusions: Vec<String>,
+    /// Master desktop Stealth Mode privacy toggle (`false` by default).
+    #[serde(default)]
+    pub stealth_enabled: bool,
+    /// Strip URL tracking query parameters (`utm_*`, `fbclid`, etc.) when Stealth Mode is active.
+    #[serde(default = "default_true")]
+    pub stealth_strip_tracking: bool,
+    /// Send `DNT: 1` and `Sec-GPC: 1` headers when Stealth Mode is active.
+    #[serde(default = "default_true")]
+    pub stealth_dnt_gpc: bool,
+    /// Hide `Referer` header from third-party origins when Stealth Mode is active.
+    #[serde(default = "default_true")]
+    pub stealth_hide_referrer: bool,
+    /// Block WebRTC IP leak JS surface when Stealth Mode is active.
+    #[serde(default)]
+    pub stealth_block_webrtc: bool,
+    /// Opt-in AntiDPI ClientHello fragmentation (`false` by default).
+    #[serde(default)]
+    pub antidpi_enabled: bool,
+    /// Intercept browser-initiated DoH on TCP/443 and route through local AdShield DNS.
+    #[serde(default = "default_true")]
+    pub dns_filter_browser_doh: bool,
+    /// macOS Sequoia Apple Private Relay canary NXDOMAIN workaround.
+    #[serde(default = "default_true")]
+    pub dns_sequoia_private_relay: bool,
+    /// Transparent, editable local/router/VoWiFi fallback domains bypassing encrypted upstream.
+    #[serde(default = "default_fallback_domains")]
+    pub dns_fallback_domains: Vec<String>,
+    /// Optional validated `sdns://` custom upstream DNS stamp overriding preset selection.
+    #[serde(default)]
+    pub custom_sdns_stamp: Option<String>,
+    /// Desktop per-application filtering allowlist entries.
+    #[serde(default)]
+    pub filtered_apps: Vec<adshield_proto::FilteredAppEntry>,
+    /// Strictly opt-in local HAR traffic recording (`false` by default, `0600` file permissions).
+    #[serde(default)]
+    pub har_recording_enabled: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+fn default_ssl_exclusions() -> Vec<String> {
+    [
+        "*.apple.com",
+        "*.icloud.com",
+        "*.mzstatic.com",
+        "ocsp.digicert.com",
+        "ocsp.sectigo.com",
+        "ocsp.pki.goog",
+        "r3.o.lencr.org",
+        "e5.o.lencr.org",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+
+fn default_fallback_domains() -> Vec<String> {
+    adshield_proto::DEFAULT_FALLBACK_DOMAINS
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect()
+}
+
+impl Default for PersistedState {
+    fn default() -> Self {
+        Self {
+            protection_enabled: false,
+            privacy_consent_accepted: false,
+            block_mode: BlockMode::NullIp,
+            upstream_id: UPSTREAM_PRESETS[0].id.to_owned(),
+            cname_uncloaking: true,
+            cache_enabled: true,
+            query_logging_enabled: true,
+            appearance: AppAppearance::System,
+            accent: ThemeAccent::Adaptive,
+            language: AppLanguage::System,
+            github_mirror_mode: GithubMirrorMode::Auto,
+            custom_github_mirror: String::new(),
+            enabled_presets: Vec::new(),
+            known_presets: Vec::new(),
+            custom_subscriptions: Vec::new(),
+            user_rules: Vec::new(),
+            bypassed_apps: vec!["com.android.vending".to_owned()],
+            show_status_notification: false,
+            background_silent_mode: true,
+            mobile_guide_dismissed: false,
+            battery_unrestricted_confirmed: false,
+            https_mitm_enabled: false,
+            https_mitm_consent_accepted: false,
+            https_filter_http3: false,
+            https_strip_ech: false,
+            ssl_exclusions: default_ssl_exclusions(),
+            stealth_enabled: false,
+            stealth_strip_tracking: true,
+            stealth_dnt_gpc: true,
+            stealth_hide_referrer: true,
+            stealth_block_webrtc: false,
+            antidpi_enabled: false,
+            dns_filter_browser_doh: true,
+            dns_sequoia_private_relay: true,
+            dns_fallback_domains: default_fallback_domains(),
+            custom_sdns_stamp: None,
+            filtered_apps: Vec::new(),
+            har_recording_enabled: false,
+        }
+    }
+}
+
+/// Platform tunnel capabilities summary shown in the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatformSummary {
+    /// Active operating system reported by NSH.
+    pub os: Os,
+    /// Short OS badge (`iOS`, `Android`, `macOS`, `Linux`, `Windows`, `Web`).
+    pub os_badge: &'static str,
+    /// Primary blocking architecture name on this platform.
+    pub tunnel_mode: &'static str,
+    /// Concise guidance explaining how AdShield intercepts ads on this OS.
+    pub detail: &'static str,
+    /// True when running on iOS.
+    pub is_ios: bool,
+    /// True when running on Android.
+    pub is_android: bool,
+    /// True when running on macOS, Windows, or Linux desktop.
+    pub is_desktop: bool,
+    /// True when running inside a WebAssembly browser host.
+    pub is_web: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MobileStatusNotifSignature {
+    should_show: bool,
+    silent_bg: bool,
+    will_post_os_notif: bool,
+    title: String,
+    body: String,
+}
+
+/// Shared reactive controller holding UI signals, the live Rust [`DnsResolver`],
+/// fetched remote rule payloads, and optional desktop [`LocalDnsServer`].
+#[derive(Clone)]
+pub struct AppController {
+    // Navigation & transient UI state
+    pub active_tab: Signal<AppTab>,
+    pub filter_subtab: Signal<FilterSubTab>,
+    pub log_filter: Signal<LogFilter>,
+    pub log_search: Signal<String>,
+    pub test_domain_input: Signal<String>,
+    pub last_inspection: Signal<Option<DomainInspection>>,
+    pub custom_rule_input: Signal<String>,
+    pub custom_rule_mode: Signal<CustomRuleMode>,
+    pub new_sub_name: Signal<String>,
+    pub new_sub_url: Signal<String>,
+    pub custom_mirror_input: Signal<String>,
+    pub new_bypass_app: Signal<String>,
+    pub export_format: Signal<ExportFormat>,
+    pub export_content: Signal<String>,
+    pub refreshing_lists: Signal<bool>,
+    pub checking_updates: Signal<bool>,
+    pub available_update_version: Signal<Option<String>>,
+
+    // Progressive-disclosure panel toggles (collapsed by default for a clean out-of-the-box UX)
+    pub show_diagnostics: Signal<bool>,
+    pub show_export_preview: Signal<bool>,
+    pub show_advanced_settings: Signal<bool>,
+
+    // Toast state
+    pub active_toast: Signal<Option<ToastItem>>,
+    pub toast_hovered: Signal<bool>,
+    pub toast_focused: Signal<bool>,
+    pub header_bottom_y: Signal<f32>,
+
+    // Inline field errors & card-level persistent failure states
+    pub domain_input_error: Signal<Option<String>>,
+    pub sub_input_error: Signal<Option<String>>,
+    pub mirror_input_error: Signal<Option<String>>,
+    pub custom_rule_input_error: Signal<Option<String>>,
+    pub bypass_input_error: Signal<Option<String>>,
+    pub vpn_error: Signal<Option<String>>,
+    pub subscriptions_error: Signal<Option<String>>,
+    pub export_error: Signal<Option<String>>,
+    pub launch_login_error: Signal<Option<String>>,
+    pub proxy_error: Signal<Option<String>>,
+    pub system_proxy_error: Signal<Option<String>>,
+
+    // Core persisted & reactive protection settings
+    pub protection_enabled: Signal<bool>,
+    pub privacy_consent_accepted: Signal<bool>,
+    pub show_privacy_consent_modal: Signal<bool>,
+    pub show_open_source_notices_modal: Signal<bool>,
+    pub pending_deep_link: Signal<Option<PendingDeepLink>>,
+    pub block_mode: Signal<BlockMode>,
+    pub upstream_id: Signal<String>,
+    pub cname_uncloaking: Signal<bool>,
+    pub cache_enabled: Signal<bool>,
+    pub query_logging_enabled: Signal<bool>,
+    pub appearance: Signal<AppAppearance>,
+    pub accent: Signal<ThemeAccent>,
+    pub language: Signal<AppLanguage>,
+    pub github_mirror_mode: Signal<GithubMirrorMode>,
+    pub custom_github_mirror: Signal<String>,
+    pub active_github_channel: Signal<Option<String>>,
+    pub subscriptions: Signal<Vec<SubscriptionRow>>,
+    pub user_rules: Signal<Vec<String>>,
+    pub bypassed_apps: Signal<Vec<String>>,
+    pub show_status_notification: Signal<bool>,
+    pub background_silent_mode: Signal<bool>,
+    pub mobile_guide_dismissed: Signal<bool>,
+    pub notif_permission: Signal<NotificationPermission>,
+    pub battery_unrestricted: Signal<Option<bool>>,
+    pub battery_unrestricted_confirmed: Signal<bool>,
+    pub battery_setup_visited: Signal<bool>,
+    pub private_dns_host: Signal<Option<String>>,
+
+    // Desktop Layer 2 HTTPS MITM, Stealth & AntiDPI, Advanced DNS, Filtered Apps & opt-in HAR
+    pub https_mitm_enabled: Signal<bool>,
+    pub https_mitm_consent_accepted: Signal<bool>,
+    pub show_https_mitm_wizard_modal: Signal<bool>,
+    pub https_filter_http3: Signal<bool>,
+    pub https_strip_ech: Signal<bool>,
+    pub ssl_exclusions: Signal<Vec<String>>,
+    pub new_ssl_exclusion_input: Signal<String>,
+    pub stealth_enabled: Signal<bool>,
+    pub stealth_strip_tracking: Signal<bool>,
+    pub stealth_dnt_gpc: Signal<bool>,
+    pub stealth_hide_referrer: Signal<bool>,
+    pub stealth_block_webrtc: Signal<bool>,
+    pub antidpi_enabled: Signal<bool>,
+    pub dns_filter_browser_doh: Signal<bool>,
+    pub dns_sequoia_private_relay: Signal<bool>,
+    pub dns_fallback_domains: Signal<Vec<String>>,
+    pub custom_sdns_stamp: Signal<Option<String>>,
+    pub sdns_stamp_input: Signal<String>,
+    pub sdns_input_error: Signal<Option<String>>,
+    pub filtered_apps: Signal<Vec<adshield_proto::FilteredAppEntry>>,
+    pub har_recording_enabled: Signal<bool>,
+
+    // Live telemetry & engine snapshots
+    pub engine_stats: Signal<EngineStats>,
+    pub traffic_stats: Signal<TrafficStats>,
+    pub cache_stats: Signal<CacheStats>,
+    pub logs: Signal<Vec<QueryLogEntry>>,
+    pub top_blocked: Signal<Vec<DomainHitCount>>,
+    pub tray_blocked_queries: Signal<u64>,
+    pub window_open: Signal<bool>,
+    pub ui_visible: Signal<bool>,
+    pub local_proxy_addr: Signal<Option<String>>,
+    pub system_proxy_addr: Signal<Option<String>>,
+    pub system_proxy_active: Signal<bool>,
+    pub chained_upstream_proxy: Signal<Option<String>>,
+    pub launch_at_login: Signal<bool>,
+    pub platform: PlatformSummary,
+
+    // Internal handles
+    root_owner: Owner,
+    resolver: Arc<DnsResolver>,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    flm: Option<Arc<adshield_flm::FilterListManager>>,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    tls_mitm_engine: Arc<TlsMitmEngine>,
+    fetched_rules: Rc<RefCell<BTreeMap<String, String>>>,
+    synced_channels: Rc<RefCell<BTreeMap<String, String>>>,
+    github_channel_ranker: Rc<RefCell<SmartChannelRanker>>,
+    main_window_ref: Rc<RefCell<Option<WindowRef>>>,
+    toast_timer: Rc<RefCell<Option<Spawned<()>>>>,
+    toast_exit_timer: Rc<RefCell<Option<Spawned<()>>>>,
+    battery_recheck_timer: Rc<RefCell<Option<Spawned<()>>>>,
+    last_toast_tick: Rc<Cell<Option<Instant>>>,
+    last_status_notif_sig: Rc<RefCell<Option<MobileStatusNotifSignature>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    local_server: Rc<RefCell<Option<LocalDnsServer>>>,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    http_proxy_server: Rc<RefCell<Option<DesktopProxyServer>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    starting_proxy: Rc<Cell<bool>>,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    system_proxy_seq: Rc<Cell<u64>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    proxy_watcher_stop: Rc<RefCell<Option<tokio::sync::watch::Sender<bool>>>>,
+    toggle_seq: Rc<Cell<u64>>,
+    toast_seq: Rc<Cell<u64>>,
+    syncing_count: Rc<Cell<usize>>,
+    last_dns_error_notified: Rc<Cell<u64>>,
+    export_dirty: Rc<Cell<bool>>,
+    pending_consent_action: Rc<Cell<Option<ConsentPendingAction>>>,
+}
+
+impl AppController {
+    /// Initializes the application controller, restoring persisted settings from NSH storage
+    /// and compiling any user-configured rules into the live Rust engine (0 built-in rules).
+    #[must_use]
+    pub fn init() -> Self {
+        let persisted = load_persisted_state();
+        let platform = detect_platform();
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        let flm = persistence::open_desktop_flm();
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        let (restored_bodies, restored_channels) =
+            persistence::restore_desktop_flm_payloads(flm.as_ref(), &persisted.custom_subscriptions);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let (restored_bodies, restored_channels) = (
+            persistence::restore_mobile_subscription_payloads(&persisted.custom_subscriptions),
+            BTreeMap::new(),
+        );
+        #[cfg(target_arch = "wasm32")]
+        let (restored_bodies, restored_channels): (
+            BTreeMap<String, String>,
+            BTreeMap<String, String>,
+        ) = (BTreeMap::new(), BTreeMap::new());
+
+        let mut initial_subs = build_subscription_rows(
+            &persisted.custom_subscriptions,
+            &BTreeMap::new(),
+            &restored_bodies,
+            &restored_channels,
+        );
+
+        let (engine, counts) =
+            compile_engine(&initial_subs, &persisted.user_rules, &restored_bodies)
+                .unwrap_or_else(|_| (FilterEngine::empty(), BTreeMap::new()));
+        for row in &mut initial_subs {
+            row.rule_count = counts.get(&row.id).copied().unwrap_or(0);
+        }
+
+        let fetched_rules: Rc<RefCell<BTreeMap<String, String>>> =
+            Rc::new(RefCell::new(restored_bodies));
+        let synced_channels: Rc<RefCell<BTreeMap<String, String>>> =
+            Rc::new(RefCell::new(restored_channels));
+        let github_channel_ranker: Rc<RefCell<SmartChannelRanker>> =
+            Rc::new(RefCell::new(SmartChannelRanker::new()));
+
+        let engine_stats_val = engine.stats();
+        let upstream_preset =
+            upstream_preset_by_id(&persisted.upstream_id).unwrap_or(&UPSTREAM_PRESETS[0]);
+        let initial_protection_enabled =
+            persisted.protection_enabled && persisted.privacy_consent_accepted;
+        let initial_https_mitm_enabled =
+            persisted.https_mitm_enabled && persisted.https_mitm_consent_accepted;
+        let (initial_upstream_label, initial_upstream_proto) = persisted
+            .custom_sdns_stamp
+            .as_deref()
+            .and_then(|raw| adshield_dns::DnsStamp::parse(raw).ok())
+            .and_then(|stamp| {
+                let fallback_ips = [
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1)),
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::new(9, 9, 9, 9)),
+                ];
+                let proto = stamp.to_upstream_protocol(&fallback_ips).ok()?;
+                if !proto.is_supported_in_this_build() {
+                    return None;
+                }
+                Some((helpers::summarize_dns_stamp(&stamp), proto))
+            })
+            .unwrap_or_else(|| {
+                (
+                    upstream_preset.name.to_owned(),
+                    upstream_preset.to_protocol(),
+                )
+            });
+        let resolver_cfg = ResolverConfig {
+            protection_enabled: initial_protection_enabled,
+            block_mode: persisted.block_mode,
+            cname_uncloaking: persisted.cname_uncloaking,
+            cache_enabled: persisted.cache_enabled,
+            strip_ech_param: initial_https_mitm_enabled && persisted.https_strip_ech,
+            strip_h3_alpn: initial_https_mitm_enabled && !persisted.https_filter_http3,
+            sequoia_private_relay_workaround: persisted.dns_sequoia_private_relay,
+            fallback_domains: persisted.dns_fallback_domains.clone(),
+            query_logging_enabled: persisted.query_logging_enabled,
+            upstream_label: initial_upstream_label,
+            ..ResolverConfig::default()
+        };
+        let upstream = Arc::new(NetworkUpstream::new(initial_upstream_proto));
+        let resolver = Arc::new(DnsResolver::new(Arc::new(engine), upstream, resolver_cfg));
+        #[cfg(not(target_arch = "wasm32"))]
+        if !crate::system_proxy::is_headless_fake()
+            && let Some(os_fallback) = build_os_fallback_upstream()
+        {
+            resolver.set_fallback_upstream(Some(os_fallback));
+        }
+
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        let tls_mitm_engine = {
+            let tls = Arc::new(TlsMitmEngine::new());
+            tls.set_exclusion_policy(SslExclusionPolicy::from_rules(
+                persisted.ssl_exclusions.clone(),
+                std::iter::empty(),
+            ));
+            if initial_https_mitm_enabled
+                && !crate::system_proxy::is_headless_fake()
+                && let Ok(root_ca) = RootCaMaterial::generate_local_personal_ca()
+                && let Ok(inter) = root_ca.mint_intermediate_ca(DEFAULT_INTERMEDIATE_CA_TTL)
+            {
+                tls.install_intermediate_ca(inter);
+            }
+            tls
+        };
+
+        // Apply saved appearance immediately.
+        set_color_scheme(persisted.appearance.to_nsh());
+
+        tracing::info!(
+            os = platform.os_badge,
+            protection_enabled = initial_protection_enabled,
+            privacy_consent_accepted = persisted.privacy_consent_accepted,
+            query_logging_enabled = persisted.query_logging_enabled,
+            block_mode = ?persisted.block_mode,
+            upstream = upstream_preset.id,
+            dns_rules = engine_stats_val.total_dns_rules(),
+            http_path_rules = engine_stats_val.http_path_rules,
+            cosmetic_rules = engine_stats_val.cosmetic_rules,
+            engine_mem_kb = engine_stats_val.estimated_memory_bytes / 1024,
+            "AdShield controller initialized"
+        );
+
+        let controller = Self {
+            active_tab: signal(AppTab::Protection),
+            filter_subtab: signal(FilterSubTab::Subscriptions),
+            log_filter: signal(LogFilter::All),
+            log_search: signal(String::new()),
+            test_domain_input: signal(String::new()),
+            last_inspection: signal(None),
+            custom_rule_input: signal(String::new()),
+            custom_rule_mode: signal(CustomRuleMode::Block),
+            new_sub_name: signal(String::new()),
+            new_sub_url: signal(String::new()),
+            custom_mirror_input: signal(persisted.custom_github_mirror.clone()),
+            new_bypass_app: signal(String::new()),
+            export_format: signal(ExportFormat::SafariJson),
+            // Built lazily when Export is opened or an export action is triggered.
+            export_content: signal(String::new()),
+            refreshing_lists: signal(false),
+            checking_updates: signal(false),
+            available_update_version: signal(None),
+
+            show_diagnostics: signal(false),
+            show_export_preview: signal(false),
+            show_advanced_settings: signal(false),
+
+            active_toast: signal(None),
+            toast_hovered: signal(false),
+            toast_focused: signal(false),
+            header_bottom_y: signal(56.0),
+
+            domain_input_error: signal(None),
+            sub_input_error: signal(None),
+            mirror_input_error: signal(None),
+            custom_rule_input_error: signal(None),
+            bypass_input_error: signal(None),
+            vpn_error: signal(None),
+            subscriptions_error: signal(None),
+            export_error: signal(None),
+            launch_login_error: signal(None),
+            proxy_error: signal(None),
+            system_proxy_error: signal(None),
+
+            protection_enabled: signal(initial_protection_enabled),
+            privacy_consent_accepted: signal(persisted.privacy_consent_accepted),
+            show_privacy_consent_modal: signal(false),
+            show_open_source_notices_modal: signal(false),
+            pending_deep_link: signal(None),
+            block_mode: signal(persisted.block_mode),
+            upstream_id: signal(upstream_preset.id.to_owned()),
+            cname_uncloaking: signal(persisted.cname_uncloaking),
+            cache_enabled: signal(persisted.cache_enabled),
+            query_logging_enabled: signal(persisted.query_logging_enabled),
+            appearance: signal(persisted.appearance),
+            accent: signal(persisted.accent),
+            language: signal(persisted.language),
+            github_mirror_mode: signal(persisted.github_mirror_mode),
+            custom_github_mirror: signal(persisted.custom_github_mirror),
+            active_github_channel: signal(None),
+            subscriptions: signal(initial_subs),
+            user_rules: signal(persisted.user_rules),
+            bypassed_apps: signal(persisted.bypassed_apps),
+            show_status_notification: signal(persisted.show_status_notification),
+            background_silent_mode: signal(persisted.background_silent_mode),
+            mobile_guide_dismissed: signal(persisted.mobile_guide_dismissed),
+            notif_permission: signal(NotificationPermission::Default),
+            battery_unrestricted: signal(
+                crate::mobile_platform::android_is_ignoring_battery_optimizations(),
+            ),
+            battery_unrestricted_confirmed: signal(persisted.battery_unrestricted_confirmed),
+            battery_setup_visited: signal(false),
+            private_dns_host: signal(crate::mobile_platform::android_is_private_dns_active()),
+
+            https_mitm_enabled: signal(initial_https_mitm_enabled),
+            https_mitm_consent_accepted: signal(persisted.https_mitm_consent_accepted),
+            show_https_mitm_wizard_modal: signal(false),
+            https_filter_http3: signal(persisted.https_filter_http3),
+            https_strip_ech: signal(persisted.https_strip_ech),
+            ssl_exclusions: signal(persisted.ssl_exclusions),
+            new_ssl_exclusion_input: signal(String::new()),
+            stealth_enabled: signal(persisted.stealth_enabled),
+            stealth_strip_tracking: signal(persisted.stealth_strip_tracking),
+            stealth_dnt_gpc: signal(persisted.stealth_dnt_gpc),
+            stealth_hide_referrer: signal(persisted.stealth_hide_referrer),
+            stealth_block_webrtc: signal(persisted.stealth_block_webrtc),
+            antidpi_enabled: signal(persisted.antidpi_enabled),
+            dns_filter_browser_doh: signal(persisted.dns_filter_browser_doh),
+            dns_sequoia_private_relay: signal(persisted.dns_sequoia_private_relay),
+            dns_fallback_domains: signal(persisted.dns_fallback_domains),
+            sdns_stamp_input: signal(persisted.custom_sdns_stamp.clone().unwrap_or_default()),
+            custom_sdns_stamp: signal(persisted.custom_sdns_stamp),
+            sdns_input_error: signal(None),
+            filtered_apps: signal(persisted.filtered_apps),
+            har_recording_enabled: signal(persisted.har_recording_enabled),
+
+            engine_stats: signal(engine_stats_val),
+            traffic_stats: signal(resolver.traffic_stats()),
+            cache_stats: signal(resolver.cache_stats()),
+            logs: signal(Vec::new()),
+            top_blocked: signal(Vec::new()),
+            tray_blocked_queries: signal(0),
+            window_open: signal(true),
+            ui_visible: signal(true),
+            local_proxy_addr: signal(None),
+            system_proxy_addr: signal(None),
+            system_proxy_active: signal(false),
+            chained_upstream_proxy: signal(None),
+            launch_at_login: signal(false),
+            platform,
+
+            root_owner: Owner::current(),
+            resolver,
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            flm,
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            tls_mitm_engine,
+            fetched_rules,
+            synced_channels,
+            github_channel_ranker,
+            main_window_ref: Rc::new(RefCell::new(None)),
+            toast_timer: Rc::new(RefCell::new(None)),
+            toast_exit_timer: Rc::new(RefCell::new(None)),
+            battery_recheck_timer: Rc::new(RefCell::new(None)),
+            last_toast_tick: Rc::new(Cell::new(None)),
+            last_status_notif_sig: Rc::new(RefCell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            local_server: Rc::new(RefCell::new(None)),
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            http_proxy_server: Rc::new(RefCell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            starting_proxy: Rc::new(Cell::new(false)),
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            system_proxy_seq: Rc::new(Cell::new(0)),
+            #[cfg(not(target_arch = "wasm32"))]
+            proxy_watcher_stop: Rc::new(RefCell::new(None)),
+            toggle_seq: Rc::new(Cell::new(0)),
+            toast_seq: Rc::new(Cell::new(0)),
+            syncing_count: Rc::new(Cell::new(0)),
+            last_dns_error_notified: Rc::new(Cell::new(0)),
+            export_dirty: Rc::new(Cell::new(true)),
+            pending_consent_action: Rc::new(Cell::new(None)),
+        };
+
+        // Clear inline field validation errors as soon as the user edits the field.
+        clear_error_on_edit(controller.test_domain_input, controller.domain_input_error);
+        clear_error_on_edit(controller.new_sub_name, controller.sub_input_error);
+        clear_error_on_edit(controller.new_sub_url, controller.sub_input_error);
+        clear_error_on_edit(
+            controller.custom_mirror_input,
+            controller.mirror_input_error,
+        );
+        clear_error_on_edit(
+            controller.custom_rule_input,
+            controller.custom_rule_input_error,
+        );
+        clear_error_on_edit(controller.new_bypass_app, controller.bypass_input_error);
+        clear_error_on_edit(controller.sdns_stamp_input, controller.sdns_input_error);
+
+        // Keep Activity/Home telemetry synchronized when switching visible tabs (on demand,
+        // without polling when on other tabs or in quiet background mode).
+        {
+            let tab_ctrl = controller.clone();
+            let prev_tab = Cell::new(AppTab::Protection);
+            effect(move || {
+                let next = tab_ctrl.active_tab.get();
+                if prev_tab.replace(next) != next
+                    && tab_ctrl.ui_visible.get_untracked()
+                    && matches!(
+                        next,
+                        AppTab::Protection | AppTab::Activity | AppTab::Settings
+                    )
+                {
+                    tab_ctrl.refresh_telemetry();
+                }
+            });
+        }
+
+        // Stream live resolver events (system proxy + local UDP proxy + Android VpnService) with
+        // foreground burst coalescing (leading-edge immediate, max ~8 Hz under flood) and quiet
+        // background mode (zero UI log cloning; lightweight 2s coalesced tray + error-burst check).
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::mobile_platform::register_live_vpn_engine(Arc::clone(&controller.resolver));
+            let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+            let mut vpn_stop_rx = stop_tx.subscribe();
+            *controller.proxy_watcher_stop.borrow_mut() = Some(stop_tx);
+            let mut events_rx = controller.resolver.subscribe_query_events();
+            let watch_ctrl = controller.clone();
+            let install_signal_hook = controller.platform.is_desktop;
+            drop(spawn(async move {
+                // Install the termination restore hook inside NSH's active Tokio runtime so it
+                // reuses the shared runtime without spawning an extra OS thread or runtime.
+                if install_signal_hook {
+                    crate::system_proxy::install_exit_restore_handler();
+                }
+                const FOREGROUND_COALESCE: Duration = Duration::from_millis(120);
+                const BACKGROUND_COALESCE: Duration = Duration::from_secs(2);
+                let mut last_fg_refresh: Option<tokio::time::Instant> = None;
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                let mut auto_refresh_tick = {
+                    let mut iv = tokio::time::interval(Duration::from_secs(3600));
+                    iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    // Consume tick 0 immediately so app startup NEVER triggers unsolicited fetches.
+                    let _ = iv.tick().await;
+                    iv
+                };
+
+                loop {
+                    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                    let refresh_fut = auto_refresh_tick.tick();
+                    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+                    let refresh_fut = std::future::pending::<()>();
+
+                    tokio::select! {
+                        _ = stop_rx.changed() => {
+                            if *stop_rx.borrow() {
+                                break;
+                            }
+                        }
+                        _ = refresh_fut => {
+                            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                            if !crate::system_proxy::is_headless_fake() {
+                                watch_ctrl.refresh_stale_desktop_subscriptions_silently();
+                            }
+                        }
+                        changed = events_rx.changed() => {
+                            if changed.is_err() {
+                                break;
+                            }
+                            if !watch_ctrl.ui_visible.get_untracked() {
+                                // Quiet background mode: coalesce filter bursts for 2s, then
+                                // only check upstream errors in-place and sync tray blocked count.
+                                let sleep = tokio::time::sleep(BACKGROUND_COALESCE);
+                                tokio::pin!(sleep);
+                                let mut stopped = false;
+                                loop {
+                                    tokio::select! {
+                                        _ = &mut sleep => break,
+                                        _ = stop_rx.changed() => {
+                                            if *stop_rx.borrow() {
+                                                stopped = true;
+                                                break;
+                                            }
+                                        }
+                                        res = events_rx.changed() => {
+                                            if res.is_err() {
+                                                stopped = true;
+                                                break;
+                                            }
+                                            if watch_ctrl.ui_visible.get_untracked() {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                if stopped {
+                                    break;
+                                }
+                                let _ = events_rx.borrow_and_update();
+                                if watch_ctrl.ui_visible.get_untracked() {
+                                    watch_ctrl.refresh_telemetry();
+                                    last_fg_refresh = Some(tokio::time::Instant::now());
+                                } else {
+                                    watch_ctrl.refresh_background_tick();
+                                }
+                            } else {
+                                // Foreground: refresh immediately on leading edge (0 ms latency for
+                                // interactive queries), then coalesce rapid floods to <= ~8 Hz.
+                                let now_inst = tokio::time::Instant::now();
+                                if let Some(prev) = last_fg_refresh {
+                                    let elapsed = now_inst.saturating_duration_since(prev);
+                                    if elapsed < FOREGROUND_COALESCE {
+                                        let wait = FOREGROUND_COALESCE - elapsed;
+                                        tokio::select! {
+                                            _ = tokio::time::sleep(wait) => {}
+                                            _ = stop_rx.changed() => {
+                                                if *stop_rx.borrow() {
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                let _ = events_rx.borrow_and_update();
+                                if watch_ctrl.ui_visible.get_untracked() {
+                                    watch_ctrl.refresh_telemetry();
+                                    last_fg_refresh = Some(tokio::time::Instant::now());
+                                } else {
+                                    watch_ctrl.refresh_background_tick();
+                                }
+                            }
+                        }
+                    }
+                }
+            }));
+
+            let is_desktop_cleanup = controller.platform.is_desktop;
+            let server_cleanup = controller.local_server.clone();
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            let http_cleanup = controller.http_proxy_server.clone();
+            let watcher_cleanup = controller.proxy_watcher_stop.clone();
+            let toast_timer_cleanup = controller.toast_timer.clone();
+            let toast_exit_cleanup = controller.toast_exit_timer.clone();
+            cleanup(move || {
+                if let Some(t) = toast_timer_cleanup.borrow_mut().take() {
+                    t.cancel();
+                }
+                if let Some(t) = toast_exit_cleanup.borrow_mut().take() {
+                    t.cancel();
+                }
+                if let Some(stop_tx) = watcher_cleanup.borrow_mut().take() {
+                    let _ = stop_tx.send(true);
+                }
+                let _ = server_cleanup.borrow_mut().take();
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                let _ = http_cleanup.borrow_mut().take();
+                if is_desktop_cleanup {
+                    crate::system_proxy::restore_system_proxy();
+                }
+            });
+
+            if let Some(mut vpn_rx) = crate::mobile_platform::subscribe_android_vpn_state() {
+                let vpn_ctrl = controller.clone();
+                drop(spawn(async move {
+                    loop {
+                        tokio::select! {
+                            _ = vpn_stop_rx.changed() => {
+                                if *vpn_stop_rx.borrow() {
+                                    break;
+                                }
+                            }
+                            changed = vpn_rx.changed() => {
+                                if changed.is_err() {
+                                    break;
+                                }
+                                let Some(active) = *vpn_rx.borrow_and_update() else {
+                                    continue;
+                                };
+                                let was_enabled = vpn_ctrl.protection_enabled.get_untracked();
+                                vpn_ctrl
+                                    .toggle_seq
+                                    .set(vpn_ctrl.toggle_seq.get().wrapping_add(1));
+                                vpn_ctrl.protection_enabled.set(active);
+                                vpn_ctrl.resolver.update_config(|cfg| {
+                                    cfg.protection_enabled = active;
+                                });
+                                vpn_ctrl.persist();
+
+                                if active {
+                                    vpn_ctrl.vpn_error.set(None);
+                                } else if was_enabled {
+                                    let lang = vpn_ctrl.lang_untracked();
+                                    vpn_ctrl
+                                        .vpn_error
+                                        .set(Some(lang.notif_vpn_disconnected_body().to_owned()));
+                                    vpn_ctrl.show_action_toast(
+                                        lang.notif_vpn_disconnected_title(),
+                                        lang.btn_reconnect(),
+                                        ToastActionKind::RetryVpnEnable,
+                                    );
+                                    vpn_ctrl.send_os_notification_if_backgrounded(
+                                        "vpn.error",
+                                        lang.notif_vpn_disconnected_title(),
+                                        lang.notif_vpn_disconnected_body(),
+                                    );
+                                }
+                                vpn_ctrl.sync_mobile_status_notification(false);
+                            }
+                        }
+                    }
+                }));
+            }
+
+            // Never auto-enable desktop system proxy or mobile VPN tunnel on startup unless
+            // the user has explicitly accepted the privacy disclosure AND left protection enabled.
+            if controller.platform.is_desktop
+                && persisted.privacy_consent_accepted
+                && initial_protection_enabled
+            {
+                controller.sync_desktop_system_proxy(true);
+            }
+            if crate::mobile_platform::is_embedded_android_vpn_supported()
+                && persisted.privacy_consent_accepted
+                && initial_protection_enabled
+                && !crate::mobile_platform::android_is_vpn_running()
+            {
+                controller.start_embedded_android_vpn(0, false, true);
+            }
+        }
+
+        // Listen for host-pushed telemetry events when embedded in a native iOS/Android shell.
+        let telemetry_ctrl = controller.clone();
+        on_host_event("vpn.status", move |payload| {
+            if let Some(active) = payload.get("active").and_then(nsh_core::JsonValue::as_bool) {
+                let was_enabled = telemetry_ctrl.protection_enabled.get_untracked();
+                telemetry_ctrl
+                    .toggle_seq
+                    .set(telemetry_ctrl.toggle_seq.get().wrapping_add(1));
+                telemetry_ctrl.protection_enabled.set(active);
+                telemetry_ctrl.resolver.update_config(|cfg| {
+                    cfg.protection_enabled = active;
+                });
+                telemetry_ctrl.persist();
+
+                if active {
+                    telemetry_ctrl.vpn_error.set(None);
+                } else if was_enabled {
+                    let lang = telemetry_ctrl.lang_untracked();
+                    telemetry_ctrl
+                        .vpn_error
+                        .set(Some(lang.notif_vpn_disconnected_body().to_owned()));
+                    telemetry_ctrl.show_action_toast(
+                        lang.notif_vpn_disconnected_title(),
+                        lang.btn_reconnect(),
+                        ToastActionKind::RetryVpnEnable,
+                    );
+                    telemetry_ctrl.send_os_notification_if_backgrounded(
+                        "vpn.error",
+                        lang.notif_vpn_disconnected_title(),
+                        lang.notif_vpn_disconnected_body(),
+                    );
+                }
+                telemetry_ctrl.sync_mobile_status_notification(false);
+            }
+        });
+
+        // Sync initial rules, resolver config, Safari JSON (iOS), and split-tunnel bypass apps
+        // to the native host bridge so the VPN tunnel starts with exact persisted state.
+        controller.push_safari_rules_sync(&controller.resolver.engine());
+        controller.push_vpn_config_sync();
+        controller.push_bypass_apps_sync();
+        controller.refresh_mobile_runtime_status();
+
+        controller
+    }
+
+    /// Returns true on iOS and Android phone/tablet targets.
+    #[must_use]
+    pub const fn is_mobile(&self) -> bool {
+        self.platform.is_ios || self.platform.is_android
+    }
+
+    /// Spawns an async task attached to the root `App` reactive owner so switching tabs or
+    /// deleting list rows never accidentally cancels controller-owned work.
+    fn spawn_root<T: 'static>(&self, future: impl Future<Output = T> + 'static) -> Spawned<T> {
+        self.root_owner.run(|| spawn(future))
+    }
+
+    /// Schedules a one-shot timer attached to the root `App` reactive owner.
+    fn set_root_timeout(&self, delay: Duration, f: impl FnOnce() + 'static) -> Spawned<()> {
+        self.root_owner.run(|| set_timeout(delay, f))
+    }
+
+    /// Schedules a repeating interval timer attached to the root `App` reactive owner.
+    fn set_root_interval(&self, period: Duration, f: impl Fn() + 'static) -> Spawned<()> {
+        self.root_owner.run(|| set_interval(period, f))
+    }
+
+    /// Returns the active resolved UI [`Lang`] reactively (tracks both user override
+    /// and NSH's OS [`locale_settings`] / [`locale`] when set to [`AppLanguage::System`]).
+    #[must_use]
+    pub fn lang(&self) -> Lang {
+        self.language.get().resolve()
+    }
+
+    /// Returns the active resolved UI [`Lang`] without subscribing to `self.language`.
+    #[must_use]
+    pub fn lang_untracked(&self) -> Lang {
+        self.language.get_untracked().resolve()
+    }
+
+    /// Switches the UI language (`System` / `En` / `ZhHans` / `ZhHant` / `Ja` / `Ko`),
+    /// persists it in NSH storage, and updates all screens, menus, and system tray live.
+    pub fn select_language(&self, next: AppLanguage) {
+        self.language.set(next);
+        self.persist();
+        self.sync_mobile_status_notification(false);
+        haptic(Haptic::Selection);
+    }
+
+    /// Returns the preferred data-plane [`adshield_proto::RuntimeTier`] for the current host.
+    #[must_use]
+    pub fn runtime_tier(&self) -> adshield_proto::RuntimeTier {
+        #[cfg(not(target_arch = "wasm32"))]
+        let headless = crate::system_proxy::is_headless_fake();
+        #[cfg(target_arch = "wasm32")]
+        let headless = false;
+        crate::control_plane::detect_preferred_tier(
+            self.platform.is_desktop,
+            self.is_mobile(),
+            headless,
+        )
+    }
+
+    /// Snapshots the live reactive controller state into the unified [`adshield_proto::ServiceConfig`]
+    /// schema exchanged with the macOS System Extension and cross-platform data-plane backends.
+    #[must_use]
+    pub fn build_service_config(&self) -> adshield_proto::ServiceConfig {
+        let block_mode = match self.block_mode.get_untracked() {
+            BlockMode::NullIp => adshield_proto::DnsBlockModeConfig::NullIp,
+            BlockMode::NxDomain => adshield_proto::DnsBlockModeConfig::NxDomain,
+            BlockMode::Refused => adshield_proto::DnsBlockModeConfig::Refused,
+            BlockMode::CustomIp { ipv4, ipv6 } => adshield_proto::DnsBlockModeConfig::CustomIp {
+                ipv4: ipv4.to_string(),
+                ipv6: ipv6.to_string(),
+            },
+        };
+        let mut cfg = adshield_proto::ServiceConfig {
+            protection_enabled: self.protection_enabled.get_untracked(),
+            ..adshield_proto::ServiceConfig::default()
+        };
+        let https_mitm = self.https_mitm_enabled.get_untracked()
+            && self.https_mitm_consent_accepted.get_untracked();
+        let filter_h3 = self.https_filter_http3.get_untracked();
+        let strip_ech = self.https_strip_ech.get_untracked();
+
+        cfg.dns.upstreams = vec![
+            self.custom_sdns_stamp
+                .get_untracked()
+                .unwrap_or_else(|| self.upstream_id.get_untracked()),
+        ];
+        cfg.dns.adblock_block_mode = block_mode.clone();
+        cfg.dns.hosts_block_mode = block_mode;
+        cfg.dns.cname_uncloaking = self.cname_uncloaking.get_untracked();
+        cfg.dns.cache_enabled = self.cache_enabled.get_untracked();
+        cfg.dns.filter_browser_doh = self.dns_filter_browser_doh.get_untracked();
+        cfg.dns.strip_ech_param = https_mitm && strip_ech;
+        cfg.dns.strip_h3_alpn = https_mitm && !filter_h3;
+        cfg.dns.sequoia_private_relay_workaround = self.dns_sequoia_private_relay.get_untracked();
+        cfg.dns.fallback_domains = self.dns_fallback_domains.get_untracked();
+
+        cfg.https.enabled = https_mitm;
+        cfg.https.filter_http3 = https_mitm && filter_h3;
+        cfg.https.ssl_exclusions = self.ssl_exclusions.get_untracked();
+
+        cfg.stealth.enabled = self.stealth_enabled.get_untracked();
+        cfg.stealth.strip_tracking_params = self.stealth_strip_tracking.get_untracked();
+        cfg.stealth.send_do_not_track = self.stealth_dnt_gpc.get_untracked();
+        cfg.stealth.send_gpc = self.stealth_dnt_gpc.get_untracked();
+        cfg.stealth.hide_referrer_from_third_parties = self.stealth_hide_referrer.get_untracked();
+        cfg.stealth.block_webrtc = self.stealth_block_webrtc.get_untracked();
+        cfg.stealth.anti_dpi.enabled = self.antidpi_enabled.get_untracked();
+
+        cfg.apps.filtered_apps = self.filtered_apps.get_untracked();
+        cfg.apps.bypass_packages = self.bypassed_apps.get_untracked();
+        cfg.diagnostics.query_logging_enabled = self.query_logging_enabled.get_untracked();
+        cfg.diagnostics.har_recording_enabled = self.har_recording_enabled.get_untracked();
+        cfg
+    }
+}
+
+/// Discovers the host OS's non-loopback local DNS servers (for local/router/VoWiFi fallback domains)
+/// so `fallback_domains` bypass encrypted public DNS (`1.1.1.1`) and resolve LAN portals cleanly.
+#[cfg(not(target_arch = "wasm32"))]
+fn build_os_fallback_upstream() -> Option<Arc<NetworkUpstream>> {
+    use std::net::{IpAddr, SocketAddr};
+
+    let mut addrs: Vec<SocketAddr> = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        for raw in crate::control_plane::macos_netext::query_macos_system_dns_servers() {
+            if let Ok(ip) = raw.trim().parse::<IpAddr>()
+                && !ip.is_loopback()
+                && !ip.is_unspecified()
+            {
+                let sock = SocketAddr::new(ip, 53);
+                if !addrs.contains(&sock) {
+                    addrs.push(sock);
+                }
+            }
+        }
+    }
+    if addrs.is_empty() {
+        for sock in adshield_dns::discover_system_dns_servers() {
+            if !sock.ip().is_loopback() && !sock.ip().is_unspecified() && !addrs.contains(&sock) {
+                addrs.push(sock);
+            }
+        }
+    }
+    let primary = *addrs.first()?;
+    Some(Arc::new(NetworkUpstream::new(
+        adshield_dns::UpstreamProtocol::Udp {
+            addr: primary,
+            fallback_addrs: addrs[1..].to_vec(),
+        },
+    )))
+}

@@ -1,0 +1,16 @@
+[package]
+name = "adshield-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared cross-platform configuration, filtering event, bitmask, and IPC protocol contracts for AdShield"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

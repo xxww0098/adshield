@@ -6,18 +6,21 @@
 //!
 //! 1. **`EnvFilter`** — honors `RUST_LOG` (falling back safely with a warning on syntax errors),
 //!    defaulting to `adshield=debug,adshield_dns=debug,adshield_filter=info,nsh_engine=info,warn`
-//!    in development (`NSH_APP_DIR` or debug builds) and
-//!    `adshield=info,adshield_dns=info,adshield_filter=info,warn` in packaged releases.
-//! 2. **Daily rolling log file** — writes `adshield.log.YYYY-MM-DD` (capped at 7 files, with a
-//!    `latest_symlink` at `adshield.log`) under the OS application support directory via a bounded
-//!    non-blocking background writer (`2048` lines, lossy under extreme bursts) and registers the
-//!    path with [`nsh_core::log_file::set`].
-//! 3. **macOS Unified System Log (`os_log`)** — on macOS, forwards events directly into Apple's
-//!    Unified Logging subsystem (`com.adshield.app`) so packaged `.app` bundles launched from
-//!    Finder/Dock remain observable in Console.app and `log stream`.
+//!    in development (`NSH_APP_DIR` or debug builds) and `warn` in packaged releases.
+//! 2. **Opt-in daily rolling log file** — disabled by default in release builds; when explicitly
+//!    opted in via `ADSHIELD_FILE_LOG=1` (or debug builds), writes `adshield.log.YYYY-MM-DD`
+//!    (capped at 7 files, `0o700` dir / `0o600` file permissions on Unix, with a `latest_symlink`
+//!    at `adshield.log`) under the OS application support directory via a bounded non-blocking
+//!    background writer (`2048` lines, lossy under extreme bursts) and registers the path with
+//!    [`nsh_core::log_file::set`].
+//! 3. **macOS Unified System Log (`os_log`)** — on macOS, forwards events into Apple's Unified
+//!    Logging subsystem (`com.adshield.app`) using `%{private}s` so payloads are redacted in
+//!    persistent OS logs.
 //! 4. **Console (`stderr`)** — compact human-readable output when running in development, with
 //!    `RUST_LOG` set, or attached to an interactive terminal.
-//! 5. **Panic hook** — captures panics and backtraces into `tracing::error!(target: "adshield::panic", ...)`.
+//! 5. **Panic hook** — logs panic location (`file:line:col`) in release builds (omitting raw
+//!    panic payloads and backtraces that may contain sensitive data) and full diagnostics in
+//!    debug builds.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
@@ -30,13 +33,15 @@ pub const LOG_SUBSYSTEM: &str = "com.adshield.app";
 /// Optional environment variable overriding the rolling log directory (useful for tests/diagnostics).
 pub const LOG_DIR_ENV: &str = "ADSHIELD_LOG_DIR";
 
+/// Optional environment variable enabling (`1`) or disabling (`0`) persistent rolling disk logs.
+pub const FILE_LOG_ENV: &str = "ADSHIELD_FILE_LOG";
+
 /// Default `RUST_LOG` filter expression used in development runs (`nsh dev` / debug builds).
 pub const DEFAULT_DEV_FILTER: &str =
     "adshield=debug,adshield_dns=debug,adshield_filter=info,nsh_engine=info,warn";
 
 /// Default `RUST_LOG` filter expression used in packaged release builds.
-pub const DEFAULT_RELEASE_FILTER: &str =
-    "adshield=info,adshield_dns=info,adshield_filter=info,warn";
+pub const DEFAULT_RELEASE_FILTER: &str = "warn";
 
 #[cfg(not(target_arch = "wasm32"))]
 static INIT_ONCE: OnceLock<()> = OnceLock::new();
@@ -80,9 +85,8 @@ pub fn log_directory() -> Option<PathBuf> {
 
     #[cfg(target_os = "windows")]
     {
-        std::env::var_os("APPDATA").map(|appdata| {
-            PathBuf::from(appdata).join(LOG_SUBSYSTEM).join("logs")
-        })
+        std::env::var_os("APPDATA")
+            .map(|appdata| PathBuf::from(appdata).join(LOG_SUBSYSTEM).join("logs"))
     }
 
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
@@ -110,6 +114,175 @@ pub fn active_log_file() -> Option<&'static Path> {
     ACTIVE_LOG_FILE.get().map(PathBuf::as_path)
 }
 
+/// Returns `true` when persistent rolling disk file logging is enabled.
+///
+/// Defaults to `false` in release builds; enabled only when explicitly opted in via
+/// `ADSHIELD_FILE_LOG=1` or in debug builds (`debug_assertions`).
+#[must_use]
+pub fn file_logging_enabled() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let env_val = std::env::var(FILE_LOG_ENV).ok();
+        resolve_file_logging_enabled(env_val.as_deref(), cfg!(debug_assertions))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+}
+
+/// Removes all `adshield.log*` files and symlinks in the resolved log directory.
+///
+/// Best-effort: returns the number of deleted files (`0` if the directory does not exist,
+/// cannot be read, or on WebAssembly targets).
+pub fn clear_disk_logs() -> usize {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        log_directory().map_or(0, |dir| clear_disk_logs_in_dir(&dir))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        0
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_env_bool(val: Option<&str>) -> Option<bool> {
+    let trimmed = val?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes")
+    {
+        Some(true)
+    } else if trimmed == "0"
+        || trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_file_logging_enabled(file_log_env: Option<&str>, debug_assertions: bool) -> bool {
+    parse_env_bool(file_log_env).unwrap_or(debug_assertions)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn clear_disk_logs_in_dir(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut deleted = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with("adshield.log") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let ft = meta.file_type();
+        if (ft.is_file() || ft.is_symlink()) && std::fs::remove_file(&path).is_ok() {
+            deleted += 1;
+        }
+    }
+    deleted
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn harden_log_dir_permissions(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    if let Ok(meta) = std::fs::symlink_metadata(dir)
+        && meta.file_type().is_dir()
+    {
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn harden_log_file_permissions(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with("adshield.log") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_file() && (meta.permissions().mode() & 0o777) != 0o600 {
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn current_utc_day() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct PrivateRollingWriter {
+    inner: tracing_appender::rolling::RollingFileAppender,
+    #[cfg(unix)]
+    dir: PathBuf,
+    #[cfg(unix)]
+    last_hardened_day: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PrivateRollingWriter {
+    fn new(inner: tracing_appender::rolling::RollingFileAppender, dir: PathBuf) -> Self {
+        #[cfg(unix)]
+        {
+            harden_log_dir_permissions(&dir);
+            harden_log_file_permissions(&dir);
+            Self {
+                inner,
+                dir,
+                last_hardened_day: 0,
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = dir;
+            Self { inner }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::io::Write for PrivateRollingWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        #[cfg(unix)]
+        {
+            let today = current_utc_day();
+            if self.last_hardened_day != today {
+                harden_log_file_permissions(&self.dir);
+                self.last_hardened_day = today;
+            }
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn build_env_filter(
     rust_log: Option<&str>,
@@ -128,13 +301,14 @@ fn build_env_filter(
             Ok(filter) => return (filter, None),
             Err(err) => {
                 let default = EnvFilter::try_new(fallback)
-                    .unwrap_or_else(|_| EnvFilter::new("info"));
+                    .unwrap_or_else(|_| EnvFilter::new(DEFAULT_RELEASE_FILTER));
                 return (default, Some(err.to_string()));
             }
         }
     }
 
-    let default = EnvFilter::try_new(fallback).unwrap_or_else(|_| EnvFilter::new("info"));
+    let default =
+        EnvFilter::try_new(fallback).unwrap_or_else(|_| EnvFilter::new(DEFAULT_RELEASE_FILTER));
     (default, None)
 }
 
@@ -152,15 +326,20 @@ fn init_native() {
     let rust_log_env = std::env::var("RUST_LOG").ok();
     let (env_filter, filter_error) = build_env_filter(rust_log_env.as_deref(), developing);
 
-    // Persistent rolling file layer (skipped during `cargo test` unless `ADSHIELD_LOG_DIR` is set).
-    let allow_file = !cfg!(test) || std::env::var_os(LOG_DIR_ENV).is_some();
+    // Persistent rolling file layer: disabled by default in release builds unless explicitly
+    // opted in via `ADSHIELD_FILE_LOG=1` (and skipped during `cargo test` unless `ADSHIELD_LOG_DIR`
+    // is explicitly set).
+    let file_log_enabled = file_logging_enabled();
+    let allow_file = file_log_enabled && (!cfg!(test) || std::env::var_os(LOG_DIR_ENV).is_some());
     let mut file_init_error: Option<String> = None;
     let file_layer = if allow_file {
         log_directory().and_then(|dir| {
             if let Err(err) = std::fs::create_dir_all(&dir) {
-                file_init_error = Some(format!("create_dir_all({}): {err}", dir.display()));
+                file_init_error = Some(format!("create_dir_all: {err}"));
                 return None;
             }
+            #[cfg(unix)]
+            harden_log_dir_permissions(&dir);
             match RollingFileAppender::builder()
                 .rotation(Rotation::DAILY)
                 .filename_prefix("adshield.log")
@@ -169,11 +348,12 @@ fn init_native() {
                 .build(&dir)
             {
                 Ok(appender) => {
+                    let writer = PrivateRollingWriter::new(appender, dir.clone());
                     let (non_blocking, guard) = NonBlockingBuilder::default()
                         .buffered_lines_limit(2048)
                         .lossy(true)
                         .thread_name("adshield-log")
-                        .finish(appender);
+                        .finish(writer);
                     let _ = FILE_GUARD.set(guard);
 
                     let latest_path = dir.join("adshield.log");
@@ -190,7 +370,7 @@ fn init_native() {
                     )
                 }
                 Err(err) => {
-                    file_init_error = Some(format!("rolling appender({}): {err}", dir.display()));
+                    file_init_error = Some(format!("rolling appender: {err}"));
                     None
                 }
             }
@@ -242,7 +422,7 @@ fn init_native() {
         tracing::info!(
             subsystem = LOG_SUBSYSTEM,
             developing,
-            log_file = ?active_log_file(),
+            file_logging_enabled = file_log_enabled,
             "AdShield tracing system logger initialized"
         );
     }
@@ -250,41 +430,57 @@ fn init_native() {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn install_panic_hook() {
-    use std::backtrace::{Backtrace, BacktraceStatus};
-
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let thread = std::thread::current();
-        let thread_name = thread.name().unwrap_or("<unnamed>");
-        let payload = info
-            .payload()
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
-            .unwrap_or("Box<dyn Any>");
         let location = info.location().map_or_else(
             || "<unknown>".to_owned(),
             |loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()),
         );
-        let backtrace = Backtrace::capture();
-        if backtrace.status() == BacktraceStatus::Captured {
+
+        #[cfg(debug_assertions)]
+        {
+            use std::backtrace::{Backtrace, BacktraceStatus};
+
+            let thread = std::thread::current();
+            let thread_name = thread.name().unwrap_or("<unnamed>");
+            let payload = info
+                .payload()
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("Box<dyn Any>");
+            let backtrace = Backtrace::capture();
+            if backtrace.status() == BacktraceStatus::Captured {
+                tracing::error!(
+                    target: "adshield::panic",
+                    thread = thread_name,
+                    location = %location,
+                    message = %payload,
+                    backtrace = %backtrace,
+                    "Unhandled panic"
+                );
+            } else {
+                tracing::error!(
+                    target: "adshield::panic",
+                    thread = thread_name,
+                    location = %location,
+                    message = %payload,
+                    "Unhandled panic"
+                );
+            }
+        }
+
+        // In release builds, log ONLY panic location (`file:line:col`) — never raw panic payload
+        // strings or backtraces that might embed queried domains, URLs, or user rules.
+        #[cfg(not(debug_assertions))]
+        {
             tracing::error!(
                 target: "adshield::panic",
-                thread = thread_name,
                 location = %location,
-                message = %payload,
-                backtrace = %backtrace,
-                "Unhandled panic"
-            );
-        } else {
-            tracing::error!(
-                target: "adshield::panic",
-                thread = thread_name,
-                location = %location,
-                message = %payload,
                 "Unhandled panic"
             );
         }
+
         previous(info);
     }));
 }
@@ -407,10 +603,7 @@ mod macos_os_log {
     impl FieldFormatter {
         pub(super) fn finish(self, prefix: &str, max_bytes: usize) -> String {
             let mut out = String::with_capacity(
-                prefix.len()
-                    + self.message.as_ref().map_or(0, String::len)
-                    + self.fields.len()
-                    + 2,
+                prefix.len() + self.message.as_ref().map_or(0, String::len) + self.fields.len() + 2,
             );
             out.push_str(prefix);
             if let Some(msg) = self.message {
@@ -477,6 +670,18 @@ mod macos_os_log {
 mod tests {
     use super::*;
 
+    fn unique_test_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "adshield-logging-test-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        dir
+    }
+
     #[test]
     fn env_filter_falls_back_cleanly_on_invalid_syntax() {
         let (_, ok_err) = build_env_filter(Some("adshield=trace,adshield_dns=debug"), false);
@@ -487,6 +692,106 @@ mod tests {
 
         let (_, bad_err) = build_env_filter(Some("adshield=[invalid"), false);
         assert!(bad_err.is_some());
+    }
+
+    #[test]
+    fn default_release_filter_is_warn() {
+        assert_eq!(DEFAULT_RELEASE_FILTER, "warn");
+        let (filter, err) = build_env_filter(None, false);
+        assert!(err.is_none());
+        assert_eq!(filter.to_string(), "warn");
+    }
+
+    #[test]
+    fn file_logging_disabled_by_default_in_release_and_respects_opt_in() {
+        assert!(!resolve_file_logging_enabled(None, false));
+        assert!(!resolve_file_logging_enabled(Some(""), false));
+        assert!(!resolve_file_logging_enabled(Some("0"), false));
+        assert!(!resolve_file_logging_enabled(Some("false"), false));
+        assert!(!resolve_file_logging_enabled(Some("invalid"), false));
+
+        assert!(resolve_file_logging_enabled(Some("1"), false));
+        assert!(resolve_file_logging_enabled(Some("true"), false));
+        assert!(resolve_file_logging_enabled(Some(" 1 "), false));
+
+        assert!(resolve_file_logging_enabled(None, true));
+        assert!(!resolve_file_logging_enabled(Some("0"), true));
+    }
+
+    #[test]
+    fn clear_disk_logs_removes_only_adshield_log_files() {
+        let dir = unique_test_dir("clear");
+        let log1 = dir.join("adshield.log.2026-01-01");
+        let log2 = dir.join("adshield.log.2026-01-02");
+        let keep = dir.join("unrelated.txt");
+        let sub = dir.join("adshield.log.subdir");
+
+        std::fs::write(&log1, b"log1").unwrap();
+        std::fs::write(&log2, b"log2").unwrap();
+        std::fs::write(&keep, b"keep").unwrap();
+        std::fs::create_dir(&sub).unwrap();
+
+        #[cfg(unix)]
+        {
+            let latest = dir.join("adshield.log");
+            std::os::unix::fs::symlink(&log2, &latest).unwrap();
+        }
+
+        let expected_deleted = if cfg!(unix) { 3 } else { 2 };
+        assert_eq!(clear_disk_logs_in_dir(&dir), expected_deleted);
+        assert!(!log1.exists());
+        assert!(!log2.exists());
+        assert!(keep.exists());
+        assert!(sub.is_dir());
+        assert_eq!(clear_disk_logs_in_dir(&dir), 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardens_unix_log_dir_and_file_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = unique_test_dir("perms");
+        let log_file = dir.join("adshield.log.2026-01-01");
+        let other_file = dir.join("other.txt");
+
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&log_file, b"secret").unwrap();
+        std::fs::set_permissions(&log_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::write(&other_file, b"other").unwrap();
+        std::fs::set_permissions(&other_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        harden_log_dir_permissions(&dir);
+        harden_log_file_permissions(&dir);
+
+        assert_eq!(
+            std::fs::symlink_metadata(&dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::symlink_metadata(&log_file)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::symlink_metadata(&other_file)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o644
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

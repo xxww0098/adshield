@@ -5,4 +5,5 @@ public class NotificationManager {
 
     public void createNotificationChannel(NotificationChannel channel) {}
     public void notify(int id, Notification notification) {}
+    public void cancel(int id) {}
 }

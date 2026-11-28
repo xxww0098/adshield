@@ -1,8 +1,8 @@
-//! FlClash-inspired Material You + Apple-refined design system for AdShield.
+//! Adaptive Material You + Apple-refined design system for AdShield.
 //!
 //! Features warm/cool tonal surface elevation (page -> card -> tone -> inset),
 //! continuous squircle corners (`BorderCurve::Continuous`), dynamic Material You
-//! accent seeds (`ThemeAccent`), FlClash `ConnectedButtonGroup` segmented controls,
+//! accent seeds (`ThemeAccent`), connected segmented button controls,
 //! and custom-styled pill switches and inputs.
 
 use nsh_base::{button, input, switch, theme};
@@ -33,14 +33,14 @@ impl Space {
     pub const SECTION: f32 = 20.0;
 }
 
-/// Core neutral and semantic tokens matching FlClash's light (cool pearl) and
+/// Core neutral and semantic tokens for light (cool pearl) and
 /// dark (warm obsidian) tonal surface hierarchy.
 pub struct Palette;
 
 impl Palette {
     /// Page ground (`SurfaceLevel.page`): airy cool pearl in light, deep espresso obsidian in dark.
     pub const CANVAS: AdaptiveColor = AdaptiveColor::rgb(0xF2F4F8, 0x12100E);
-    /// Desktop / Tablet left navigation sidebar (`flclash` frosted neutral rail).
+    /// Desktop / Tablet left navigation sidebar frosted neutral rail.
     pub const SIDEBAR: AdaptiveColor = AdaptiveColor::rgb(0xEAECEF, 0x181513);
     /// Subtle hover wash on sidebar navigation items.
     pub const SIDEBAR_HOVER: AdaptiveColor = AdaptiveColor::rgb(0xE1E5EC, 0x221E1B);
@@ -67,7 +67,7 @@ impl Palette {
     /// Muted caption ink.
     pub const TEXT_MUTED: AdaptiveColor = AdaptiveColor::rgb(0x6B7280, 0x958D84);
 
-    /// FlClash vibrant running pill (`• Running`) harmonized with ALLOWED_SOFT.
+    /// Vibrant running pill (`• Running`) harmonized with ALLOWED_SOFT.
     pub const RUNNING_BG: AdaptiveColor = AdaptiveColor::rgb(0xDCFCE7, 0x164E2E);
     /// High-contrast ink on `RUNNING_BG`.
     pub const RUNNING_FG: AdaptiveColor = AdaptiveColor::rgb(0x166534, 0xBBF7D0);
@@ -153,11 +153,11 @@ pub struct AccentTokens {
 }
 
 impl ThemeAccent {
-    /// Returns the FlClash Material You tonal tokens for this accent seed.
+    /// Returns the Material You tonal tokens for this accent seed.
     #[must_use]
     pub const fn tokens(self) -> AccentTokens {
         match self {
-            // Exact FlClash preview signature: Cobalt Azure in Light, Warm Tangerine in Dark!
+            // Adaptive pairing: Cobalt Azure in Light, Warm Tangerine in Dark.
             Self::Adaptive => AccentTokens {
                 primary: AdaptiveColor::rgb(0x0A7AFF, 0xF99D3B),
                 on_primary: AdaptiveColor::rgb(0xFFFFFF, 0x1F1306),
@@ -202,7 +202,7 @@ impl ThemeAccent {
     }
 }
 
-/// FlClash primary elevated card (`24px` continuous squircle corners, soft diffuse shadow, subtle edge).
+/// Primary elevated card (`24px` continuous squircle corners, soft diffuse shadow, subtle edge).
 pub fn card() -> View {
     view()
         .rounded(px(24.0))
@@ -214,7 +214,7 @@ pub fn card() -> View {
         .p_4()
 }
 
-/// FlClash recessed inner block tile (`SurfaceLevel.block`, `16px` continuous corners).
+/// Recessed inner block tile (`SurfaceLevel.block`, `16px` continuous corners).
 pub fn tone_tile() -> View {
     view()
         .rounded(px(16.0))
@@ -228,7 +228,7 @@ pub fn divider() -> View {
     view().h(px(1.0)).w_full().bg(Palette::BORDER)
 }
 
-/// FlClash card header with crisp 16px vector icon and clean sentence-case title (no all-caps kicker).
+/// Card header with crisp 16px vector icon and clean sentence-case title (no all-caps kicker).
 pub fn card_header(
     icon_svg: &'static str,
     title: impl IntoReactive<SharedString>,
@@ -273,7 +273,7 @@ pub fn section_heading(title: impl IntoReactive<SharedString>) -> impl IntoEleme
     )
 }
 
-/// Compact pill status badge matching FlClash's soft rounded chips.
+/// Compact pill status badge with soft rounded corners.
 pub fn badge(
     label: impl IntoReactive<SharedString>,
     fg: impl IntoReactive<AdaptiveColor>,
@@ -299,7 +299,7 @@ pub fn badge(
         )
 }
 
-/// FlClash pill action button (filled accent primary or soft recessed secondary).
+/// Pill action button (filled accent primary or soft recessed secondary).
 pub fn action_button(
     title: impl IntoReactive<SharedString>,
     accessibility_label: impl Into<SharedString>,
@@ -406,7 +406,7 @@ pub fn danger_action_button(
         )
 }
 
-/// FlClash pill action button with leading 14px vector icon.
+/// Pill action button with leading 14px vector icon.
 pub fn icon_action_button(
     icon_svg: &'static str,
     title: impl IntoReactive<SharedString>,
@@ -483,7 +483,7 @@ pub fn icon_action_button(
         )
 }
 
-/// Segment position inside a FlClash `ConnectedButtonGroup`.
+/// Segment position inside a connected segmented button group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentPos {
     First,
@@ -491,9 +491,8 @@ pub enum SegmentPos {
     Last,
 }
 
-/// FlClash `ConnectedButton` (exact geometry from `outbound_mode.dart`:
-/// outer ends use `22px` continuous radius, inner joints use `10px`, and the
-/// active segment morphs into a solid primary full-pill capsule).
+/// Connected segmented button control: outer ends use `22px` continuous radius,
+/// inner joints use `10px`, and the active segment morphs into a solid primary pill capsule.
 pub fn connected_segment(
     icon_svg: Option<&'static str>,
     title: impl IntoReactive<SharedString>,
@@ -611,7 +610,7 @@ pub fn connected_segment(
         )
 }
 
-/// Accessible FlClash-style wide pill toggle switch (`48x28`) tinted with the active accent seed.
+/// Accessible wide pill toggle switch (`48x28`) tinted with the active accent seed.
 pub fn toggle_switch(
     checked: impl Fn() -> bool + 'static,
     accessibility_label: impl Into<SharedString>,
@@ -642,7 +641,7 @@ pub fn toggle_switch(
         ))
 }
 
-/// FlClash recessed pill text input (`rounded(px(14.0))`, continuous curve, subtle focus/surface).
+/// Recessed pill text input (`rounded(px(14.0))`, continuous curve, subtle focus/surface).
 pub fn text_input(
     value: Signal<String>,
     placeholder: impl IntoReactive<String>,
@@ -675,7 +674,7 @@ pub fn text_input(
         .text_color(move || theme().foreground)
 }
 
-/// Compact FlClash-style disclosure button used for progressive disclosure of advanced tools & settings.
+/// Compact disclosure button used for progressive disclosure of advanced tools & settings.
 #[allow(clippy::too_many_arguments)]
 pub fn disclosure_button(
     icon_svg: &'static str,
@@ -884,15 +883,15 @@ pub fn card_error_banner(
 /// Consistent maximum content width across all desktop screens and top header.
 pub const PAGE_MAX_WIDTH: f32 = 1040.0;
 
-/// Breakpoint width (in logical points) at which AdShield transitions from FlClash's
-/// mobile Floating NavigationDock to FlClash's Desktop / Tablet Left Sidebar.
+/// Breakpoint width (in logical points) at which AdShield transitions from the
+/// mobile Floating NavigationDock to the Desktop / Tablet Left Sidebar.
 pub const WIDE_LAYOUT_BREAKPOINT: f32 = 760.0;
 
 /// Breakpoint width (in logical points) at which multi-column Bento grids activate,
 /// ensuring intermediate `760–899pt` windows never starve side-by-side cards.
 pub const BENTO_LAYOUT_BREAKPOINT: f32 = 900.0;
 
-/// Returns `true` when the current NSH surface is wide enough for FlClash's desktop/tablet
+/// Returns `true` when the current NSH surface is wide enough for the desktop/tablet
 /// sidebar shell (macOS, Windows, Linux, iPad, Android tablets, Web).
 #[must_use]
 pub fn is_wide_layout() -> bool {

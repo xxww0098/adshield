@@ -3,14 +3,26 @@ name = "adshield-filter"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Compact, high-performance AdGuard/uBlock/Hosts/Shadowrocket DNS & Safari ad-blocking filter engine"
+description = "Compact, high-performance DNS & Safari privacy and tracker filter engine"
 
 [lints]
 workspace = true
 
+[features]
+default = []
+# Desktop / macOS SysExt full HTTP/network/cosmetic rule parser and flat immutable snapshot engine.
+# Kept strictly opt-in so iOS (<15 MiB RAM), Android APK, and WASM builds remain compact.
+full-http = ["dep:adshield-proto", "dep:blake3", "dep:ipnet", "dep:memmap2"]
+
 [dependencies]
+adshield-proto = { workspace = true, optional = true }
+blake3 = { workspace = true, optional = true }
+ipnet = { workspace = true, optional = true }
 regex.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+memmap2 = { workspace = true, optional = true }

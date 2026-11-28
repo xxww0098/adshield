@@ -1,5 +1,5 @@
-//! FlClash-inspired Filters tab: curated open-source filter subscriptions ("Profiles"),
-//! custom user rules, and Safari / iOS `.mobileconfig` / Shadowrocket exporters.
+//! Filters tab: user-provided HTTPS filter source URLs, local rule file imports,
+//! custom user rules, and Safari Content Blocker JSON / Apple `.mobileconfig` DNS exporters.
 
 use nsh_base::{button, tab, tabs};
 use nsh_core::{geometry::Axis, prelude::*};
@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-/// Renders the Filters management tab in FlClash's Profiles & Rules design language.
+/// Renders the Filters management tab (Lists, Custom Rules, Export).
 pub fn filters_screen(ctrl: AppController) -> impl IntoElement {
     let subtab = ctrl.filter_subtab;
     let list_ctrl = ctrl.clone();
@@ -78,73 +78,73 @@ fn subtab_bar(ctrl: AppController) -> impl IntoElement {
                     tabs()
                         .w_full()
                         .style_when(is_wide_layout, |s| s.max_w(px(520.0)))
-                    .orientation(Some(Axis::Horizontal))
-                    .accessibility_label(Some("Filter Sections".into()))
-                    // Native spring-gliding accent capsule across Lists / Custom Rules / Export.
-                    .indicator_style(move |s| {
-                        s.top_1()
-                            .bottom_1()
-                            .rounded_full()
-                            .bg(move || accent.get().tokens().primary)
-                            .shadow_xs()
-                    })
-                    .relative()
-                    .flex_row()
-                    .p_1()
-                    .rounded_full()
-                    .bg(Palette::CARD)
-                    .border_1()
-                    .border_color(Palette::CARD_RING)
-                    .shadow_xs()
-                    .gap_1()
-                    .children(items.into_iter().map(move |(kind, a11y)| {
-                        let select = ctrl.filter_subtab;
-                        tab()
-                            .selected(move || active.get() == kind)
-                            .accessibility_label(Some(a11y.into()))
-                            .on_press(move || {
-                                select.set(kind);
-                                haptic(Haptic::Selection);
-                            })
-                            .cursor_pointer()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .min_h(px(40.0))
-                            .px_2()
-                            .py_2()
-                            .rounded_full()
-                            .items_center()
-                            .justify_center()
-                            .bg(AdaptiveColor::TRANSPARENT)
-                            .transition()
-                            .duration(DURATION_FEEDBACK_MS)
-                            .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                            .hover(move |s| {
-                                s.bg(move || {
-                                    if active.get() == kind {
-                                        AdaptiveColor::TRANSPARENT
-                                    } else {
-                                        Palette::CARD_HOVER
-                                    }
+                        .orientation(Some(Axis::Horizontal))
+                        .accessibility_label(Some("Filter Sections".into()))
+                        // Native spring-gliding accent capsule across Lists / Custom Rules / Export.
+                        .indicator_style(move |s| {
+                            s.top_1()
+                                .bottom_1()
+                                .rounded_full()
+                                .bg(move || accent.get().tokens().primary)
+                                .shadow_xs()
+                        })
+                        .relative()
+                        .flex_row()
+                        .p_1()
+                        .rounded_full()
+                        .bg(Palette::CARD)
+                        .border_1()
+                        .border_color(Palette::CARD_RING)
+                        .shadow_xs()
+                        .gap_1()
+                        .children(items.into_iter().map(move |(kind, a11y)| {
+                            let select = ctrl.filter_subtab;
+                            tab()
+                                .selected(move || active.get() == kind)
+                                .accessibility_label(Some(a11y.into()))
+                                .on_press(move || {
+                                    select.set(kind);
+                                    haptic(Haptic::Selection);
                                 })
-                            })
-                            .active(|s| s.scale(0.95).opacity(0.84))
-                            .focus_visible(move |s| {
-                                s.ring(px(2.0))
-                                    .ring_color(move || accent.get().tokens().primary)
-                            })
-                            .child(
-                                text(move || language.get().resolve().filter_subtab(kind))
-                                    .truncate()
-                                    .text_size(px(12.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || {
+                                .cursor_pointer()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .min_h(px(40.0))
+                                .px_2()
+                                .py_2()
+                                .rounded_full()
+                                .items_center()
+                                .justify_center()
+                                .bg(AdaptiveColor::TRANSPARENT)
+                                .transition()
+                                .duration(DURATION_FEEDBACK_MS)
+                                .ease_bezier(0.16, 1.0, 0.3, 1.0)
+                                .hover(move |s| {
+                                    s.bg(move || {
                                         if active.get() == kind {
-                                            accent.get().tokens().on_primary
+                                            AdaptiveColor::TRANSPARENT
                                         } else {
-                                            Palette::TEXT_SECONDARY
+                                            Palette::CARD_HOVER
                                         }
                                     })
+                                })
+                                .active(|s| s.scale(0.95).opacity(0.84))
+                                .focus_visible(move |s| {
+                                    s.ring(px(2.0))
+                                        .ring_color(move || accent.get().tokens().primary)
+                                })
+                                .child(
+                                    text(move || language.get().resolve().filter_subtab(kind))
+                                        .truncate()
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(move || {
+                                            if active.get() == kind {
+                                                accent.get().tokens().on_primary
+                                            } else {
+                                                Palette::TEXT_SECONDARY
+                                            }
+                                        })
                                         .transition_colors()
                                         .duration(DURATION_FEEDBACK_MS),
                                 )
@@ -156,11 +156,14 @@ fn subtab_bar(ctrl: AppController) -> impl IntoElement {
 fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
     let refresh_ctrl = ctrl.clone();
     let import_ctrl = ctrl.clone();
+    let empty_import_ctrl = ctrl.clone();
+    let empty_custom_ctrl = ctrl.clone();
     let add_ctrl = ctrl.clone();
-    let add_submit_ctrl = ctrl.clone();
+    let add_submit_name_ctrl = ctrl.clone();
+    let add_submit_url_ctrl = ctrl.clone();
+    let catalog_ctrl = ctrl.clone();
     let subs = ctrl.subscriptions;
     let sub_err = ctrl.sub_input_error;
-    let show_add = ctrl.show_add_subscription;
     let engine_stats = ctrl.engine_stats;
     let refreshing = ctrl.refreshing_lists;
     let accent = ctrl.accent;
@@ -193,8 +196,12 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                         )
                         .child(
                             text(move || {
-                                let total = format_count(engine_stats.get().total_dns_rules());
-                                language.get().resolve().fmt_lists_ready_subtitle(&total)
+                                let dns_rules = engine_stats.get().total_dns_rules();
+                                let total = format_count(dns_rules);
+                                language
+                                    .get()
+                                    .resolve()
+                                    .fmt_lists_ready_subtitle(&total, dns_rules > 0)
                             })
                             .text_size(px(12.0))
                             .tabular_nums()
@@ -231,21 +238,16 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                                 .ring_offset(px(2.0))
                         })
                         .child(
-                            glyph(ICON_REFRESH, 14.0, move || {
-                                accent.get().tokens().on_primary
-                            })
-                            .style_when(
-                                move || refreshing.get(),
-                                |s| s.animation(sync_spin_animation()),
-                            ),
+                            glyph(ICON_REFRESH, 14.0, move || accent.get().tokens().on_primary)
+                                .style_when(
+                                    move || refreshing.get(),
+                                    |s| s.animation(sync_spin_animation()),
+                                ),
                         )
                         .child(
                             text(move || {
                                 SharedString::from(
-                                    language
-                                        .get()
-                                        .resolve()
-                                        .btn_refresh_lists(refreshing.get()),
+                                    language.get().resolve().btn_refresh_lists(refreshing.get()),
                                 )
                             })
                             .text_size(px(12.0))
@@ -253,6 +255,70 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                             .text_color(move || accent.get().tokens().on_primary),
                         ),
                 ),
+        )
+        // Primary BYOL card: Add Filter Source URL (`https://...`) immediately visible up front.
+        .child(
+            card()
+                .test_id("add-filter-source-card")
+                .gap_3()
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(card_header(NAV_FILTERS, move || {
+                            SharedString::from(language.get().resolve().add_remote_sub_title())
+                        }))
+                        .child(action_button(
+                            move || SharedString::from(language.get().resolve().btn_import_file()),
+                            "Import Local Rule File",
+                            false,
+                            accent,
+                            move || import_ctrl.import_local_rule_file(),
+                        )),
+                )
+                .child(
+                    view()
+                        .gap_1()
+                        .child(
+                            text(move || language.get().resolve().sub_url_label())
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Palette::TEXT_SECONDARY),
+                        )
+                        .child(text_input(
+                            add_ctrl.new_sub_url,
+                            "https://example.com/filter-list.txt".to_owned(),
+                            "Subscription URL Input",
+                            move |_: &str| add_submit_url_ctrl.add_custom_subscription(),
+                        )),
+                )
+                .child(
+                    view()
+                        .gap_1()
+                        .child(
+                            text(move || language.get().resolve().sub_name_label())
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Palette::TEXT_SECONDARY),
+                        )
+                        .child(text_input(
+                            add_ctrl.new_sub_name,
+                            move || language.get().resolve().sub_name_placeholder().to_owned(),
+                            "Subscription Name Input",
+                            move |_: &str| add_submit_name_ctrl.add_custom_subscription(),
+                        )),
+                )
+                .child(inline_field_error(sub_err))
+                .child(view().flex_row().flex_wrap().gap_2().child(action_button(
+                    move || SharedString::from(language.get().resolve().btn_add_list()),
+                    "Add Custom Subscription",
+                    true,
+                    accent,
+                    move || add_ctrl.add_custom_subscription(),
+                ))),
         )
         .child({
             let retry_sub = ctrl.clone();
@@ -265,185 +331,263 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                 accent,
             )
         })
-        .child({
-            let single_ctrl = ctrl.clone();
-            let bento_ctrl = ctrl.clone();
-            card()
-                .gap_3()
-                .child(when(
-                    move || !is_bento_layout(),
-                    move || {
-                        let row_ctrl = single_ctrl.clone();
-                        view().gap_2().child(each(
-                            subs,
-                            |row: &SubscriptionRow| row.id.clone(),
-                            move |row_sig, _| {
-                                let initial = row_sig.get_untracked();
-                                subscription_tile(
-                                    row_ctrl.clone(),
-                                    move || row_sig.get(),
-                                    initial.id,
-                                    initial.name,
-                                    initial.is_custom,
-                                )
-                            },
-                        ))
-                    },
-                ))
-                .child(when(is_bento_layout, move || {
-                    let row_ctrl = bento_ctrl.clone();
-                    view().gap_3().child(each(
-                        move || {
-                            subs.get()
-                                .chunks(2)
-                                .map(|c| (c[0].clone(), c.get(1).cloned()))
-                                .collect::<Vec<_>>()
-                        },
-                        |(a, b)| {
-                            format!(
-                                "{}:{}",
-                                a.id,
-                                b.as_ref().map_or("", |r| r.id.as_str())
-                            )
-                        },
-                        move |pair_sig, _| {
-                            let (first, second) = pair_sig.get_untracked();
-                            let left = subscription_tile(
-                                row_ctrl.clone(),
-                                move || pair_sig.get().0,
-                                first.id,
-                                first.name,
-                                first.is_custom,
-                            )
-                            .flex_1()
-                            .min_w(px(0.0));
-                            let right = if let Some(sec) = second {
-                                subscription_tile(
-                                    row_ctrl.clone(),
-                                    move || pair_sig.get().1.unwrap_or_else(|| pair_sig.get().0),
-                                    sec.id,
-                                    sec.name,
-                                    sec.is_custom,
-                                )
-                                .flex_1()
-                                .min_w(px(0.0))
-                            } else {
-                                view().flex_1().min_w(px(0.0))
-                            };
-                            view()
-                                .flex_row()
-                                .items_stretch()
-                                .gap_3()
-                                .child(left)
-                                .child(right)
-                        },
-                    ))
-                }))
-        })
-        .child(
-            view()
-                .gap(px(Space::ITEM))
-                .child(disclosure_button(
-                    NAV_FILTERS,
-                    move || {
-                        SharedString::from(
-                            language.get().resolve().add_custom_list_toggle_title(),
-                        )
-                    },
-                    move || {
-                        SharedString::from(
-                            language.get().resolve().add_custom_list_toggle_subtitle(),
-                        )
-                    },
-                    || None,
-                    "Toggle Custom List Tools",
-                    show_add,
-                    accent,
-                ))
-                .child(when(
-                    move || show_add.get(),
-                    move || {
-                        let imp = import_ctrl.clone();
-                        let add = add_ctrl.clone();
-                        let sub = add_submit_ctrl.clone();
-                        let (op, ty) = reveal_on_mount(8.0, 200.0);
-                        card()
-                            .gap_3()
-                            .bind_opacity(&op)
-                            .bind_translate_y(&ty)
+        .child(when(
+            move || subs.get().is_empty(),
+            move || {
+                let imp = empty_import_ctrl.clone();
+                let custom = empty_custom_ctrl.clone();
+                let (op, ty) = reveal_on_mount(6.0, 180.0);
+                card()
+                    .test_id("filters-empty-state")
+                    .items_center()
+                    .gap_3()
+                    .py_5()
+                    .bind_opacity(&op)
+                    .bind_translate_y(&ty)
+                    .child(
+                        view()
+                            .w(px(40.0))
+                            .h(px(40.0))
+                            .rounded(px(14.0))
+                            .border_curve(BorderCurve::Continuous)
+                            .bg(move || accent.get().tokens().soft)
+                            .items_center()
+                            .justify_center()
+                            .child(glyph(NAV_FILTERS, 20.0, move || {
+                                accent.get().tokens().primary
+                            })),
+                    )
+                    .child(
+                        view()
+                            .items_center()
+                            .gap_1()
+                            .max_w(px(460.0))
                             .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .flex_wrap()
-                                    .gap_2()
-                                    .child(card_header(NAV_FILTERS, move || {
-                                        SharedString::from(
-                                            language.get().resolve().add_remote_sub_title(),
-                                        )
-                                    }))
-                                    .child(action_button(
-                                        move || {
-                                            SharedString::from(
-                                                language.get().resolve().btn_import_file(),
-                                            )
-                                        },
-                                        "Import Local Rule File",
-                                        false,
-                                        accent,
-                                        move || imp.import_local_rule_file(),
-                                    )),
+                                text(move || language.get().resolve().filters_empty_title())
+                                    .text_size(px(15.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(Palette::TEXT_PRIMARY),
                             )
                             .child(
-                                view()
-                                    .gap_1()
-                                    .child(
-                                        text(move || language.get().resolve().sub_name_label())
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(Palette::TEXT_SECONDARY),
-                                    )
-                                    .child(text_input(
-                                        add.new_sub_name,
-                                        move || {
-                                            language
-                                                .get()
-                                                .resolve()
-                                                .sub_name_placeholder()
-                                                .to_owned()
-                                        },
-                                        "Subscription Name Input",
-                                        |_: &str| {},
-                                    )),
-                            )
-                            .child(
-                                view()
-                                    .gap_1()
-                                    .child(
-                                        text(move || language.get().resolve().sub_url_label())
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(Palette::TEXT_SECONDARY),
-                                    )
-                                    .child(text_input(
-                                        add.new_sub_url,
-                                        "https://example.com/filter.txt".to_owned(),
-                                        "Subscription URL Input",
-                                        move |_: &str| sub.add_custom_subscription(),
-                                    )),
-                            )
-                            .child(inline_field_error(sub_err))
+                                text(move || language.get().resolve().filters_empty_desc())
+                                    .text_size(px(12.0))
+                                    .text_color(Palette::TEXT_MUTED),
+                            ),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
                             .child(action_button(
-                                move || SharedString::from(language.get().resolve().btn_add_list()),
-                                "Add Custom Subscription",
+                                move || {
+                                    SharedString::from(language.get().resolve().btn_import_file())
+                                },
+                                "Empty State Import Local File",
                                 false,
                                 accent,
-                                move || add.add_custom_subscription(),
+                                move || imp.import_local_rule_file(),
                             ))
-                    },
+                            .child(action_button(
+                                move || {
+                                    SharedString::from(
+                                        language.get().resolve().btn_write_custom_rules(),
+                                    )
+                                },
+                                "Open Custom Rules Tab",
+                                false,
+                                accent,
+                                move || custom.filter_subtab.set(FilterSubTab::CustomRules),
+                            )),
+                    )
+            },
+        ))
+        .child(when(
+            move || !subs.get().is_empty(),
+            move || {
+                let single_ctrl = ctrl.clone();
+                let bento_ctrl = ctrl.clone();
+                card()
+                    .gap_3()
+                    .child(when(
+                        move || !is_bento_layout(),
+                        move || {
+                            let row_ctrl = single_ctrl.clone();
+                            view().gap_2().child(each(
+                                subs,
+                                |row: &SubscriptionRow| row.id.clone(),
+                                move |row_sig, _| {
+                                    let initial = row_sig.get_untracked();
+                                    subscription_tile(
+                                        row_ctrl.clone(),
+                                        move || row_sig.get(),
+                                        initial.id,
+                                        initial.name,
+                                        initial.is_custom,
+                                    )
+                                },
+                            ))
+                        },
+                    ))
+                    .child(when(is_bento_layout, move || {
+                        let row_ctrl = bento_ctrl.clone();
+                        view().gap_3().child(each(
+                            move || {
+                                subs.get()
+                                    .chunks(2)
+                                    .map(|c| (c[0].clone(), c.get(1).cloned()))
+                                    .collect::<Vec<_>>()
+                            },
+                            |(a, b)| {
+                                format!("{}:{}", a.id, b.as_ref().map_or("", |r| r.id.as_str()))
+                            },
+                            move |pair_sig, _| {
+                                let (first, second) = pair_sig.get_untracked();
+                                let left = subscription_tile(
+                                    row_ctrl.clone(),
+                                    move || pair_sig.get().0,
+                                    first.id,
+                                    first.name,
+                                    first.is_custom,
+                                )
+                                .flex_1()
+                                .min_w(px(0.0));
+                                let right = if let Some(sec) = second {
+                                    subscription_tile(
+                                        row_ctrl.clone(),
+                                        move || {
+                                            pair_sig.get().1.unwrap_or_else(|| pair_sig.get().0)
+                                        },
+                                        sec.id,
+                                        sec.name,
+                                        sec.is_custom,
+                                    )
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                } else {
+                                    view().flex_1().min_w(px(0.0))
+                                };
+                                view()
+                                    .flex_row()
+                                    .items_stretch()
+                                    .gap_3()
+                                    .child(left)
+                                    .child(right)
+                            },
+                        ))
+                    }))
+            },
+        ))
+        .child(recommended_catalog_card(catalog_ctrl))
+}
+
+/// Curated open-source filter catalog card (pure metadata, zero bundled rules, 1-click HTTPS opt-in).
+fn recommended_catalog_card(ctrl: AppController) -> impl IntoElement {
+    let subs = ctrl.subscriptions;
+    let accent = ctrl.accent;
+    let language = ctrl.language;
+    let is_desktop = ctrl.platform.is_desktop;
+    let starter_ctrl = ctrl.clone();
+
+    let entries: Vec<&'static adshield_filter::RecommendedListEntry> =
+        adshield_filter::RECOMMENDED_LIST_CATALOG
+            .iter()
+            .filter(|entry| {
+                is_desktop
+                    || entry.scope == adshield_filter::RecommendedPlatformScope::AllPlatforms
+            })
+            .collect();
+
+    card()
+        .test_id("recommended-catalog-card")
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(card_header(ICON_GLOBE, move || {
+                    SharedString::from(language.get().resolve().recommended_catalog_title())
+                }))
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().btn_starter_pack()),
+                    "Subscribe Recommended Starter Pack",
+                    true,
+                    accent,
+                    move || starter_ctrl.subscribe_recommended_starter_pack(),
                 )),
         )
+        .child(
+            text(move || language.get().resolve().recommended_catalog_desc())
+                .text_size(px(12.0))
+                .text_color(Palette::TEXT_MUTED),
+        )
+        .child(view().gap_2().children(entries.into_iter().map(move |entry| {
+            let add_ctrl = ctrl.clone();
+            let entry_url = entry.url;
+            let entry_id = entry.id;
+            let entry_name = entry.name;
+            let entry_license = entry.license;
+            let entry_cat = entry.category.label();
+            let is_added = move || subs.get().iter().any(|r| r.url == entry_url);
+
+            tone_tile()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(190.0))
+                        .gap_1()
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_1()
+                                .child(
+                                    text(entry_name)
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(Palette::TEXT_PRIMARY),
+                                )
+                                .child(badge(entry_cat, Palette::TEXT_SECONDARY, Palette::SURFACE_ALT))
+                                .child(badge(
+                                    entry_license,
+                                    Palette::TEXT_MUTED,
+                                    Palette::SURFACE_ALT,
+                                )),
+                        )
+                        .child(
+                            text(move || {
+                                language.get().resolve().recommended_entry_summary(entry)
+                            })
+                            .text_size(px(11.0))
+                            .text_color(Palette::TEXT_MUTED),
+                        ),
+                )
+                .child(action_button(
+                    move || {
+                        let lang = language.get().resolve();
+                        SharedString::from(if is_added() {
+                            lang.badge_subscribed()
+                        } else {
+                            lang.btn_subscribe_now()
+                        })
+                    },
+                    format!("Subscribe recommended {entry_id}"),
+                    false,
+                    accent,
+                    move || add_ctrl.subscribe_recommended_list(entry),
+                ))
+        })))
 }
 
 fn subscription_tile(
@@ -576,14 +720,13 @@ fn subscription_tile(
                                 text(move || {
                                     let r = get_row();
                                     let count = format_count(r.rule_count);
-                                    language
-                                        .get()
-                                        .resolve()
-                                        .fmt_sub_rule_count(
-                                            &count,
-                                            r.synced_live,
-                                            r.synced_via.as_deref(),
-                                        )
+                                    let is_local = r.url.starts_with("local://");
+                                    language.get().resolve().fmt_sub_rule_count(
+                                        &count,
+                                        r.synced_live,
+                                        is_local,
+                                        r.synced_via.as_deref(),
+                                    )
                                 })
                                 .truncate()
                                 .text_size(px(11.0))
@@ -711,7 +854,12 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
                             .justify_between()
                             .gap_2()
                             .child(card_header(ICON_SLIDERS, move || {
-                                SharedString::from(language.get().resolve().filter_subtab(FilterSubTab::CustomRules))
+                                SharedString::from(
+                                    language
+                                        .get()
+                                        .resolve()
+                                        .filter_subtab(FilterSubTab::CustomRules),
+                                )
                             }))
                             .child(badge(
                                 move || SharedString::from(rules.get().len().to_string()),
@@ -720,69 +868,71 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
                             )),
                     )
                     .child(each(
-                    rules,
-                    |r: &String| r.clone(),
-                    move |rule_sig, _| {
-                        let del_ctrl = row_ctrl.clone();
-                        let raw_rule = rule_sig.get_untracked();
-                        let upper = raw_rule.to_ascii_uppercase();
-                        let is_cosmetic = raw_rule.contains("##") || raw_rule.contains("#@#");
-                        let is_allow = !is_cosmetic
-                            && (raw_rule.starts_with("@@")
-                                || upper.ends_with(",DIRECT")
-                                || upper.ends_with(",ALLOW"));
-                        let (badge_fg, badge_bg) = if is_cosmetic {
-                            (Palette::AMBER, Palette::AMBER_SOFT)
-                        } else if is_allow {
-                            (Palette::ALLOWED, Palette::ALLOWED_SOFT)
-                        } else {
-                            (Palette::BLOCKED, Palette::BLOCKED_SOFT)
-                        };
+                        rules,
+                        |r: &String| r.clone(),
+                        move |rule_sig, _| {
+                            let del_ctrl = row_ctrl.clone();
+                            let raw_rule = rule_sig.get_untracked();
+                            let upper = raw_rule.to_ascii_uppercase();
+                            let is_cosmetic = raw_rule.contains("##") || raw_rule.contains("#@#");
+                            let is_allow = !is_cosmetic
+                                && (raw_rule.starts_with("@@")
+                                    || upper.ends_with(",DIRECT")
+                                    || upper.ends_with(",ALLOW"));
+                            let (badge_fg, badge_bg) = if is_cosmetic {
+                                (Palette::AMBER, Palette::AMBER_SOFT)
+                            } else if is_allow {
+                                (Palette::ALLOWED, Palette::ALLOWED_SOFT)
+                            } else {
+                                (Palette::BLOCKED, Palette::BLOCKED_SOFT)
+                            };
 
-                        tone_tile()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                view()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(badge(
-                                        move || {
-                                            let lang = language.get().resolve();
-                                            SharedString::from(if is_cosmetic {
-                                                lang.rule_badge_cosmetic()
-                                            } else if is_allow {
-                                                lang.rule_badge_allow()
-                                            } else {
-                                                lang.rule_badge_block()
-                                            })
-                                        },
-                                        badge_fg,
-                                        badge_bg,
-                                    ))
-                                    .child(
-                                        view().flex_1().min_w(px(0.0)).child(
-                                            text(move || rule_sig.get())
-                                                .truncate()
-                                                .text_size(px(13.0))
-                                                .text_color(Palette::TEXT_PRIMARY),
+                            tone_tile()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(badge(
+                                            move || {
+                                                let lang = language.get().resolve();
+                                                SharedString::from(if is_cosmetic {
+                                                    lang.rule_badge_cosmetic()
+                                                } else if is_allow {
+                                                    lang.rule_badge_allow()
+                                                } else {
+                                                    lang.rule_badge_block()
+                                                })
+                                            },
+                                            badge_fg,
+                                            badge_bg,
+                                        ))
+                                        .child(
+                                            view().flex_1().min_w(px(0.0)).child(
+                                                text(move || rule_sig.get())
+                                                    .truncate()
+                                                    .text_size(px(13.0))
+                                                    .text_color(Palette::TEXT_PRIMARY),
+                                            ),
                                         ),
-                                    ),
-                            )
-                            .child(action_button(
-                                move || SharedString::from(language.get().resolve().btn_remove()),
-                                format!("Remove rule {raw_rule}"),
-                                false,
-                                accent,
-                                move || del_ctrl.remove_user_rule(&raw_rule),
-                            ))
-                    },
-                ))
+                                )
+                                .child(action_button(
+                                    move || {
+                                        SharedString::from(language.get().resolve().btn_remove())
+                                    },
+                                    format!("Remove rule {raw_rule}"),
+                                    false,
+                                    accent,
+                                    move || del_ctrl.remove_user_rule(&raw_rule),
+                                ))
+                        },
+                    ))
             },
         ))
 }
@@ -791,7 +941,6 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
     // Lazily materialize export text only when the Export panel is actually mounted.
     ctrl.ensure_export_ready();
     let format = ctrl.export_format;
-    let upstream_id = ctrl.upstream_id;
     let content = ctrl.export_content;
     let accent = ctrl.accent;
     let language = ctrl.language;
@@ -806,8 +955,7 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
 
     let formats = [
         (ExportFormat::SafariJson, SegmentPos::First),
-        (ExportFormat::IosMobileConfig, SegmentPos::Middle),
-        (ExportFormat::Shadowrocket, SegmentPos::Last),
+        (ExportFormat::IosMobileConfig, SegmentPos::Last),
     ];
 
     view()
@@ -831,36 +979,24 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                     view()
                         .flex_row()
                         .gap_1()
-                        .style_when(is_wide_layout, |s| s.max_w(px(540.0)))
-                        .children(formats.into_iter().map(
-                    move |(kind, pos)| {
-                        let select_ctrl = ctrl.clone();
-                        connected_segment(
-                            None,
-                            move || {
-                                SharedString::from(
-                                    language.get().resolve().export_format_label(kind),
-                                )
-                            },
-                            kind.label(),
-                            pos,
-                            move || format.get() == kind,
-                            accent,
-                            move || select_ctrl.select_export_format(kind),
-                        )
-                    },
-                )))
-                .child(when(
-                    move || {
-                        format.get() == ExportFormat::IosMobileConfig
-                            && upstream_id.get() == "cloudflare-udp"
-                    },
-                    move || {
-                        text(move || language.get().resolve().export_udp_fallback_note())
-                            .text_size(px(11.0))
-                            .text_color(Palette::AMBER)
-                    },
-                ))
+                        .style_when(is_wide_layout, |s| s.max_w(px(420.0)))
+                        .children(formats.into_iter().map(move |(kind, pos)| {
+                            let select_ctrl = ctrl.clone();
+                            connected_segment(
+                                None,
+                                move || {
+                                    SharedString::from(
+                                        language.get().resolve().export_format_label(kind),
+                                    )
+                                },
+                                kind.label(),
+                                pos,
+                                move || format.get() == kind,
+                                accent,
+                                move || select_ctrl.select_export_format(kind),
+                            )
+                        })),
+                )
                 .child(
                     view()
                         .flex_row()
@@ -939,9 +1075,7 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                 .child(disclosure_button(
                     ICON_GLOBE,
                     move || {
-                        SharedString::from(
-                            language.get().resolve().export_preview_toggle_title(),
-                        )
+                        SharedString::from(language.get().resolve().export_preview_toggle_title())
                     },
                     move || {
                         SharedString::from(

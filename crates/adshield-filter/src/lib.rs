@@ -1,17 +1,35 @@
-//! `adshield-filter`: High-performance, mobile-memory-friendly ad-blocking filter engine.
+//! `adshield-filter`: High-performance, mobile-memory-friendly DNS and content filter engine.
 //!
-//! Supports AdGuard DNS, uBlock Origin, Pi-hole/AdAway `/etc/hosts`, OISD wildcard lists,
-//! and Shadowrocket rule syntax, plus CNAME uncloaking and exporters for iOS Safari Content
-//! Blocker JSON, Apple `.mobileconfig` encrypted DNS profiles, and Shadowrocket rules.
+//! Supports domain-anchor rules, `/etc/hosts` files, plain/wildcard domain lists, and
+//! comma-delimited domain rulesets, plus CNAME uncloaking and exporters for iOS Safari
+//! Content Blocker JSON and Apple `.mobileconfig` encrypted DNS profiles.
 
 pub mod engine;
 pub mod error;
 pub mod export;
+#[cfg(feature = "full-http")]
+pub mod full_rule;
 pub mod mirror;
+#[cfg(feature = "full-http")]
+pub mod network_rule;
 pub mod presets;
 pub mod rule;
+#[cfg(feature = "full-http")]
+pub mod snapshot;
 pub mod trie;
-pub mod video_audit;
+
+#[cfg(feature = "full-http")]
+pub use crate::{
+    full_rule::{
+        ExtendedCosmeticKind, ExtendedCosmeticRule, FullParseResult, HttpFullRule,
+        HttpModifierParam, NetworkIpRule, parse_full_rule_line, parse_ip_cidr_and_port,
+    },
+    network_rule::{NetworkDecision, NetworkRuleEngine},
+    snapshot::{
+        LazyRegexCache, OwnedSnapshot, RuleSnapshotView, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_MAGIC,
+        SnapshotBuilder, SnapshotError, SnapshotHeader, SnapshotVerdict,
+    },
+};
 
 pub use crate::{
     engine::{
@@ -21,7 +39,7 @@ pub use crate::{
     error::FilterError,
     export::{
         IosDnsProfileConfig, IosDnsProtocol, SAFARI_MAX_RULES, export_ios_mobileconfig,
-        export_safari_content_blocker_json, export_shadowrocket_rules,
+        export_safari_content_blocker_json,
     },
     mirror::{
         FetchCandidate, GithubMirrorMode, SmartChannelRanker, is_github_subscription_url,
@@ -29,17 +47,13 @@ pub use crate::{
     },
     presets::{
         BUILTIN_PRESETS, FilterCategory, FilterPreset, MAX_SUBSCRIPTION_PAYLOAD_BYTES,
-        preset_by_id, validate_subscription_payload,
+        RECOMMENDED_LIST_CATALOG, RecommendedListEntry, RecommendedPlatformScope, preset_by_id,
+        validate_subscription_payload,
     },
     rule::{
         CosmeticRule, DnsRecordType, HttpPathRule, MatcherPattern, ParseLineResult, ParsedRule,
         RuleFormat, RuleKind, RuleModifiers, RuleOrigin, domain_matches_suffix, normalize_domain,
         parse_rule_line, suffix_wildcard_matches, wildcard_matches,
-    },
-    video_audit::{
-        VIDEO_PLATFORM_SUITES, VideoAuditReport, VideoPlatformReport, VideoPlatformSuite,
-        VideoProbeCase, VideoProbeFailure, VideoProbeKind, run_video_shield_audit,
-        run_video_shield_audit_with_options,
     },
 };
 
@@ -50,13 +64,13 @@ mod tests {
     #[test]
     fn normalizes_and_rejects_invalid_domains() {
         assert_eq!(
-            normalize_domain("  ADS.Example.COM.  "),
-            Some("ads.example.com".to_owned())
+            normalize_domain("  TRACKER.Example.TEST.  "),
+            Some("tracker.example.test".to_owned())
         );
         assert_eq!(normalize_domain(""), None);
         assert_eq!(normalize_domain(".."), None);
-        assert_eq!(normalize_domain("bad..example.com"), None);
-        assert_eq!(normalize_domain("has space.com"), None);
+        assert_eq!(normalize_domain("bad..example.test"), None);
+        assert_eq!(normalize_domain("has space.test"), None);
         assert_eq!(normalize_domain(&"a".repeat(64)), None);
         assert_eq!(
             normalize_domain("_dns.resolver.arpa"),
@@ -66,37 +80,38 @@ mod tests {
 
     #[test]
     fn parses_all_supported_syntaxes_and_skips_http_path_overblocks() {
-        // AdGuard domain suffix
+        // Domain-anchor suffix syntax
         assert!(matches!(
-            parse_rule_line("||doubleclick.net^"),
+            parse_rule_line("||tracker.example.test^"),
             ParseLineResult::DnsRules(ref rules)
                 if rules.len() == 1
-                && rules[0].pattern == MatcherPattern::DomainSuffix("doubleclick.net".to_owned())
+                && rules[0].pattern == MatcherPattern::DomainSuffix("tracker.example.test".to_owned())
         ));
 
         // Hosts multi-domain line with inline comment & localhost ignored
-        match parse_rule_line("0.0.0.0 localhost ad1.example.com ad2.example.com # tracker") {
+        match parse_rule_line("0.0.0.0 localhost ad1.example.test ad2.example.test # tracker") {
             ParseLineResult::DnsRules(rules) => {
                 assert_eq!(rules.len(), 2);
                 assert_eq!(
                     rules[0].pattern,
-                    MatcherPattern::ExactDomain("ad1.example.com".to_owned())
+                    MatcherPattern::ExactDomain("ad1.example.test".to_owned())
                 );
                 assert_eq!(
                     rules[1].pattern,
-                    MatcherPattern::ExactDomain("ad2.example.com".to_owned())
+                    MatcherPattern::ExactDomain("ad2.example.test".to_owned())
                 );
             }
             other => panic!("unexpected parse result: {other:?}"),
         }
 
-        // Shadowrocket syntax
-        match parse_rule_line("DOMAIN-SUFFIX,track.example.net,REJECT") {
+        // Comma-delimited domain ruleset syntax
+        match parse_rule_line("DOMAIN-SUFFIX,track.example.test,REJECT") {
             ParseLineResult::DnsRules(rules) => {
+                assert_eq!(rules[0].format, RuleFormat::DomainRuleset);
                 assert_eq!(rules[0].kind, RuleKind::Block);
                 assert_eq!(
                     rules[0].pattern,
-                    MatcherPattern::DomainSuffix("track.example.net".to_owned())
+                    MatcherPattern::DomainSuffix("track.example.test".to_owned())
                 );
             }
             other => panic!("unexpected parse result: {other:?}"),
@@ -104,120 +119,124 @@ mod tests {
 
         // HTTP path rule MUST NOT become a DNS domain block rule!
         assert!(matches!(
-            parse_rule_line("||github.com/ads/banner.js"),
+            parse_rule_line("||cdn.example.test/telemetry/beacon.js"),
             ParseLineResult::HttpPath(_)
         ));
 
         // Cosmetic CSS rule preserved for Safari, NOT treated as `#` comment
         assert!(matches!(
-            parse_rule_line("example.com##.sponsored-box"),
+            parse_rule_line("example.test##.sponsored-box"),
             ParseLineResult::Cosmetic(ref c) if c.selector == ".sponsored-box"
         ));
 
         // Browser-only resource modifiers are skipped cleanly so they never overblock in DNS or Safari
         assert_eq!(
-            parse_rule_line("||cdn.example.com^$script,third-party"),
+            parse_rule_line("||cdn.example.test^$script,third-party"),
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line("||google.com^$removeparam=utm"),
+            parse_rule_line("||search.example.test^$removeparam=utm"),
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line("||example.com^$csp=default-src 'self'"),
+            parse_rule_line("||example.test^$csp=default-src 'self'"),
             ParseLineResult::Skipped
         );
     }
 
     #[test]
-    fn honors_adguard_precedence_badfilter_denyallow_and_dnstype() {
+    fn honors_precedence_badfilter_denyallow_and_dnstype() {
         let mut builder = FilterEngineBuilder::new();
         builder.add_subscription_list(
             "sub",
             r#"
-||ads.example.com^
-@@||safe.ads.example.com^
-||blocked-then-cancelled.com^
-||blocked-then-cancelled.com^$badfilter
-||parent.net^$denyallow=api.parent.net|cdn.parent.net
-||https-only.example.org^$dnstype=HTTPS
-||no-a-block.example.org^$dnstype=~A
-||malware.bad^$important
+||ads.example.test^
+@@||safe.ads.example.test^
+||blocked-then-cancelled.test^
+||blocked-then-cancelled.test^$badfilter
+||parent.example.test^$denyallow=api.parent.example.test|cdn.parent.example.test
+||https-only.example.test^$dnstype=HTTPS
+||no-a-block.example.test^$dnstype=~A
+||malware.example.invalid^$important
 0.0.0.0 exact-only.test
 "#,
         );
         builder.add_user_rules(
             r#"
-@@||ads.example.com^
-||safe.ads.example.com^
-@@||malware.bad^
+@@||ads.example.test^
+||safe.ads.example.test^
+@@||malware.example.invalid^
 "#,
         );
 
         let engine = builder.build().expect("valid rules");
 
         // User allow overrides subscription block
-        let d = engine.evaluate("sub.ads.example.com", DnsRecordType::A);
+        let d = engine.evaluate("sub.ads.example.test", DnsRecordType::A);
         assert!(
             !d.is_blocked(),
             "user allow must override subscription block: {d:?}"
         );
 
-        // User allow on ads.example.com (rank 4) beats user block on safe.ads.example.com (rank 3)
-        let d = engine.evaluate("safe.ads.example.com", DnsRecordType::A);
+        // User allow on ads.example.test (rank 4) beats user block on safe.ads.example.test (rank 3)
+        let d = engine.evaluate("safe.ads.example.test", DnsRecordType::A);
         assert!(!d.is_blocked());
 
         // Subscription `$important` block beats non-important user allow
-        let d = engine.evaluate("malware.bad", DnsRecordType::A);
+        let d = engine.evaluate("malware.example.invalid", DnsRecordType::A);
         assert!(d.is_blocked(), "$important must beat non-important allow");
 
         // `$badfilter` cancels matching rule
         assert!(
             !engine
-                .evaluate("blocked-then-cancelled.com", DnsRecordType::A)
+                .evaluate("blocked-then-cancelled.test", DnsRecordType::A)
                 .is_blocked()
         );
         assert_eq!(engine.stats().badfilter_cancelled, 1);
 
         // `$denyallow` blocks parent & other subdomains, exempts listed subdomains
-        assert!(engine.evaluate("parent.net", DnsRecordType::A).is_blocked());
         assert!(
             engine
-                .evaluate("ads.parent.net", DnsRecordType::A)
+                .evaluate("parent.example.test", DnsRecordType::A)
+                .is_blocked()
+        );
+        assert!(
+            engine
+                .evaluate("ads.parent.example.test", DnsRecordType::A)
                 .is_blocked()
         );
         assert!(
             !engine
-                .evaluate("api.parent.net", DnsRecordType::A)
+                .evaluate("api.parent.example.test", DnsRecordType::A)
                 .is_blocked()
         );
         assert!(
             !engine
-                .evaluate("v2.cdn.parent.net", DnsRecordType::A)
+                .evaluate("v2.cdn.parent.example.test", DnsRecordType::A)
                 .is_blocked()
         );
 
         // `$dnstype=HTTPS` only blocks HTTPS queries
         assert!(
             engine
-                .evaluate("https-only.example.org", DnsRecordType::Https)
+                .evaluate("https-only.example.test", DnsRecordType::Https)
                 .is_blocked()
         );
         assert!(
             !engine
-                .evaluate("https-only.example.org", DnsRecordType::A)
+                .evaluate("https-only.example.test", DnsRecordType::A)
                 .is_blocked()
         );
 
         // `$dnstype=~A` blocks AAAA but allows A
         assert!(
             !engine
-                .evaluate("no-a-block.example.org", DnsRecordType::A)
+                .evaluate("no-a-block.example.test", DnsRecordType::A)
                 .is_blocked()
         );
         assert!(
             engine
-                .evaluate("no-a-block.example.org", DnsRecordType::Aaaa)
+                .evaluate("no-a-block.example.test", DnsRecordType::Aaaa)
                 .is_blocked()
         );
 
@@ -237,13 +256,13 @@ mod tests {
     #[test]
     fn detects_cname_cloaking_unless_explicitly_allowlisted() {
         let mut builder = FilterEngineBuilder::new();
-        builder.add_subscription_list("cname", "||eulerian.net^\n");
-        builder.add_user_rules("@@||exempt-metrics.shop.com^\n");
+        builder.add_subscription_list("cname", "||cloaked-tracker.example.test^\n");
+        builder.add_user_rules("@@||exempt-metrics.shop.example.test^\n");
         let engine = builder.build().expect("build");
 
         let blocked = engine.evaluate_cname_chain(
-            "metrics.shop.com",
-            &["shop.eulerian.net".to_owned()],
+            "metrics.shop.example.test",
+            &["shop.cloaked-tracker.example.test".to_owned()],
             DnsRecordType::A,
         );
         assert!(matches!(
@@ -253,12 +272,12 @@ mod tests {
                     reason: BlockReason::CnameCloaking { ref target_domain },
                     ..
                 }
-            } if target_domain == "shop.eulerian.net"
+            } if target_domain == "shop.cloaked-tracker.example.test"
         ));
 
         let exempt = engine.evaluate_cname_chain(
-            "exempt-metrics.shop.com",
-            &["shop.eulerian.net".to_owned()],
+            "exempt-metrics.shop.example.test",
+            &["shop.cloaked-tracker.example.test".to_owned()],
             DnsRecordType::A,
         );
         assert!(!exempt.is_blocked());
@@ -267,22 +286,22 @@ mod tests {
     #[test]
     fn regex_and_wildcard_rules_work_and_invalid_user_regex_errors() {
         let mut builder = FilterEngineBuilder::new();
-        builder.add_user_rules("/^ad[0-9]+\\.tracker\\.io$/\n*telemetry*.corp.net\n");
+        builder.add_user_rules("/^ad[0-9]+\\.tracker\\.test$/\n*telemetry*.corp.test\n");
         let engine = builder.build().expect("valid regex");
 
         assert!(
             engine
-                .evaluate("ad42.tracker.io", DnsRecordType::A)
+                .evaluate("ad42.tracker.test", DnsRecordType::A)
                 .is_blocked()
         );
         assert!(
             !engine
-                .evaluate("blog.tracker.io", DnsRecordType::A)
+                .evaluate("blog.tracker.test", DnsRecordType::A)
                 .is_blocked()
         );
         assert!(
             engine
-                .evaluate("mobile-telemetry-eu.corp.net", DnsRecordType::A)
+                .evaluate("mobile-telemetry-eu.corp.test", DnsRecordType::A)
                 .is_blocked()
         );
 
@@ -292,63 +311,73 @@ mod tests {
     }
 
     #[test]
-    fn exports_valid_safari_json_mobileconfig_and_shadowrocket() {
+    fn exports_valid_safari_json_and_mobileconfig() {
+        assert!(BUILTIN_PRESETS.is_empty());
+
         let mut builder = FilterEngineBuilder::new();
-        for preset in BUILTIN_PRESETS.iter().filter(|p| p.enabled_by_default) {
-            builder.add_subscription_list(preset.id, preset.bundled_rules);
-        }
-        builder.add_user_rules("@@||allowed.doubleclick.net^\n");
-        let engine = builder.build().expect("presets compile cleanly");
+        builder.add_subscription_list(
+            "user-privacy",
+            "||tracker-test.example.invalid^\n\
+             ||beacon.example.test^\n\
+             ##.ad-banner\n\
+             ||tracker-path.example.invalid/telemetry/beacon.js\n",
+        );
+        builder.add_user_rules("@@||allowed.tracker-test.example.invalid^\n");
+        let engine = builder.build().expect("user rules compile cleanly");
 
         let safari_json = export_safari_content_blocker_json(&engine, 1000).expect("safari json");
         let parsed: serde_json::Value =
             serde_json::from_str(&safari_json).expect("valid JSON array");
         let arr = parsed.as_array().expect("JSON array");
         assert!(!arr.is_empty());
-        // Last entry should be ignore-previous-rules for our user allowlist
-        assert_eq!(
-            arr.last().unwrap()["action"]["type"],
-            "ignore-previous-rules"
-        );
+        assert!(arr.iter().any(|r| {
+            r["action"]["type"] == "ignore-previous-rules"
+                && r["trigger"]["url-filter"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("allowed\\.tracker-test\\.example\\.invalid")
+        }));
+
+        // Empty BYOL engine exports clean empty Safari JSON array `[]`.
+        let empty_safari =
+            export_safari_content_blocker_json(&FilterEngine::empty(), 1000).expect("empty safari");
+        assert_eq!(empty_safari, "[]");
 
         let profile = export_ios_mobileconfig(&IosDnsProfileConfig {
             display_name: "AdShield <DNS>".to_owned(),
             identifier: "com.adshield.app.dns".to_owned(),
             protocol: IosDnsProtocol::Doh {
-                server_url: "https://dns.adguard-dns.com/dns-query".to_owned(),
-                bootstrap_ips: vec!["94.140.14.14".to_owned(), "94.140.15.15".to_owned()],
+                server_url: "https://cloudflare-dns.com/dns-query".to_owned(),
+                bootstrap_ips: vec!["1.1.1.1".to_owned(), "1.0.0.1".to_owned()],
             },
         });
         assert!(profile.contains("com.apple.dnsSettings.managed"));
         assert!(profile.contains("AdShield &lt;DNS&gt;"));
-        assert!(profile.contains("https://dns.adguard-dns.com/dns-query"));
-
-        let sr = export_shadowrocket_rules(&engine);
-        assert!(sr.contains("DOMAIN-SUFFIX,allowed.doubleclick.net,DIRECT"));
-        assert!(sr.contains("DOMAIN-SUFFIX,doubleclick.net,REJECT"));
+        assert!(profile.contains("https://cloudflare-dns.com/dns-query"));
+        assert!(profile.contains("<string>Encrypted DNS privacy profile</string>"));
     }
 
     #[test]
     fn skips_unsupported_dns_modifiers_and_handles_badfilter_dnstype_order() {
         // Unsupported `$dnsrewrite`, `$client`, `$ctag`, empty `$dnstype=`, empty `$denyallow=` must NOT become unconditional blocks.
         assert_eq!(
-            parse_rule_line("||safesearch.google.com^$dnsrewrite=forcesafesearch.google.com"),
+            parse_rule_line("||safesearch.example.test^$dnsrewrite=safe.example.test"),
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line("||tv.example.com^$client='192.168.1.5'"),
+            parse_rule_line("||tv.example.test^$client='192.168.1.5'"),
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line("||tv.example.com^$ctag=device_tv"),
+            parse_rule_line("||tv.example.test^$ctag=device_tv"),
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line("||example.com^$dnstype="),
+            parse_rule_line("||example.test^$dnstype="),
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line("||example.com^$denyallow="),
+            parse_rule_line("||example.test^$denyallow="),
             ParseLineResult::Skipped
         );
 
@@ -394,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn safari_and_shadowrocket_exports_are_webkit_safe_preserve_allowlists_and_respect_modifiers() {
+    fn safari_export_is_webkit_safe_preserves_allowlists_and_respects_modifiers() {
         let mut builder = FilterEngineBuilder::new();
         builder.add_subscription_list(
             "sub",
@@ -404,17 +433,17 @@ mod tests {
 ||ad3.example.test^
 ||ad4.example.test^
 ||ad5.example.test^
-||graph.instagram.com^$dnstype=HTTPS
-||snssdk.com^$denyallow=lf3-static.snssdk.com
-~safe-news.example.com##.ad-slot
-blog.example.com##.promo-banner
+||https-only.example.test^$dnstype=HTTPS
+||telemetry.example.test^$denyallow=static.telemetry.example.test
+~safe-news.example.test##.ad-slot
+blog.example.test##.promo-banner
 ||malware.critical.test^$important
 "#,
         );
         builder.add_user_rules("@@||ad1.example.test^\n");
         let engine = builder.build().expect("build");
 
-        // Tight cap = 4: allowlist (`@@||ad1.example.test^`) and `$denyallow` (`lf3-static.snssdk.com`)
+        // Tight cap = 4: allowlist (`@@||ad1.example.test^`) and `$denyallow` (`static.telemetry.example.test`)
         // must NEVER be silently truncated away by block rules!
         let small_json = export_safari_content_blocker_json(&engine, 4).expect("safari small");
         let small_arr: Vec<serde_json::Value> = serde_json::from_str(&small_json).unwrap();
@@ -431,7 +460,7 @@ blog.example.com##.promo-banner
                 && r["trigger"]["url-filter"]
                     .as_str()
                     .unwrap_or("")
-                    .contains("lf3-static\\.snssdk\\.com")
+                    .contains("static\\.telemetry\\.example\\.test")
         }));
 
         // Full export: verify WebKit regex constraints (NO `|` alternation!) and negated cosmetic `unless-domain`
@@ -445,33 +474,15 @@ blog.example.com##.promo-banner
                 "Safari WebKit forbids `|` alternation in url-filter: {uf}"
             );
             assert!(
-                !uf.contains("graph\\.instagram\\.com"),
+                !uf.contains("https-only\\.example\\.test"),
                 "$dnstype=HTTPS rule must NOT block HTTP requests in Safari"
             );
         }
         assert!(full_arr.iter().any(|r| {
             r["action"]["selector"] == ".ad-slot"
-                && r["trigger"]["unless-domain"] == serde_json::json!(["*safe-news.example.com"])
+                && r["trigger"]["unless-domain"] == serde_json::json!(["*safe-news.example.test"])
                 && r["trigger"]["if-domain"].is_null()
         }));
-
-        // Shadowrocket: skips `$dnstype=HTTPS`, emits `$denyallow` as DIRECT before REJECT, and orders `$important` REJECT before normal DIRECT
-        let sr = export_shadowrocket_rules(&engine);
-        assert!(!sr.contains("graph.instagram.com"));
-        let important_pos = sr
-            .find("DOMAIN-SUFFIX,malware.critical.test,REJECT")
-            .expect("important reject");
-        let allow_pos = sr
-            .find("DOMAIN-SUFFIX,ad1.example.test,DIRECT")
-            .expect("normal allow");
-        let denyallow_pos = sr
-            .find("DOMAIN-SUFFIX,lf3-static.snssdk.com,DIRECT")
-            .expect("denyallow direct");
-        let block_pos = sr
-            .find("DOMAIN-SUFFIX,snssdk.com,REJECT")
-            .expect("normal block");
-        assert!(important_pos < allow_pos);
-        assert!(denyallow_pos < block_pos);
     }
 
     #[test]
@@ -482,7 +493,7 @@ blog.example.com##.promo-banner
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line("good.example.com,invalid..domain##.ad"),
+            parse_rule_line("good.example.test,invalid..domain##.ad"),
             ParseLineResult::Skipped
         );
         assert_eq!(
@@ -490,34 +501,34 @@ blog.example.com##.promo-banner
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line(",example.com##.ad"),
+            parse_rule_line(",example.test##.ad"),
             ParseLineResult::Skipped
         );
-        assert_eq!(parse_rule_line("example.com##"), ParseLineResult::Skipped);
+        assert_eq!(parse_rule_line("example.test##"), ParseLineResult::Skipped);
         assert_eq!(
-            parse_rule_line("youtube.com#?#div:has(.ad)"),
+            parse_rule_line("media.example.test#?#div:has(.ad)"),
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line("youtube.com#%#//scriptlet('abort')"),
+            parse_rule_line("media.example.test#%#//scriptlet('abort')"),
             ParseLineResult::Skipped
         );
-        // uBlock Origin scriptlets, HTML filters, and extended procedural CSS must be Skipped
+        // Scriptlets, HTML filters, and extended procedural CSS must be Skipped
         // so Safari Content Blocker JSON never receives invalid WebKit CSS selectors
         assert_eq!(
-            parse_rule_line("youtube.com##+js(set-constant, ads, false)"),
+            parse_rule_line("media.example.test##+js(set-constant, ads, false)"),
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line("example.com##^script:has-text(ad)"),
+            parse_rule_line("example.test##^script:has-text(ad)"),
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line("example.com##div:has-text(Sponsored)"),
+            parse_rule_line("example.test##div:has-text(Sponsored)"),
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line("example.com##div:xpath(//ad)"),
+            parse_rule_line("example.test##div:xpath(//ad)"),
             ParseLineResult::Skipped
         );
         // HTML tags, JSON error pages, whitespace prose, and multi-`$` modifier leftovers
@@ -528,21 +539,21 @@ blog.example.com##.promo-banner
             ParseLineResult::Skipped
         );
         assert_eq!(
-            parse_rule_line(r#"{"error":"https://example.com/404"}"#),
+            parse_rule_line(r#"{"error":"https://example.test/404"}"#),
             ParseLineResult::Skipped
         );
         assert_eq!(parse_rule_line("hello / world"), ParseLineResult::Skipped);
         assert_eq!(
-            parse_rule_line("||example.com^$removeparam=foo$important"),
+            parse_rule_line("||example.test^$removeparam=foo$important"),
             ParseLineResult::Skipped
         );
         // Valid path rules still parse as HttpPath
         assert!(matches!(
-            parse_rule_line("example.com/ads/banner.js"),
+            parse_rule_line("example.test/ads/banner.js"),
             ParseLineResult::HttpPath(_)
         ));
         assert!(matches!(
-            parse_rule_line("||example.com/ads/banner.js$important"),
+            parse_rule_line("||example.test/ads/banner.js$important"),
             ParseLineResult::HttpPath(ref h) if h.important && !h.is_allow
         ));
         // `#` comment containing `##` remains a Comment, not a global cosmetic rule
@@ -562,9 +573,9 @@ blog.example.com##.promo-banner
         builder.add_subscription_list(
             "mixed",
             r#"
-||google.com^$removeparam=utm
-||example.com^$csp=script-src 'none'
-||cdn.example.com^$script,third-party
+||search.example.test^$removeparam=utm
+||site.example.test^$csp=script-src 'none'
+||cdn.example.test^$script,third-party
 invalid..domain##.bad-global
 ||normal-ad.test^
 ||normal-ad.test/banner.js
@@ -585,8 +596,8 @@ invalid..domain##.bad-global
         // None of the browser-modifier rules or invalid cosmetic rules may appear in Safari JSON
         let safari_json = export_safari_content_blocker_json(&engine, 500).expect("safari");
         let arr: Vec<serde_json::Value> = serde_json::from_str(&safari_json).unwrap();
-        assert!(!safari_json.contains("google\\.com"));
-        assert!(!safari_json.contains("example\\.com"));
+        assert!(!safari_json.contains("search\\.example\\.test"));
+        assert!(!safari_json.contains("site\\.example\\.test"));
         assert!(!safari_json.contains(".bad-global"));
 
         let find_idx = |action: &str, needle: &str| -> usize {
@@ -631,14 +642,18 @@ invalid..domain##.bad-global
 
     #[test]
     fn disable_export_metadata_preserves_dns_matching_while_reducing_memory() {
+        let sample_rules = "||tracker-test.example.invalid^\n\
+                            ||cname-tracker.example.invalid^\n\
+                            ||threat-test.example.invalid^$important\n\
+                            ##.ad-banner\n\
+                            ||tracker-path.example.invalid/telemetry/beacon.js\n";
+
         let mut with_meta = FilterEngineBuilder::new();
         let mut without_meta = FilterEngineBuilder::new();
         without_meta.disable_export_metadata();
 
-        for preset in BUILTIN_PRESETS.iter().filter(|p| p.enabled_by_default) {
-            with_meta.add_subscription_list(preset.id, preset.bundled_rules);
-            without_meta.add_subscription_list(preset.id, preset.bundled_rules);
-        }
+        with_meta.add_subscription_list("user-list", sample_rules);
+        without_meta.add_subscription_list("user-list", sample_rules);
 
         let full = with_meta.build().expect("full build");
         let slim = without_meta.build().expect("slim build");
@@ -654,9 +669,13 @@ invalid..domain##.bad-global
             full.stats().estimated_memory_bytes
         );
         assert_eq!(
-            slim.evaluate("ads.google.com", DnsRecordType::A)
+            slim.evaluate("tracker-test.example.invalid", DnsRecordType::A)
                 .is_blocked(),
-            full.evaluate("ads.google.com", DnsRecordType::A)
+            full.evaluate("tracker-test.example.invalid", DnsRecordType::A)
+                .is_blocked()
+        );
+        assert!(
+            slim.evaluate("tracker-test.example.invalid", DnsRecordType::A)
                 .is_blocked()
         );
     }

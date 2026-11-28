@@ -1,4 +1,4 @@
-//! Crisp authored vector SVG icon set and FlClash-inspired expressive shapes
+//! Crisp authored vector SVG icon set and expressive geometric shapes
 //! (10-lobe scalloped hero toggle badge, 8-lobe shield medallion, organic wave accents).
 
 use nsh_core::{element::ImageSrc, prelude::*};
@@ -28,16 +28,16 @@ pub fn glyph_reactive(
         .text_color(tint)
 }
 
-/// FlClash's signature 10-lobe scalloped organic cookie badge (`viewBox="0 0 80 80"`).
+/// 10-lobe scalloped badge (`viewBox="0 0 80 80"`).
 pub const SCALLOP_10_BG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><path fill="currentColor" d="M78.30 40.00 L77.36 42.94 L75.06 45.55 L72.59 47.83 L71.10 50.10 L70.97 52.83 L71.63 56.12 L71.96 59.58 L70.99 62.51 L68.50 64.34 L65.10 65.10 L61.77 65.49 L59.22 66.45 L57.51 68.58 L56.12 71.63 L54.34 74.63 L51.84 76.43 L48.75 76.44 L45.55 75.06 L42.63 73.42 L40.00 72.70 L37.37 73.42 L34.45 75.06 L31.25 76.44 L28.16 76.43 L25.66 74.63 L23.88 71.63 L22.49 68.58 L20.78 66.45 L18.23 65.49 L14.90 65.10 L11.50 64.34 L9.01 62.51 L8.04 59.58 L8.37 56.12 L9.03 52.83 L8.90 50.10 L7.41 47.83 L4.94 45.55 L2.64 42.94 L1.70 40.00 L2.64 37.06 L4.94 34.45 L7.41 32.17 L8.90 29.90 L9.03 27.17 L8.37 23.88 L8.04 20.42 L9.01 17.49 L11.50 15.66 L14.90 14.90 L18.23 14.51 L20.78 13.55 L22.49 11.42 L23.88 8.37 L25.66 5.37 L28.16 3.57 L31.25 3.56 L34.45 4.94 L37.37 6.58 L40.00 7.30 L42.63 6.58 L45.55 4.94 L48.75 3.56 L51.84 3.57 L54.34 5.37 L56.12 8.37 L57.51 11.42 L59.22 13.55 L61.77 14.51 L65.10 14.90 L68.50 15.66 L70.99 17.49 L71.96 20.42 L71.63 23.88 L70.97 27.17 L71.10 29.90 L72.59 32.17 L75.06 34.45 L77.36 37.06 Z"/></svg>"##;
 
-/// FlClash's smaller 8-lobe scalloped medallion (`viewBox="0 0 48 48"`) for VPN / OS emblems.
+/// Smaller 8-lobe scalloped medallion (`viewBox="0 0 48 48"`) for VPN / OS emblems.
 pub const SCALLOP_8_BG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="currentColor" d="M46.30 24.00 L45.67 26.13 L44.11 28.00 L42.40 29.58 L41.28 31.16 L40.96 33.06 L41.05 35.39 L40.83 37.81 L39.77 39.77 L37.81 40.83 L35.39 41.05 L33.06 40.96 L31.16 41.28 L29.58 42.40 L28.00 44.11 L26.13 45.67 L24.00 46.30 L21.87 45.67 L20.00 44.11 L18.42 42.40 L16.84 41.28 L14.94 40.96 L12.61 41.05 L10.19 40.83 L8.23 39.77 L7.17 37.81 L6.95 35.39 L7.04 33.06 L6.72 31.16 L5.60 29.58 L3.89 28.00 L2.33 26.13 L1.70 24.00 L2.33 21.87 L3.89 20.00 L5.60 18.42 L6.72 16.84 L7.04 14.94 L6.95 12.61 L7.17 10.19 L8.23 8.23 L10.19 7.17 L12.61 6.95 L14.94 7.04 L16.84 6.72 L18.42 5.60 L20.00 3.89 L21.87 2.33 L24.00 1.70 L26.13 2.33 L28.00 3.89 L29.58 5.60 L31.16 6.72 L33.06 7.04 L35.39 6.95 L37.81 7.17 L39.77 8.23 L40.83 10.19 L41.05 12.61 L40.96 14.94 L41.28 16.84 L42.40 18.42 L44.11 20.00 L45.67 21.87 Z"/></svg>"##;
 
-/// FlClash smooth organic wave curve for the left metric sub-card (Blocked requests).
+/// Smooth organic wave curve for the left metric sub-card (Blocked requests).
 pub const WAVE_CURVE_SOFT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 40" preserveAspectRatio="none"><path fill="currentColor" fill-opacity="0.14" d="M0 32 C22 18, 42 14, 62 24 C84 35, 108 12, 132 18 C146 21, 154 24, 160 20 L160 40 L0 40 Z"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M0 32 C22 18, 42 14, 62 24 C84 35, 108 12, 132 18 C146 21, 154 24, 160 20"/></svg>"##;
 
-/// FlClash smooth organic wave curve for the right metric sub-card (Saved data / throughput).
+/// Smooth organic wave curve for the right metric sub-card (Saved data / throughput).
 pub const WAVE_CURVE_PRIMARY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 40" preserveAspectRatio="none"><path fill="currentColor" fill-opacity="0.18" d="M0 28 C20 26, 36 33, 56 26 C80 18, 98 8, 124 16 C140 21, 150 18, 160 12 L160 40 L0 40 Z"/><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M0 28 C20 26, 36 33, 56 26 C80 18, 98 8, 124 16 C140 21, 150 18, 160 12"/></svg>"##;
 
 /// Navigation: Dashboard 4-tile rounded grid (outlined).
@@ -58,28 +58,28 @@ pub const NAV_ACTIVITY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewB
 /// Navigation: Activity filled active state.
 pub const NAV_ACTIVITY_FILLED: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.5" fill="currentColor"/><path d="M7.5 12.5h2l1.5-3.5 2 6 1.5-2.5h2" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
-/// Navigation: Settings / Tools briefcase (matching FlClash's Tools icon).
+/// Navigation: Settings / Tools briefcase icon.
 pub const NAV_SETTINGS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="17" height="12.5" rx="2.8"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7"/><path d="M3.5 12.2h17"/><path d="M10.5 12.2v1.8h3v-1.8"/></svg>"##;
 
 /// Navigation: Settings / Tools filled active state.
 pub const NAV_SETTINGS_FILLED: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M10 3.5A2 2 0 0 0 8 5.5V7H6a3 3 0 0 0-3 3v7.5a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3V10a3 3 0 0 0-3-3h-2V5.5a2 2 0 0 0-2-2h-4Zm0 2h4V7h-4V5.5Z"/></svg>"##;
 
-/// Bold rounded Pause bars (`||`) for FlClash's scalloped toggle button when Active.
+/// Bold rounded Pause bars (`||`) for the scalloped toggle button when Active.
 pub const PAUSE_SOLID: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.8"/><rect x="13.5" y="5" width="4" height="14" rx="1.8"/></svg>"##;
 
-/// Bold rounded Play triangle (`▶`) for FlClash's scalloped toggle button when Paused.
+/// Bold rounded Play triangle (`▶`) for the scalloped toggle button when Paused.
 pub const PLAY_SOLID: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M7.8 5.3c0-1.15 1.25-1.86 2.24-1.28l9.18 5.42a1.48 1.48 0 0 1 0 2.56l-9.18 5.42c-.99.58-2.24-.13-2.24-1.28V5.3z"/></svg>"##;
 
-/// Status pulse ring icon (matching FlClash's `Status` card header glyph).
+/// Status pulse ring icon for status card headers.
 pub const ICON_PULSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M7 12h2.2l1.6-3.4 2.2 6.8 1.6-3.4H17"/></svg>"##;
 
-/// Speedometer / gauge icon (matching FlClash's `Network speed` header glyph).
+/// Speedometer / gauge icon for activity card headers.
 pub const ICON_GAUGE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 12l4-3.2"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></svg>"##;
 
-/// Branch / routing icon (matching FlClash's `Outbound mode` header glyph).
+/// Branch / routing icon for filtering engine & network mode headers.
 pub const ICON_BRANCH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-7"/><path d="M12 13L7 8"/><path d="M12 13l5-5"/><path d="M7 11V8h3"/><path d="M17 11V8h-3"/></svg>"##;
 
-/// Shield check icon (matching FlClash's `VPN` / `Service status` shield).
+/// Shield check icon for protection status headers.
 pub const ICON_SHIELD: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.4c0 4.6-3.1 8.5-7.5 9.6-4.4-1.1-7.5-5-7.5-9.6V6L12 3z"/><path d="M9 12.2l2 2 4-4.2"/></svg>"##;
 
 /// Bespoke AdShield Prism A-Shield brand emblem (`24x24`, inherits active Material You accent).
@@ -115,7 +115,7 @@ pub const ICON_REFRESH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewB
 /// Copy clipboard icon.
 pub const ICON_COPY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></svg>"##;
 
-/// CPU / Memory chip icon (matching FlClash's `Memory info` card header).
+/// CPU / Memory chip icon for engine memory card headers.
 pub const ICON_CHIP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>"##;
 
 /// Lock / Encrypted DNS icon.

@@ -16,8 +16,7 @@ use adshield_dns::{
     upstream_preset_by_id,
 };
 use adshield_filter::{
-    BUILTIN_PRESETS, DnsRecordType, FilterEngineBuilder, export_safari_content_blocker_json,
-    preset_by_id,
+    DnsRecordType, FilterEngine, FilterEngineBuilder, export_safari_content_blocker_json,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -46,14 +45,26 @@ pub const ADSHIELD_ERR_PANIC: i32 = -99;
 /// Optional JSON configuration passed to [`adshield_engine_new`] or [`adshield_engine_update_config`].
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct FfiInitConfig {
-    protection_enabled: Option<bool>,
-    block_mode: Option<BlockMode>,
-    cname_uncloaking: Option<bool>,
-    cache_enabled: Option<bool>,
-    upstream_id: Option<String>,
-    preload_defaults: Option<bool>,
-    retain_export_metadata: Option<bool>,
+pub struct FfiInitConfig {
+    /// Master switch enabling or pausing filtering.
+    pub protection_enabled: Option<bool>,
+    /// Wire-format synthesis policy for blocked domains.
+    pub block_mode: Option<BlockMode>,
+    /// Inspect DNS answer CNAME chains for disguised trackers.
+    pub cname_uncloaking: Option<bool>,
+    /// Cache upstream DNS answers respecting TTL bounds.
+    pub cache_enabled: Option<bool>,
+    /// Retain queried domains in RAM (`QueryLogStore`). Defaults to `false` when
+    /// `retain_export_metadata == Some(false)` so headless mobile tunnels do not buffer
+    /// queried domains in memory.
+    pub query_logging_enabled: Option<bool>,
+    /// Built-in encrypted upstream preset identifier (e.g. `"cloudflare-doh"`).
+    pub upstream_id: Option<String>,
+    /// Legacy JSON option kept for ABI compatibility (no-op in pure BYOL mode where zero
+    /// built-in blocklist rules are bundled; rules are loaded via `reload_from_dir` / `load_rules`).
+    pub preload_defaults: Option<bool>,
+    /// Retain export-only metadata for Safari Content Blocker JSON generation.
+    pub retain_export_metadata: Option<bool>,
 }
 
 /// Snapshot serialized by [`adshield_engine_stats_json`].
@@ -113,41 +124,6 @@ fn sanitize_list_id(list_id: &str) -> Option<String> {
     Some(sanitized)
 }
 
-/// Returns `true` when `payload` already embeds `bundled_core` (for example payloads
-/// pre-merged by `AppController::push_vpn_config_sync` or preloaded on engine init),
-/// handling both LF and CRLF line endings without allocating on the common LF path.
-fn payload_contains_bundled_core(payload: &str, bundled_core: &str) -> bool {
-    let core = bundled_core.trim();
-    if core.is_empty() {
-        return true;
-    }
-    if payload.contains(core) {
-        return true;
-    }
-    payload.contains('\r') && payload.replace("\r\n", "\n").contains(core)
-}
-
-/// Adds subscription `list_id` to `builder`, guaranteeing that foundational presets
-/// (`FilterPreset::retains_bundled_core()`, such as `video-ads-shield` and `cname-trackers`)
-/// retain their offline core rules even when callers load raw remote rule feeds or reload
-/// from `subscriptions/<id>.txt`, without duplicating the bundled core when `rules_text`
-/// already embeds it.
-fn add_subscription_preserving_core(
-    builder: &mut FilterEngineBuilder,
-    list_id: &str,
-    rules_text: &str,
-) {
-    if let Some(preset) = preset_by_id(list_id)
-        && preset.retains_bundled_core()
-        && !payload_contains_bundled_core(rules_text, preset.bundled_rules)
-    {
-        builder.add_subscription_list(list_id, preset.bundled_rules);
-    }
-    if !rules_text.is_empty() {
-        builder.add_subscription_list(list_id, rules_text);
-    }
-}
-
 /// Opaque engine handle owned by Swift/Obj-C or Android JNI callers.
 pub struct AdShieldEngineHandle {
     resolver: Arc<DnsResolver>,
@@ -158,16 +134,18 @@ pub struct AdShieldEngineHandle {
 }
 
 impl AdShieldEngineHandle {
-    fn build_engine_from_sources(
-        &self,
-        sources: &RuleSources,
-    ) -> Result<adshield_filter::FilterEngine, String> {
+    fn build_engine_from_sources(&self, sources: &RuleSources) -> Result<FilterEngine, String> {
+        if sources.subscriptions.is_empty() && sources.user_rules.is_empty() {
+            return Ok(FilterEngine::empty());
+        }
         let mut builder = FilterEngineBuilder::new();
         if !self.retain_export_metadata {
             builder.disable_export_metadata();
         }
         for (id, text) in &sources.subscriptions {
-            add_subscription_preserving_core(&mut builder, id, text);
+            if !text.is_empty() {
+                builder.add_subscription_list(id, text);
+            }
         }
         if !sources.user_rules.is_empty() {
             builder.add_user_rules(&sources.user_rules);
@@ -234,8 +212,6 @@ impl AdShieldEngineHandle {
                 if sub_path.is_file() {
                     let body = read_bounded_utf8(&sub_path)?;
                     loaded.insert(list_id, body);
-                } else if let Some(preset) = preset_by_id(&list_id) {
-                    loaded.insert(list_id, preset.bundled_rules.to_owned());
                 }
             }
             Some(loaded)
@@ -291,6 +267,9 @@ impl AdShieldEngineHandle {
             if let Some(cache) = cfg_update.cache_enabled {
                 cfg.cache_enabled = cache;
             }
+            if let Some(logging) = cfg_update.query_logging_enabled {
+                cfg.query_logging_enabled = self.retain_export_metadata && logging;
+            }
         });
     }
 }
@@ -331,22 +310,11 @@ pub unsafe extern "C" fn adshield_engine_new(
         };
 
         let retain_export_metadata = init.retain_export_metadata.unwrap_or(true);
-        let mut sources = RuleSources::default();
-        let mut builder = FilterEngineBuilder::new();
-        if !retain_export_metadata {
-            builder.disable_export_metadata();
-        }
-        if init.preload_defaults.unwrap_or(true) {
-            for preset in BUILTIN_PRESETS.iter().filter(|p| p.enabled_by_default) {
-                builder.add_subscription_list(preset.id, preset.bundled_rules);
-                sources
-                    .subscriptions
-                    .insert(preset.id.to_owned(), preset.bundled_rules.to_owned());
-            }
-        }
-        let Ok(engine) = builder.build() else {
-            return ptr::null_mut();
-        };
+        let query_logging_enabled =
+            retain_export_metadata && init.query_logging_enabled.unwrap_or(retain_export_metadata);
+        let _ = init.preload_defaults;
+        let sources = RuleSources::default();
+        let engine = FilterEngine::empty();
 
         let preset = init
             .upstream_id
@@ -359,7 +327,9 @@ pub unsafe extern "C" fn adshield_engine_new(
             block_mode: init.block_mode.unwrap_or(BlockMode::NullIp),
             cname_uncloaking: init.cname_uncloaking.unwrap_or(true),
             cache_enabled: init.cache_enabled.unwrap_or(true),
+            query_logging_enabled,
             upstream_label: preset.name.to_owned(),
+            ..ResolverConfig::default()
         };
 
         let upstream = Arc::new(NetworkUpstream::new(preset.to_protocol()));
@@ -420,13 +390,13 @@ pub unsafe extern "C" fn adshield_engine_free(handle: *mut AdShieldEngineHandle)
     }));
 }
 
-/// Atomically reloads resolver configuration, user rules, and active subscription files from
-/// `dir_path` in a single filter-engine compilation pass.
+/// Atomically reloads resolver configuration, user rules, and user-synced subscription files
+/// from `dir_path` in a single filter-engine compilation pass.
 ///
-/// Foundational presets marked `retains_bundled_core()` (such as `video-ads-shield` and
-/// `cname-trackers`) automatically retain their built-in offline core rules when loading raw
-/// remote rule files without duplicating pre-merged payloads. On failure, previously active
-/// rules and settings remain untouched.
+/// Loads only `subscriptions/<safe_id>.txt` entries referenced by `active-lists.json` plus
+/// `user-rules.txt`, falling back cleanly to an empty [`FilterEngine`] when no user lists or
+/// custom rules exist so encrypted DNS forwarding continues working with zero filter rules.
+/// On failure, previously active rules and settings remain untouched.
 ///
 /// # Safety
 ///
@@ -456,11 +426,7 @@ pub unsafe extern "C" fn adshield_engine_reload_from_dir(
     .unwrap_or(ADSHIELD_ERR_PANIC)
 }
 
-/// Loads or replaces a named subscription rule list and recompiles the engine atomically.
-///
-/// Foundational presets marked `retains_bundled_core()` (such as `video-ads-shield` and
-/// `cname-trackers`) automatically retain their built-in offline core rules when given raw
-/// remote rule feeds without duplicating pre-merged payloads.
+/// Loads or replaces a named user subscription rule list and recompiles the engine atomically.
 ///
 /// # Safety
 ///
@@ -594,7 +560,7 @@ pub unsafe extern "C" fn adshield_engine_update_config(
     .unwrap_or(ADSHIELD_ERR_PANIC)
 }
 
-/// Enables (`enabled != 0`) or pauses (`enabled == 0`) ad-blocking protection.
+/// Enables (`enabled != 0`) or pauses (`enabled == 0`) DNS privacy-filtering protection.
 ///
 /// # Safety
 ///
@@ -1163,8 +1129,27 @@ mod tests {
             let handle = adshield_engine_new(ptr::null());
             assert!(!handle.is_null());
 
-            // Evaluate a default-blocked ad domain
-            let domain = CString::new("ad.doubleclick.net").unwrap();
+            // Fresh BYOL handle starts with 0 rules and allows all domains cleanly.
+            let domain = CString::new("sub.tracker-test.example.invalid").unwrap();
+            let empty_eval_ptr = adshield_engine_evaluate_domain_json(handle, domain.as_ptr(), 1);
+            assert!(!empty_eval_ptr.is_null());
+            let empty_eval_str = CStr::from_ptr(empty_eval_ptr).to_str().unwrap().to_owned();
+            adshield_string_free(empty_eval_ptr);
+            assert!(
+                empty_eval_str.contains("\"Allowed\""),
+                "empty BYOL engine must allow all domains, got: {empty_eval_str}"
+            );
+
+            // Load a user-supplied subscription rule list via FFI.
+            let list_id = CString::new("user-privacy").unwrap();
+            let list_rules =
+                CString::new("||tracker-test.example.invalid^\n##.ad-banner\n").unwrap();
+            assert_eq!(
+                adshield_engine_load_rules(handle, list_id.as_ptr(), list_rules.as_ptr()),
+                ADSHIELD_OK
+            );
+
+            // Evaluate the now-blocked test domain.
             let eval_ptr = adshield_engine_evaluate_domain_json(handle, domain.as_ptr(), 1);
             assert!(!eval_ptr.is_null());
             let eval_str = CStr::from_ptr(eval_ptr).to_str().unwrap().to_owned();
@@ -1172,7 +1157,9 @@ mod tests {
             assert!(eval_str.contains("\"Blocked\""), "got: {eval_str}");
 
             // Process a raw IPv4 TUN DNS packet for a blocked domain
-            let dns_q = build_query_packet(0xABCD, "ads.google.com", DnsRecordType::A).unwrap();
+            let dns_q =
+                build_query_packet(0xABCD, "tracker-test.example.invalid", DnsRecordType::A)
+                    .unwrap();
             let tun_pkt = build_ipv4_udp_packet(
                 Ipv4Addr::new(10, 111, 222, 1),
                 Ipv4Addr::new(10, 111, 222, 2),
@@ -1238,7 +1225,7 @@ mod tests {
             assert_eq!(written, 0);
 
             // User allowlist override via FFI
-            let allow_rule = CString::new("@@||ad.doubleclick.net^\n").unwrap();
+            let allow_rule = CString::new("@@||sub.tracker-test.example.invalid^\n").unwrap();
             assert_eq!(
                 adshield_engine_set_user_rules(handle, allow_rule.as_ptr()),
                 ADSHIELD_OK
@@ -1256,17 +1243,18 @@ mod tests {
             assert!(safari_str.contains("url-filter"));
 
             // Stats JSON via FFI:
-            // 1) evaluate(ad.doubleclick.net) -> Blocked
-            // 2) process_tun_packet(ads.google.com) with tiny buffer -> Blocked
-            // 3) process_tun_packet(ads.google.com) with full buffer -> Blocked
-            // 4) evaluate(ad.doubleclick.net) after user allowlist -> Allowed
+            // 1) empty evaluate(sub.tracker-test.example.invalid) -> Allowed
+            // 2) evaluate(sub.tracker-test.example.invalid) -> Blocked
+            // 3) process_tun_packet(tracker-test.example.invalid) with tiny buffer -> Blocked
+            // 4) process_tun_packet(tracker-test.example.invalid) with full buffer -> Blocked
+            // 5) evaluate(sub.tracker-test.example.invalid) after user allowlist -> Allowed
             let stats_ptr = adshield_engine_stats_json(handle);
             assert!(!stats_ptr.is_null());
             let stats_str = CStr::from_ptr(stats_ptr).to_str().unwrap().to_owned();
             adshield_string_free(stats_ptr);
             assert!(
                 stats_str.contains("\"blocked_queries\":3")
-                    && stats_str.contains("\"allowed_queries\":1"),
+                    && stats_str.contains("\"allowed_queries\":2"),
                 "got: {stats_str}"
             );
 
@@ -1314,7 +1302,18 @@ mod tests {
             adshield_string_free(eval2_ptr);
             assert!(eval2_str.contains("\"Allowed\""), "got: {eval2_str}");
 
-            // 3. Live config update switches block_mode to NxDomain without restarting engine
+            // 3. Live config update switches block_mode to NxDomain without restarting engine,
+            //    and a user subscription list supplies rules for concurrent TUN verification.
+            let concurrent_list = CString::new("concurrent-sub").unwrap();
+            let concurrent_rules = CString::new("||tracker-test.example.invalid^\n").unwrap();
+            assert_eq!(
+                adshield_engine_load_rules(
+                    handle,
+                    concurrent_list.as_ptr(),
+                    concurrent_rules.as_ptr()
+                ),
+                ADSHIELD_OK
+            );
             let cfg_update = CString::new(r#"{"block_mode":"NxDomain"}"#).unwrap();
             assert_eq!(
                 adshield_engine_update_config(handle, cfg_update.as_ptr()),
@@ -1327,8 +1326,12 @@ mod tests {
                 .map(|i| {
                     std::thread::spawn(move || {
                         let h = handle_addr as *mut AdShieldEngineHandle;
-                        let q = build_query_packet(0x2000 + i, "ads.google.com", DnsRecordType::A)
-                            .unwrap();
+                        let q = build_query_packet(
+                            0x2000 + i,
+                            "tracker-test.example.invalid",
+                            DnsRecordType::A,
+                        )
+                        .unwrap();
                         let pkt = build_ipv4_udp_packet(
                             Ipv4Addr::new(10, 111, 222, 1),
                             Ipv4Addr::new(10, 111, 222, 2),
@@ -1404,17 +1407,26 @@ mod tests {
         }
         let _guard = TempDirGuard(dir.clone());
 
-        // Write state where default preset `anti-ad-cn` is DISABLED, only `adguard-dns` and
-        // a tricky `list_id` containing `/` and `..` are enabled, plus a user allow rule.
+        // Write user-synced state with a standard list, a tricky `list_id` containing `/` and `..`,
+        // a missing/unreferenced list ID (skipped cleanly with zero built-in fallback), plus a user allow rule.
         fs::write(
             dir.join("resolver-config.json"),
-            r#"{"protection_enabled":true,"block_mode":"NxDomain","cname_uncloaking":true,"cache_enabled":true}"#,
+            r#"{"protection_enabled":true,"block_mode":"NxDomain","cname_uncloaking":true,"cache_enabled":true,"query_logging_enabled":false}"#,
         )
         .unwrap();
-        fs::write(dir.join("user-rules.txt"), "@@||allowed.doubleclick.net^\n").unwrap();
+        fs::write(
+            dir.join("user-rules.txt"),
+            "@@||allowed.tracker-test.example.invalid^\n",
+        )
+        .unwrap();
         fs::write(
             dir.join("active-lists.json"),
-            r#"["adguard-dns","vendor/custom..list"]"#,
+            r#"["user-privacy","vendor/custom..list","missing-list"]"#,
+        )
+        .unwrap();
+        fs::write(
+            subs_dir.join("user-privacy.txt"),
+            "||tracker-test.example.invalid^\n##.ad-banner\n",
         )
         .unwrap();
         // Sanitized filename for `vendor/custom..list` is `vendor_custom__list.txt`
@@ -1440,6 +1452,10 @@ mod tests {
             let full = adshield_engine_new(full_cfg.as_ptr());
             assert!(!slim.is_null() && !full.is_null());
 
+            // Slim headless tunnel defaults `query_logging_enabled` to `false`; full defaults `true`.
+            assert!(!(*slim).resolver.config().query_logging_enabled);
+            assert!((*full).resolver.config().query_logging_enabled);
+
             assert_eq!(
                 adshield_engine_reload_from_dir(slim, dir_c.as_ptr()),
                 ADSHIELD_OK
@@ -1448,6 +1464,8 @@ mod tests {
                 adshield_engine_reload_from_dir(full, dir_c.as_ptr()),
                 ADSHIELD_OK
             );
+            // Reload applied `"query_logging_enabled": false` to `full` as well.
+            assert!(!(*full).resolver.config().query_logging_enabled);
 
             // Compare estimated RAM: `retain_export_metadata: false` must use strictly less RAM
             let stats_slim_ptr = adshield_engine_stats_json(slim);
@@ -1471,14 +1489,17 @@ mod tests {
                 out
             };
 
-            // `adguard-dns` fallback preset + sanitized custom list are active; disabled `anti-ad-cn` is NOT!
-            assert!(eval(slim, "ads.google.com").contains("\"Blocked\""));
+            // User-synced lists are active; unlisted domains remain Allowed (zero built-in lists).
+            assert!(eval(slim, "tracker-test.example.invalid").contains("\"Blocked\""));
             assert!(eval(slim, "sub.sanitized-tracker.test").contains("\"Blocked\""));
-            assert!(eval(slim, "allowed.doubleclick.net").contains("\"Allowed\""));
+            assert!(eval(slim, "allowed.tracker-test.example.invalid").contains("\"Allowed\""));
             assert!(
-                eval(slim, "pangle-global.com").contains("\"Allowed\""),
-                "disabled default preset `anti-ad-cn` must NOT remain active"
+                eval(slim, "malware-test.adshield.invalid").contains("\"Allowed\""),
+                "unlisted domain must remain Allowed in pure BYOL mode"
             );
+            // With `query_logging_enabled == false`, zero queried domains are buffered in RAM!
+            assert!((*slim).resolver.recent_logs(10).is_empty());
+            assert!((*slim).resolver.top_blocked_domains(10).is_empty());
 
             // Corrupt user-rules.txt with invalid regex + change config to paused -> MUST roll back BOTH!
             fs::write(dir.join("user-rules.txt"), "/([broken/\n").unwrap();
@@ -1508,7 +1529,7 @@ mod tests {
                 adshield_engine_reload_from_dir(slim, dir_c.as_ptr()),
                 ADSHIELD_OK
             );
-            assert!(eval(slim, "ads.google.com").contains("\"Allowed\""));
+            assert!(eval(slim, "tracker-test.example.invalid").contains("\"Allowed\""));
             assert!(eval(slim, "sub.sanitized-tracker.test").contains("\"Allowed\""));
 
             adshield_engine_free(slim);
@@ -1614,6 +1635,79 @@ mod tests {
 
             adshield_engine_free(handle);
         }
+    }
+
+    #[test]
+    fn compact_tunnel_reload_keeps_query_logging_disabled() {
+        let dir =
+            std::env::temp_dir().join(format!("adshield-ffi-compact-nolog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("resolver-config.json"),
+            r#"{"protection_enabled":true,"query_logging_enabled":true}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("user-rules.txt"),
+            "||tracker-test.example.invalid^\n",
+        )
+        .unwrap();
+
+        // Even if init config requests `query_logging_enabled: true`, compact headless tunnels
+        // (`retain_export_metadata: false`) clamp query logging off at init AND on reload.
+        let init_json = CString::new(
+            r#"{"preload_defaults":false,"retain_export_metadata":false,"query_logging_enabled":true}"#,
+        )
+        .unwrap();
+        let dir_c = CString::new(dir.to_str().unwrap()).unwrap();
+
+        // SAFETY: Valid C strings and handle lifecycle managed within this test.
+        unsafe {
+            let handle = adshield_engine_new(init_json.as_ptr());
+            assert!(!handle.is_null());
+
+            assert_eq!(
+                adshield_engine_reload_from_dir(handle, dir_c.as_ptr()),
+                ADSHIELD_OK
+            );
+
+            let q = build_query_packet(0x4242, "tracker-test.example.invalid", DnsRecordType::A)
+                .unwrap();
+            let pkt = build_ipv4_udp_packet(
+                Ipv4Addr::new(10, 0, 0, 2),
+                Ipv4Addr::new(10, 0, 0, 1),
+                53000,
+                DNS_PORT,
+                &q,
+            )
+            .unwrap();
+            let mut out = [0u8; 1500];
+            let mut written = 0usize;
+            assert_eq!(
+                adshield_engine_process_tun_packet(
+                    handle,
+                    pkt.as_ptr(),
+                    pkt.len(),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut written,
+                ),
+                ADSHIELD_OK
+            );
+            assert!(written > 0);
+
+            let engine = &*handle;
+            assert!(
+                engine.resolver.recent_logs(16).is_empty(),
+                "compact headless tunnel must never retain queried domains even after reload_from_dir"
+            );
+            assert!(engine.resolver.traffic_stats().blocked_queries >= 1);
+
+            adshield_engine_free(handle);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(any(target_os = "android", feature = "jni"))]

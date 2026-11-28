@@ -3,10 +3,21 @@ name = "adshield-dns"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "RFC 1035 DNS wire codec, IPv4/IPv6 TUN packet processor, DoH/DoT/UDP upstreams, cache, and local DNS proxy"
+description = "RFC 1035 DNS wire codec, IPv4/IPv6 TUN packet processor, DoH(H1/H2)/DoT/DoQ/DNSCrypt/UDP/TCP upstreams, SVCB/ECH, cache, and local DNS proxy"
 
 [lints]
 workspace = true
+
+[features]
+default = []
+# HTTP/2 multiplexed DoH (`h2` + `http/1.1` ALPN negotiation).
+doh-h2 = ["dep:h2", "dep:http", "dep:bytes"]
+# RFC 9250 DNS-over-QUIC (`quic://`) over `quinn`.
+doq = ["dep:quinn"]
+# DNSCrypt v2 (X25519 + Ed25519 + XChaCha20/XSalsa20-Poly1305) reusing `ring`.
+dnscrypt = ["dep:ring"]
+# Desktop `$network` IP/CIDR rule integration inside `DnsResolver`.
+full-http = ["adshield-filter/full-http"]
 
 [dependencies]
 adshield-filter.workspace = true
@@ -17,6 +28,11 @@ tokio = { version = "1", default-features = false, features = ["sync"] }
 tracing.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bytes = { version = "1", optional = true }
+h2 = { version = "0.4", optional = true }
+http = { version = "1", optional = true }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"], optional = true }
+ring = { version = "0.17", optional = true }
 rustls.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true

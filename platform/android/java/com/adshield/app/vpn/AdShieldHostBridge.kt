@@ -18,7 +18,7 @@ import java.nio.file.StandardCopyOption
 
 /**
  * Android Host Bridge connecting NSH host channel calls (`vpn.setEnabled`, `vpn.syncConfig`,
- * `vpn.setBypassApps`) from the Rust mobile UI to [AdShieldVpnService].
+ * `vpn.setBypassApps`, `vpn.clearData`) from the Rust mobile UI to [AdShieldVpnService].
  *
  * All filter lists and resolver settings are written atomically to app-private storage
  * (`filesDir/adshield_vpn`) rather than passed through `Intent` extras, avoiding Android's
@@ -27,6 +27,7 @@ import java.nio.file.StandardCopyOption
 class AdShieldHostBridge(private val context: Context) {
     companion object {
         private const val TAG = "AdShieldHostBridge"
+        private const val PREFS_NAME = "adshield_vpn_prefs"
         const val VPN_STATE_DIR_NAME = "adshield_vpn"
 
         /**
@@ -99,11 +100,11 @@ class AdShieldHostBridge(private val context: Context) {
         synchronized(fileWriteLock) {
             try {
                 if (!dir.exists() && !dir.mkdirs()) {
-                    throw IOException("Failed to create VPN state directory: ${dir.absolutePath}")
+                    throw IOException("Failed to create VPN state directory")
                 }
                 val subsDir = File(dir, "subscriptions")
                 if (!subsDir.exists() && !subsDir.mkdirs()) {
-                    throw IOException("Failed to create subscriptions directory: ${subsDir.absolutePath}")
+                    throw IOException("Failed to create subscriptions directory")
                 }
 
                 // 1. Validate manifests and write subscription payloads atomically BEFORE
@@ -144,7 +145,7 @@ class AdShieldHostBridge(private val context: Context) {
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to persist VPN state to ${dir.absolutePath}: ${e.message}")
+                Log.e(TAG, "Failed to persist VPN state: ${e.javaClass.simpleName}")
                 return
             }
         }
@@ -157,7 +158,7 @@ class AdShieldHostBridge(private val context: Context) {
         try {
             context.startService(updateIntent)
         } catch (e: IllegalStateException) {
-            Log.w(TAG, "Deferred VPN config reload (service not running): ${e.message}")
+            Log.w(TAG, "Deferred VPN config reload (service not running): ${e.javaClass.simpleName}")
         }
     }
 
@@ -176,7 +177,7 @@ class AdShieldHostBridge(private val context: Context) {
                     writeTextAtomically(File(dir, "bypass-packages.json"), arr.toString())
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to persist bypass-packages.json: ${e.message}")
+                Log.w(TAG, "Failed to persist bypass-packages.json: ${e.javaClass.simpleName}")
             }
         }
         if (tunnelActive && VpnService.prepare(context) == null) {
@@ -186,7 +187,7 @@ class AdShieldHostBridge(private val context: Context) {
 
     /**
      * Forwards localized status text from `vpn.updateStatus` into the running [AdShieldVpnService]
-     * foreground notification so the notification shade and lock screen show live localized stats.
+     * foreground notification so the notification shade shows the active protection state.
      */
     fun updateStatusNotification(title: String, body: String, active: Boolean) {
         if (!tunnelActive || !active) return
@@ -198,7 +199,37 @@ class AdShieldHostBridge(private val context: Context) {
         try {
             context.startService(statusIntent)
         } catch (e: IllegalStateException) {
-            Log.w(TAG, "Deferred VPN status notification update (service not running): ${e.message}")
+            Log.w(TAG, "Deferred VPN status notification update (service not running): ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Stops the VPN service (if active) and wipes persisted VPN preferences (`adshield_vpn_prefs`)
+     * plus all cached filter/config files under `filesDir/adshield_vpn`.
+     */
+    fun clearLocalData() {
+        tunnelActive = false
+        synchronized(fileWriteLock) {
+            bypassPackages = listOf("com.android.vending")
+            try {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .apply()
+            } catch (_: Exception) {
+            }
+            try {
+                stateDir.deleteRecursively()
+            } catch (_: Exception) {
+            }
+        }
+        val clearIntent = Intent(context, AdShieldVpnService::class.java).apply {
+            action = AdShieldVpnService.ACTION_CLEAR_DATA
+        }
+        try {
+            context.startService(clearIntent)
+        } catch (_: IllegalStateException) {
+            // Service not running; preferences and cached files are already removed above.
         }
     }
 
@@ -209,19 +240,12 @@ class AdShieldHostBridge(private val context: Context) {
         return pm.isIgnoringBatteryOptimizations(context.packageName)
     }
 
-    /** Builds a system Intent prompting the user to exempt AdShield from battery optimization. */
+    /** Builds a standard system Intent opening AdShield's app settings page. */
     fun createBatteryOptimizationIntent(): Intent {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Intent(
-                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:${context.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        } else {
-            Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:${context.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+        return Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     /** Builds a system Intent opening AdShield's Android notification channel settings screen. */
@@ -255,7 +279,7 @@ class AdShieldHostBridge(private val context: Context) {
 
     @Throws(IOException::class)
     private fun writeTextAtomically(target: File, content: String) {
-        val parent = target.parentFile ?: throw IOException("Missing parent directory for $target")
+        val parent = target.parentFile ?: throw IOException("Missing parent directory for ${target.name}")
         val temp = File.createTempFile(".adshield-", ".tmp", parent)
         try {
             temp.outputStream().use { out ->
@@ -282,10 +306,10 @@ class AdShieldHostBridge(private val context: Context) {
             }
             if (!temp.renameTo(target)) {
                 if (target.exists() && !target.delete()) {
-                    throw IOException("Failed to replace existing file: $target")
+                    throw IOException("Failed to replace existing file: ${target.name}")
                 }
                 if (!temp.renameTo(target)) {
-                    throw IOException("Failed to rename $temp -> $target")
+                    throw IOException("Failed to rename temporary file to ${target.name}")
                 }
             }
         } catch (e: Exception) {

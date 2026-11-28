@@ -1,0 +1,24 @@
+[package]
+name = "adshield-flm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-BYOL SQLite WAL filter list manager with diff updates and flat immutable snapshot compilation"
+
+[lints]
+workspace = true
+
+[dependencies]
+adshield-filter = { workspace = true, features = ["full-http"] }
+adshield-proto.workspace = true
+blake3.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Dynamically link macOS system libsqlite3 to avoid redundant C builds on Apple hosts.
+rusqlite = "0.39"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+# Bundle SQLite on Linux/Windows so CI and portable builds need no external libsqlite3-dev.
+rusqlite = { version = "0.39", features = ["bundled"] }

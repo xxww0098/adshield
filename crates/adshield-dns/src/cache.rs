@@ -1,4 +1,5 @@
-//! Bounded, TTL-aware in-memory DNS response cache sized for mobile memory budgets.
+//! Bounded, TTL-aware in-memory DNS response cache supporting RFC 2308 negative caching,
+//! optimistic stale-while-revalidate lookups, and ECHConfigList caching.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -12,11 +13,21 @@ use serde::{Deserialize, Serialize};
 /// Default maximum cached DNS responses (~1 MiB worst case, safe inside iOS 15 MiB tunnel).
 pub const DEFAULT_CACHE_CAPACITY: usize = 2048;
 
-/// Minimum TTL clamped on cached answers.
+/// Minimum TTL clamped on positive cached answers.
 pub const DEFAULT_MIN_TTL_SECS: u32 = 30;
 
-/// Maximum TTL clamped on cached answers.
+/// Maximum TTL clamped on positive cached answers.
 pub const DEFAULT_MAX_TTL_SECS: u32 = 3600;
+
+/// Minimum TTL clamped on negative (NXDOMAIN / NODATA) cached answers per RFC 2308.
+pub const DEFAULT_MIN_NEGATIVE_TTL_SECS: u32 = 10;
+
+/// Maximum TTL clamped on negative (NXDOMAIN / NODATA) cached answers per RFC 2308.
+pub const DEFAULT_MAX_NEGATIVE_TTL_SECS: u32 = 900;
+
+/// Default grace period during which an expired positive cache entry may be returned as `Stale`
+/// when optimistic caching (`stale-while-revalidate`) is enabled.
+pub const DEFAULT_OPTIMISTIC_STALE_WINDOW: Duration = Duration::from_secs(24 * 3600);
 
 /// Snapshot of DNS cache performance counters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +40,17 @@ pub struct CacheStats {
     pub misses: u64,
 }
 
+/// Outcome of an optimistic cache lookup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CacheLookup {
+    /// Entry is still within its TTL and can be served directly.
+    Fresh(Vec<u8>),
+    /// Entry expired within the optimistic grace window; serve immediately and refresh in background.
+    Stale(Vec<u8>),
+    /// No usable cached entry exists.
+    Miss,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
     domain: String,
@@ -39,6 +61,7 @@ struct CacheKey {
 struct CacheEntry {
     response_wire: Vec<u8>,
     expires_at: Instant,
+    is_negative: bool,
     generation: u64,
 }
 
@@ -50,6 +73,7 @@ struct CacheInner {
     capacity: usize,
     min_ttl: Duration,
     max_ttl: Duration,
+    stale_window: Duration,
     hits: u64,
     misses: u64,
 }
@@ -82,13 +106,14 @@ impl DnsCache {
                 capacity: capacity.max(1),
                 min_ttl,
                 max_ttl: max_ttl.max(min_ttl),
+                stale_window: DEFAULT_OPTIMISTIC_STALE_WINDOW,
                 hits: 0,
                 misses: 0,
             }),
         }
     }
 
-    /// Looks up a cached wire response for `(normalized_domain, record_type)` at `now`.
+    /// Looks up a fresh cached wire response for `(normalized_domain, record_type)` at `now`.
     #[must_use]
     pub fn get_at(
         &self,
@@ -113,7 +138,37 @@ impl DnsCache {
         None
     }
 
-    /// Looks up a cached wire response using [`Instant::now`] (returns `None` on bare `wasm32`).
+    /// Looks up a cached wire response with optional optimistic stale-while-revalidate semantics.
+    #[must_use]
+    pub fn get_optimistic_at(
+        &self,
+        normalized_domain: &str,
+        record_type: DnsRecordType,
+        now: Instant,
+    ) -> CacheLookup {
+        let mut inner = self.inner.lock();
+        let key = CacheKey {
+            domain: normalized_domain.to_owned(),
+            record_type,
+        };
+        if let Some(entry) = inner.map.get(&key) {
+            if entry.expires_at > now {
+                let bytes = entry.response_wire.clone();
+                inner.hits += 1;
+                return CacheLookup::Fresh(bytes);
+            }
+            if !entry.is_negative && now.saturating_duration_since(entry.expires_at) <= inner.stale_window {
+                let bytes = entry.response_wire.clone();
+                inner.hits += 1;
+                return CacheLookup::Stale(bytes);
+            }
+            inner.map.remove(&key);
+        }
+        inner.misses += 1;
+        CacheLookup::Miss
+    }
+
+    /// Looks up a fresh cached wire response using [`Instant::now`] (returns `None` on bare `wasm32`).
     #[must_use]
     pub fn get(&self, normalized_domain: &str, record_type: DnsRecordType) -> Option<Vec<u8>> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -129,7 +184,27 @@ impl DnsCache {
         }
     }
 
-    /// Inserts a DNS wire response with TTL clamped to `[min_ttl, max_ttl]`.
+    /// Looks up an entry with optimistic stale-while-revalidate support using [`Instant::now`].
+    #[must_use]
+    pub fn get_optimistic(
+        &self,
+        normalized_domain: &str,
+        record_type: DnsRecordType,
+    ) -> CacheLookup {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.get_optimistic_at(normalized_domain, record_type, Instant::now())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (normalized_domain, record_type);
+            let mut inner = self.inner.lock();
+            inner.misses += 1;
+            CacheLookup::Miss
+        }
+    }
+
+    /// Inserts a positive DNS wire response with TTL clamped to `[min_ttl, max_ttl]`.
     pub fn insert_at(
         &self,
         normalized_domain: &str,
@@ -141,55 +216,42 @@ impl DnsCache {
         let mut inner = self.inner.lock();
         let clamped_ttl =
             Duration::from_secs(u64::from(ttl_secs)).clamp(inner.min_ttl, inner.max_ttl);
-        let key = CacheKey {
-            domain: normalized_domain.to_owned(),
+        insert_entry_locked(
+            &mut inner,
+            normalized_domain,
             record_type,
-        };
-        let generation = inner.next_generation;
-        inner.next_generation = inner.next_generation.wrapping_add(1);
-        let entry = CacheEntry {
             response_wire,
-            expires_at: now + clamped_ttl,
-            generation,
-        };
-
-        inner.map.insert(key.clone(), entry);
-        inner.order.push_back((key, generation));
-
-        // Evict oldest live entries until within capacity, ignoring stale queue entries
-        // whose keys were already expired or overwritten with a newer generation.
-        while inner.map.len() > inner.capacity {
-            let Some((oldest_key, queued_gen)) = inner.order.pop_front() else {
-                break;
-            };
-            let should_remove = inner
-                .map
-                .get(&oldest_key)
-                .is_some_and(|cur| cur.generation == queued_gen);
-            if should_remove {
-                inner.map.remove(&oldest_key);
-            }
-        }
-
-        // Periodically compact stale tombstones from `order` so its memory stays strictly bounded
-        // even when entries expire via `get_at` without hitting capacity.
-        let max_order_len = inner.capacity.saturating_mul(2).max(16);
-        if inner.order.len() > max_order_len {
-            let mut compacted = VecDeque::with_capacity(inner.map.len());
-            while let Some((k, gen_id)) = inner.order.pop_front() {
-                if inner
-                    .map
-                    .get(&k)
-                    .is_some_and(|cur| cur.generation == gen_id && cur.expires_at > now)
-                {
-                    compacted.push_back((k, gen_id));
-                }
-            }
-            inner.order = compacted;
-        }
+            clamped_ttl,
+            false,
+            now,
+        );
     }
 
-    /// Inserts a DNS wire response using [`Instant::now`] (no-op on bare `wasm32`).
+    /// Inserts a negative (NXDOMAIN / NODATA) DNS wire response clamped to `[10s, 900s]`.
+    pub fn insert_negative_at(
+        &self,
+        normalized_domain: &str,
+        record_type: DnsRecordType,
+        response_wire: Vec<u8>,
+        ttl_secs: u32,
+        now: Instant,
+    ) {
+        let mut inner = self.inner.lock();
+        let min_neg = Duration::from_secs(u64::from(DEFAULT_MIN_NEGATIVE_TTL_SECS));
+        let max_neg = Duration::from_secs(u64::from(DEFAULT_MAX_NEGATIVE_TTL_SECS));
+        let clamped_ttl = Duration::from_secs(u64::from(ttl_secs)).clamp(min_neg, max_neg);
+        insert_entry_locked(
+            &mut inner,
+            normalized_domain,
+            record_type,
+            response_wire,
+            clamped_ttl,
+            true,
+            now,
+        );
+    }
+
+    /// Inserts a positive DNS wire response using [`Instant::now`] (no-op on bare `wasm32`).
     pub fn insert(
         &self,
         normalized_domain: &str,
@@ -200,6 +262,30 @@ impl DnsCache {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.insert_at(
+                normalized_domain,
+                record_type,
+                response_wire,
+                ttl_secs,
+                Instant::now(),
+            );
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (normalized_domain, record_type, response_wire, ttl_secs);
+        }
+    }
+
+    /// Inserts a negative (NXDOMAIN / NODATA) wire response using [`Instant::now`].
+    pub fn insert_negative(
+        &self,
+        normalized_domain: &str,
+        record_type: DnsRecordType,
+        response_wire: Vec<u8>,
+        ttl_secs: u32,
+    ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.insert_negative_at(
                 normalized_domain,
                 record_type,
                 response_wire,
@@ -248,11 +334,13 @@ impl DnsCache {
         }
     }
 
-    /// Clears all cached entries while preserving cumulative hit/miss counters.
+    /// Clears all cached entries and releases backing buffers while preserving cumulative hit/miss counters.
     pub fn clear(&self) {
         let mut inner = self.inner.lock();
         inner.map.clear();
+        inner.map.shrink_to_fit();
         inner.order.clear();
+        inner.order.shrink_to_fit();
     }
 
     /// Returns current cache statistics.
@@ -264,5 +352,150 @@ impl DnsCache {
             hits: inner.hits,
             misses: inner.misses,
         }
+    }
+}
+
+fn insert_entry_locked(
+    inner: &mut CacheInner,
+    normalized_domain: &str,
+    record_type: DnsRecordType,
+    response_wire: Vec<u8>,
+    ttl: Duration,
+    is_negative: bool,
+    now: Instant,
+) {
+    let key = CacheKey {
+        domain: normalized_domain.to_owned(),
+        record_type,
+    };
+    let generation = inner.next_generation;
+    inner.next_generation = inner.next_generation.wrapping_add(1);
+    let entry = CacheEntry {
+        response_wire,
+        expires_at: now + ttl,
+        is_negative,
+        generation,
+    };
+
+    inner.map.insert(key.clone(), entry);
+    inner.order.push_back((key, generation));
+
+    while inner.map.len() > inner.capacity {
+        let Some((oldest_key, queued_gen)) = inner.order.pop_front() else {
+            break;
+        };
+        let should_remove = inner
+            .map
+            .get(&oldest_key)
+            .is_some_and(|cur| cur.generation == queued_gen);
+        if should_remove {
+            inner.map.remove(&oldest_key);
+        }
+    }
+
+    let max_order_len = inner.capacity.saturating_mul(2).max(16);
+    if inner.order.len() > max_order_len {
+        let mut compacted = VecDeque::with_capacity(inner.map.len());
+        while let Some((k, gen_id)) = inner.order.pop_front() {
+            if inner
+                .map
+                .get(&k)
+                .is_some_and(|cur| cur.generation == gen_id && cur.expires_at > now)
+            {
+                compacted.push_back((k, gen_id));
+            }
+        }
+        inner.order = compacted;
+    }
+}
+
+/// Bounded in-memory cache of raw `ECHConfigList` bytes extracted from Type 65 HTTPS records.
+///
+/// Consumed in-process by `adshield-tls` for dual-leg ECH (strip `ech` toward local clients,
+/// inject real `ECHConfigList` toward upstream TLS servers).
+#[derive(Debug)]
+pub struct EchConfigCache {
+    inner: Mutex<EchCacheInner>,
+}
+
+#[derive(Debug)]
+struct EchCacheInner {
+    map: HashMap<String, (Vec<u8>, Instant)>,
+    order: VecDeque<String>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    capacity: usize,
+}
+
+impl Default for EchConfigCache {
+    fn default() -> Self {
+        Self::new(512)
+    }
+}
+
+impl EchConfigCache {
+    /// Creates an [`EchConfigCache`] holding up to `capacity` domains.
+    #[must_use]
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            inner: Mutex::new(EchCacheInner {
+                map: HashMap::new(),
+                order: VecDeque::new(),
+                capacity: capacity.max(16),
+            }),
+        }
+    }
+
+    /// Stores an `ECHConfigList` for `normalized_domain` with clamped TTL.
+    pub fn insert(&self, normalized_domain: &str, ech_config_list: Vec<u8>, ttl_secs: u32) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut inner = self.inner.lock();
+            let ttl = Duration::from_secs(u64::from(ttl_secs.clamp(30, 3600)));
+            let key = normalized_domain.to_owned();
+            if !inner.map.contains_key(&key) {
+                inner.order.push_back(key.clone());
+            }
+            inner.map.insert(key, (ech_config_list, Instant::now() + ttl));
+            while inner.map.len() > inner.capacity {
+                if let Some(oldest) = inner.order.pop_front() {
+                    inner.map.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (normalized_domain, ech_config_list, ttl_secs);
+        }
+    }
+
+    /// Returns a fresh cached `ECHConfigList` for `normalized_domain`, if available.
+    #[must_use]
+    pub fn get(&self, normalized_domain: &str) -> Option<Vec<u8>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut inner = self.inner.lock();
+            let now = Instant::now();
+            if let Some((bytes, exp)) = inner.map.get(normalized_domain) {
+                if *exp > now {
+                    return Some(bytes.clone());
+                }
+                inner.map.remove(normalized_domain);
+            }
+            None
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = normalized_domain;
+            None
+        }
+    }
+
+    /// Clears all cached ECH configurations.
+    pub fn clear(&self) {
+        let mut inner = self.inner.lock();
+        inner.map.clear();
+        inner.order.clear();
     }
 }

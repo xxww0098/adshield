@@ -73,7 +73,7 @@ def smooth_scallop_path(
     phase: float = -math.pi / 2.0,
     steps: int = 200,
 ) -> str:
-    """Mathematically smooth polar harmonic 10-lobe FlClash scalloped halo."""
+    """Mathematically smooth polar harmonic 10-lobe scalloped halo."""
     pts = []
     for i in range(steps):
         theta = (i / steps) * 2.0 * math.pi

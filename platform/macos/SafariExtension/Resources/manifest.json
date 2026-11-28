@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "AdShield Safari Assistant",
+  "version": "0.0.2",
+  "description": "Local isolated-world Safari Web Extension companion for AdShield.",
+  "permissions": [
+    "nativeMessaging",
+    "activeTab",
+    "tabs"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "AdShield Safari Assistant",
+    "default_popup": "popup.html"
+  }
+}

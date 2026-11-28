@@ -1,36 +1,54 @@
-//! GitHub subscription acceleration channel & mirror failover resolver.
+//! GitHub HTTPS subscription acceleration channel & mirror failover resolver.
 //!
-//! Many users cannot reach `raw.githubusercontent.com`, `github.com`, `gist.githubusercontent.com`,
-//! or `*.github.io` reliably over direct connections. This module rewrites public GitHub
+//! Many users cannot reach `raw.githubusercontent.com`, `github.com`, or `*.github.io` reliably
+//! over direct connections. This module rewrites **public, non-sensitive** HTTPS GitHub
 //! subscription URLs into an ordered failover list of live-verified CDN edges (jsDelivr Fastly /
 //! Gcore / Cloudflare / primary) and GitHub reverse proxies (`ghfast.top`, `gh-proxy.com`,
-//! `ghproxy.net`), with optional user-defined custom proxy prefixes and automatic direct fallback.
+//! `ghproxy.net`), with optional user-defined HTTPS custom proxy prefixes and automatic direct
+//! HTTPS fallback.
+//!
+//! Security & privacy guardrails:
+//! - Sensitive URLs (any URL containing query parameters `?`, path-embedded `token=`, `@`,
+//!   `gist.github*`, or non-HTTPS schemes) **always** bypass all third-party mirrors/CDNs
+//!   and connect over Direct HTTPS only.
+//! - User-supplied custom mirror prefixes strictly require `https://` and reject plaintext
+//!   `http://` or embedded credentials (`@`).
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Preferred routing strategy for GitHub-hosted filter list subscriptions.
+/// Preferred routing strategy for public GitHub-hosted filter list subscriptions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum GithubMirrorMode {
-    /// Automatically route GitHub subscriptions through multiple acceleration channels
-    /// (`ghfast.top` + jsDelivr multi-CDN edges + `gh-proxy.com` / `ghproxy.net`) with
-    /// transparent failover and direct GitHub fallback.
-    #[default]
-    Auto,
     /// Prefer jsDelivr multi-CDN edges (`fastly` -> `gcore` -> `testingcf` -> `cdn`),
-    /// then GitHub reverse proxies, then direct GitHub fallback.
+    /// then GitHub reverse proxies, then direct HTTPS fallback.
     JsDelivr,
     /// Prefer GitHub reverse proxies (`ghfast.top` -> `gh-proxy.com` -> `ghproxy.net`),
-    /// then jsDelivr CDNs, then direct GitHub fallback.
+    /// then jsDelivr CDNs, then direct HTTPS fallback.
     GhProxy,
-    /// Connect directly to the original GitHub URL without acceleration mirrors.
+    /// Route public GitHub URLs exclusively through the user's configured custom HTTPS mirror
+    /// prefix, falling back directly to HTTPS without public third-party mirrors.
+    Custom,
+    /// Connect directly to the original HTTPS URL without acceleration mirrors.
     Direct,
+    /// Automatically route public GitHub subscriptions through multiple acceleration channels
+    /// (`ghfast.top` + jsDelivr multi-CDN edges + `gh-proxy.com` / `ghproxy.net`) with
+    /// transparent failover and direct HTTPS fallback (default).
+    #[default]
+    #[serde(other)]
+    Auto,
 }
 
 impl GithubMirrorMode {
     /// All selectable modes in UI display order.
-    pub const ALL: [Self; 4] = [Self::Auto, Self::JsDelivr, Self::GhProxy, Self::Direct];
+    pub const ALL: [Self; 5] = [
+        Self::Auto,
+        Self::JsDelivr,
+        Self::GhProxy,
+        Self::Custom,
+        Self::Direct,
+    ];
 
     /// Stable English accessibility key for UI controls.
     #[must_use]
@@ -39,6 +57,7 @@ impl GithubMirrorMode {
             Self::Auto => "Auto",
             Self::JsDelivr => "jsDelivr",
             Self::GhProxy => "GHProxy",
+            Self::Custom => "Custom",
             Self::Direct => "Direct",
         }
     }
@@ -47,7 +66,7 @@ impl GithubMirrorMode {
 /// One candidate URL to attempt during subscription refresh.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchCandidate {
-    /// Concrete HTTP(S) URL to fetch.
+    /// Concrete HTTPS URL to fetch.
     pub url: String,
     /// Concise channel label (e.g. `"ghfast.top"`, `"fastly.jsdelivr.net"`, `"direct"`).
     pub channel: String,
@@ -70,22 +89,22 @@ const GHPROXY_MIRRORS: &[(&str, &str)] = &[
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParsedGithubUrl {
-    /// Normalized raw/download URL accepted by GitHub reverse proxies (`ghfast.top`, etc.).
+    /// Normalized raw/download HTTPS URL accepted by GitHub reverse proxies (`ghfast.top`, etc.).
     proxy_target_url: String,
     /// Optional jsDelivr `/gh/<owner>/<repo>@<ref>/<path>` relative path when backed by a git ref.
     jsdelivr_gh_path: Option<String>,
-    /// Original URL (preserved as final direct fallback).
+    /// Original URL (preserved as final direct HTTPS fallback).
     direct_url: String,
     /// Optional converted raw direct fallback when the user pasted a `github.com/.../blob/...` link.
     alt_direct_url: Option<String>,
 }
 
-/// Validates and normalizes an optional user-supplied custom GitHub mirror prefix
-/// (for example `https://ghfast.top/`, `https://my-proxy.example.com`, or
-/// `https://proxy.example.com/?url={url}`).
+/// Validates and normalizes an optional user-supplied custom GitHub HTTPS mirror prefix
+/// (for example `https://ghfast.top/`, `https://my-proxy.example.test`, or
+/// `https://proxy.example.test/?url={url}`).
 ///
-/// Returns `None` if empty or invalid (missing `http(s)://`, containing whitespace/control chars,
-/// or lacking a valid host).
+/// Strictly requires `https://` and rejects plaintext `http://`, embedded credentials (`@`),
+/// whitespace/control characters, or missing/invalid hostnames.
 #[must_use]
 pub fn normalize_custom_mirror_prefix(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
@@ -97,21 +116,21 @@ pub fn normalize_custom_mirror_prefix(raw: &str) -> Option<String> {
         return None;
     }
 
-    let after_scheme = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))?;
+    let after_scheme = trimmed.strip_prefix("https://")?;
     let authority = after_scheme
         .split(['/', '?', '#'])
         .next()
         .unwrap_or_default();
-    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = if host_port.starts_with('[') {
-        host_port
+    if authority.contains('@') {
+        return None;
+    }
+    let host = if authority.starts_with('[') {
+        authority
             .strip_prefix('[')
             .and_then(|s| s.split(']').next())
             .unwrap_or_default()
     } else {
-        host_port.split(':').next().unwrap_or_default()
+        authority.split(':').next().unwrap_or_default()
     };
     if host.is_empty() || (!host.contains('.') && !host.eq_ignore_ascii_case("localhost")) {
         return None;
@@ -124,9 +143,12 @@ pub fn normalize_custom_mirror_prefix(raw: &str) -> Option<String> {
     }
 }
 
-/// Returns `true` if `url` points to a public GitHub subscription host
-/// (`raw.githubusercontent.com`, `raw.github.com`, `github.com`, `gist.githubusercontent.com`,
-/// or `*.github.io`) that benefits from acceleration channels.
+/// Returns `true` if `url` points to a public, non-sensitive HTTPS GitHub subscription host
+/// (`raw.githubusercontent.com`, `raw.github.com`, `github.com`, or `*.github.io`) eligible for
+/// mirror or CDN acceleration.
+///
+/// Always returns `false` for URLs containing query parameters (`?`), userinfo (`@`),
+/// `gist.githubusercontent.com`, `gist.github.com`, or non-HTTPS schemes.
 #[must_use]
 pub fn is_github_subscription_url(url: &str) -> bool {
     parse_github_url(url).is_some()
@@ -134,12 +156,15 @@ pub fn is_github_subscription_url(url: &str) -> bool {
 
 /// Resolves an ordered failover list of [`FetchCandidate`] URLs for fetching a subscription.
 ///
-/// - Non-GitHub URLs (such as `https://anti-ad.net/adguard.txt` or `https://small.oisd.nl/...`)
-///   always return a single direct candidate unchanged.
-/// - Private GitHub raw URLs containing `?token=` are never routed through public mirrors.
-/// - When `mode == GithubMirrorMode::Direct`, only the direct URL is returned.
-/// - When `custom_mirror` is valid and `mode != Direct`, it is tried first before built-in
-///   acceleration channels.
+/// - Non-GitHub URLs always return a single direct candidate unchanged.
+/// - Sensitive URLs (any URL containing query parameters `?`, userinfo `@`, `gist.github.com`,
+///   `gist.githubusercontent.com`, or non-HTTPS schemes) **always** stay on Direct HTTPS only.
+/// - When `mode == GithubMirrorMode::Direct`, only direct HTTPS URL(s) are returned.
+/// - When `mode == GithubMirrorMode::Custom`, only a valid HTTPS `custom_mirror` (if provided)
+///   is tried before direct HTTPS fallback.
+/// - For `Auto`, `JsDelivr`, and `GhProxy`, a valid HTTPS `custom_mirror` (if configured) takes
+///   top priority, followed by built-in acceleration channels ordered by strategy, followed by
+///   direct HTTPS fallback.
 /// - All candidates are deduplicated while preserving priority order.
 #[must_use]
 pub fn resolve_subscription_fetch_urls(
@@ -171,7 +196,7 @@ pub fn resolve_subscription_fetch_urls(
 
     let mut out = Vec::with_capacity(10);
 
-    // 1. User-configured custom mirror prefix takes top priority when set.
+    // 1. User-configured custom HTTPS mirror prefix takes top priority when set.
     if let Some(prefix) = custom_mirror.and_then(normalize_custom_mirror_prefix) {
         let candidate_url = apply_custom_mirror(&prefix, &parsed.proxy_target_url);
         let label = extract_host_label(&prefix).unwrap_or_else(|| "custom-mirror".to_owned());
@@ -181,8 +206,8 @@ pub fn resolve_subscription_fetch_urls(
     // 2. Built-in acceleration channels ordered by selected strategy.
     match mode {
         GithubMirrorMode::Auto => {
-            // Interleave live-verified reverse proxies and enterprise jsDelivr CDN edges so
-            // outage of one provider family fails over immediately to the other.
+            // Interleave live-verified reverse proxies and jsDelivr CDN edges so outage of one
+            // provider family fails over immediately to the other.
             push_ghproxy(&mut out, GHPROXY_MIRRORS[0], &parsed.proxy_target_url);
             if let Some(gh_path) = &parsed.jsdelivr_gh_path {
                 push_jsdelivr(&mut out, JSDELIVR_HOSTS[0], gh_path);
@@ -215,10 +240,13 @@ pub fn resolve_subscription_fetch_urls(
                 }
             }
         }
+        GithubMirrorMode::Custom => {
+            // Exclusively uses the user-configured custom HTTPS mirror above + direct fallback.
+        }
         GithubMirrorMode::Direct => unreachable!(),
     }
 
-    // 3. Final direct fallback (works when GitHub is directly reachable or in local tests).
+    // 3. Final direct HTTPS fallback.
     if let Some(alt) = parsed.alt_direct_url {
         push_unique(&mut out, alt, "direct", false);
     }
@@ -228,8 +256,8 @@ pub fn resolve_subscription_fetch_urls(
 }
 
 /// Promotes candidates matching `preferred_channel` to the front of an accelerated candidate list
-/// (keeping direct fallback last) so subsequent lists in the same refresh batch immediately reuse
-/// a mirror that was just proven reachable on the user's network.
+/// (keeping direct fallback last) so subsequent lists in the same refresh batch reuse a channel
+/// that was just proven reachable on the user's network.
 pub fn prioritize_channel(candidates: &mut Vec<FetchCandidate>, preferred_channel: &str) {
     if let Some(pos) = candidates
         .iter()
@@ -305,8 +333,7 @@ impl SmartChannelRanker {
     }
 
     /// Reorders `candidates` in place using recorded channel health while preserving relative
-    /// priority among untested channels and keeping direct fallback after healthy/untested mirrors
-    /// (unless `custom_channel` is specified, which always stays first unless it failed).
+    /// priority among untested channels and keeping direct fallback after healthy/untested mirrors.
     ///
     /// Ranking tiers:
     /// 0. Healthy accelerated mirrors (ordered by lowest observed latency)
@@ -380,38 +407,44 @@ fn apply_custom_mirror(normalized_prefix: &str, target_url: &str) -> String {
 }
 
 fn extract_host_label(url: &str) -> Option<String> {
-    let after_scheme = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
+    let after_scheme = url.strip_prefix("https://")?;
     let authority = after_scheme.split(['/', '?', '#']).next()?;
     let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = host_port.split(':').next()?;
+    let host = if host_port.starts_with('[') {
+        host_port.strip_prefix('[')?.split(']').next()?
+    } else {
+        host_port.split(':').next()?
+    };
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 fn parse_github_url(raw: &str) -> Option<ParsedGithubUrl> {
     let trimmed = raw.trim();
-    let after_scheme = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))?;
+    // Only consider HTTPS URLs for mirror acceleration.
+    let after_scheme = trimmed.strip_prefix("https://")?;
 
-    // Never send URLs carrying private GitHub access tokens (`?token=...`) to third-party mirrors.
-    if let Some((_, query)) = after_scheme.split_once('?') {
-        let lower_q = query.to_ascii_lowercase();
-        if lower_q.starts_with("token=") || lower_q.contains("&token=") {
-            return None;
-        }
+    // Sensitive-URL bypass: never route URLs with ANY query parameters (`?`), path-embedded
+    // `token=` (case-insensitive), `@` (userinfo or path `@`), or `gist.github*` through
+    // third-party proxies, CDNs, or custom mirrors.
+    let without_fragment = after_scheme.split('#').next().unwrap_or(after_scheme);
+    if without_fragment.contains('?')
+        || without_fragment.contains('@')
+        || without_fragment.to_ascii_lowercase().contains("token=")
+    {
+        return None;
     }
 
-    let without_fragment = after_scheme.split('#').next().unwrap_or(after_scheme);
-    let (without_query, query_opt) = match without_fragment.split_once('?') {
-        Some((p, q)) => (p, Some(q)),
-        None => (without_fragment, None),
-    };
-    let (host_raw, path_raw) = without_query.split_once('/')?;
-    let host = host_raw.to_ascii_lowercase();
+    let (authority_raw, path_raw) = without_fragment.split_once('/')?;
+
+    let host = authority_raw.to_ascii_lowercase();
     let path = path_raw.trim_start_matches('/');
     if path.is_empty() {
+        return None;
+    }
+
+    // Sensitive-URL bypass: Gists (including `gist.github.com`, `gist.githubusercontent.com`,
+    // `gist.github.io`, etc.) always stay Direct HTTPS.
+    if host.starts_with("gist.github") {
         return None;
     }
 
@@ -419,19 +452,11 @@ fn parse_github_url(raw: &str) -> Option<ParsedGithubUrl> {
     if host == "raw.githubusercontent.com" || host == "raw.github.com" {
         let (owner, repo, git_ref, file_path) = parse_repo_ref_path(path)?;
         let canonical_raw = format!("https://raw.githubusercontent.com/{path}");
-        let jsdelivr_gh_path = query_opt
-            .is_none()
-            .then(|| format!("{owner}/{repo}@{git_ref}/{file_path}"));
-        let direct_url = trimmed.to_owned();
-        let proxy_target_url = if query_opt.is_some() {
-            direct_url.clone()
-        } else {
-            canonical_raw
-        };
+        let jsdelivr_gh_path = Some(format!("{owner}/{repo}@{git_ref}/{file_path}"));
         return Some(ParsedGithubUrl {
-            proxy_target_url,
+            proxy_target_url: canonical_raw,
             jsdelivr_gh_path,
-            direct_url,
+            direct_url: trimmed.to_owned(),
             alt_direct_url: None,
         });
     }
@@ -445,9 +470,7 @@ fn parse_github_url(raw: &str) -> Option<ParsedGithubUrl> {
             let rest = segments[3..].join("/");
             let (git_ref, file_path) = split_ref_and_file(&rest)?;
             let raw_url = format!("https://raw.githubusercontent.com/{owner}/{repo}/{rest}");
-            let jsdelivr_gh_path = query_opt
-                .is_none()
-                .then(|| format!("{owner}/{repo}@{git_ref}/{file_path}"));
+            let jsdelivr_gh_path = Some(format!("{owner}/{repo}@{git_ref}/{file_path}"));
             return Some(ParsedGithubUrl {
                 proxy_target_url: raw_url.clone(),
                 jsdelivr_gh_path,
@@ -467,17 +490,7 @@ fn parse_github_url(raw: &str) -> Option<ParsedGithubUrl> {
         return None;
     }
 
-    // Case 3: `gist.githubusercontent.com/<user>/<id>/raw/...`
-    if host == "gist.githubusercontent.com" {
-        return Some(ParsedGithubUrl {
-            proxy_target_url: trimmed.to_owned(),
-            jsdelivr_gh_path: None,
-            direct_url: trimmed.to_owned(),
-            alt_direct_url: None,
-        });
-    }
-
-    // Case 4: Project GitHub Pages `<owner>.github.io/<repo>/<file...>` (e.g. AdGuardSDNSFilter)
+    // Case 3: Project GitHub Pages `<owner>.github.io/<repo>/<file...>`
     if let Some(owner) = host.strip_suffix(".github.io")
         && !owner.is_empty()
         && !owner.contains('.')
@@ -489,9 +502,7 @@ fn parse_github_url(raw: &str) -> Option<ParsedGithubUrl> {
         }
         let raw_gh_pages =
             format!("https://raw.githubusercontent.com/{owner}/{repo}/gh-pages/{file_path}");
-        let jsdelivr_gh_path = query_opt
-            .is_none()
-            .then(|| format!("{owner}/{repo}@gh-pages/{file_path}"));
+        let jsdelivr_gh_path = Some(format!("{owner}/{repo}@gh-pages/{file_path}"));
         return Some(ParsedGithubUrl {
             proxy_target_url: raw_gh_pages,
             jsdelivr_gh_path,
@@ -532,153 +543,130 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolves_raw_github_urls_including_refs_heads_and_tags() {
-        let standard = "https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/AWAvenue-Ads-Rule.txt";
+    fn defaults_to_auto_and_migrates_unknown_serialized_modes() {
+        assert_eq!(GithubMirrorMode::default(), GithubMirrorMode::Auto);
+        let from_legacy: GithubMirrorMode = serde_json::from_str("\"LegacyProxy\"").unwrap();
+        assert_eq!(from_legacy, GithubMirrorMode::Auto);
+        assert_eq!(GithubMirrorMode::ALL.len(), 5);
+    }
+
+    #[test]
+    fn resolves_raw_github_urls_across_auto_jsdelivr_ghproxy_custom_and_direct() {
+        let standard = "https://raw.githubusercontent.com/example-org/privacy-rules/main/rules.txt";
         assert!(is_github_subscription_url(standard));
 
+        // Auto interleaves ghfast.top -> fastly.jsdelivr.net -> gh-proxy.com -> remaining jsDelivr -> ghproxy.net -> direct.
         let auto = resolve_subscription_fetch_urls(standard, GithubMirrorMode::Auto, None);
-        assert!(auto.len() >= 8);
+        assert_eq!(auto.len(), 8);
         assert_eq!(auto[0].channel, "ghfast.top");
         assert_eq!(auto[0].url, format!("https://ghfast.top/{standard}"));
         assert!(auto[0].is_accelerated);
         assert_eq!(auto[1].channel, "fastly.jsdelivr.net");
         assert_eq!(
             auto[1].url,
-            "https://fastly.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/AWAvenue-Ads-Rule.txt"
+            "https://fastly.jsdelivr.net/gh/example-org/privacy-rules@main/rules.txt"
         );
         assert_eq!(auto[2].channel, "gh-proxy.com");
+        assert_eq!(auto[6].channel, "ghproxy.net");
         assert_eq!(auto.last().unwrap().channel, "direct");
         assert_eq!(auto.last().unwrap().url, standard);
         assert!(!auto.last().unwrap().is_accelerated);
 
-        // `refs/heads/<branch>` and `refs/tags/<tag>` normalize cleanly for jsDelivr `@<ref>`
+        // JsDelivr prioritizes jsDelivr multi-CDN edges before GHProxy & direct.
+        let jsd = resolve_subscription_fetch_urls(standard, GithubMirrorMode::JsDelivr, None);
+        assert_eq!(jsd[0].channel, "fastly.jsdelivr.net");
+        assert_eq!(jsd[3].channel, "cdn.jsdelivr.net");
+        assert_eq!(jsd[4].channel, "ghfast.top");
+        assert_eq!(jsd.last().unwrap().channel, "direct");
+
+        // GhProxy prioritizes GHProxy reverse proxies before jsDelivr & direct.
+        let ghp = resolve_subscription_fetch_urls(standard, GithubMirrorMode::GhProxy, None);
+        assert_eq!(ghp[0].channel, "ghfast.top");
+        assert_eq!(ghp[1].channel, "gh-proxy.com");
+        assert_eq!(ghp[2].channel, "ghproxy.net");
+        assert_eq!(ghp[3].channel, "fastly.jsdelivr.net");
+        assert_eq!(ghp.last().unwrap().channel, "direct");
+
+        // Custom uses ONLY the custom HTTPS mirror + direct fallback.
+        let custom = resolve_subscription_fetch_urls(
+            standard,
+            GithubMirrorMode::Custom,
+            Some("https://my-worker.example.test/"),
+        );
+        assert_eq!(custom.len(), 2);
+        assert_eq!(custom[0].channel, "my-worker.example.test");
+        assert_eq!(
+            custom[0].url,
+            format!("https://my-worker.example.test/{standard}")
+        );
+        assert_eq!(custom[1].channel, "direct");
+
+        // Direct disables all acceleration mirrors.
+        let direct = resolve_subscription_fetch_urls(
+            standard,
+            GithubMirrorMode::Direct,
+            Some("https://mirror.example.test/"),
+        );
+        assert_eq!(direct.len(), 1);
+        assert_eq!(direct[0].channel, "direct");
+        assert_eq!(direct[0].url, standard);
+        assert!(!direct[0].is_accelerated);
+
+        // `refs/heads/<branch>` and `refs/tags/<tag>` normalize cleanly for jsDelivr `@<ref>`.
         let refs_heads =
-            "https://raw.githubusercontent.com/owner/repo/refs/heads/main/lists/video.txt";
+            "https://raw.githubusercontent.com/owner/repo/refs/heads/main/lists/privacy.txt";
         let resolved_heads =
             resolve_subscription_fetch_urls(refs_heads, GithubMirrorMode::JsDelivr, None);
         assert_eq!(
             resolved_heads[0].url,
-            "https://fastly.jsdelivr.net/gh/owner/repo@main/lists/video.txt"
-        );
-        assert!(
-            resolved_heads
-                .iter()
-                .any(|c| c.url == format!("https://ghfast.top/{refs_heads}"))
+            "https://fastly.jsdelivr.net/gh/owner/repo@main/lists/privacy.txt"
         );
 
-        let refs_tags = "https://raw.githubusercontent.com/owner/repo/refs/tags/v1.2.3/ads.txt";
+        let refs_tags = "https://raw.githubusercontent.com/owner/repo/refs/tags/v1.2.3/rules.txt";
         let resolved_tags =
             resolve_subscription_fetch_urls(refs_tags, GithubMirrorMode::JsDelivr, None);
         assert_eq!(
             resolved_tags[0].url,
-            "https://fastly.jsdelivr.net/gh/owner/repo@v1.2.3/ads.txt"
+            "https://fastly.jsdelivr.net/gh/owner/repo@v1.2.3/rules.txt"
         );
     }
 
     #[test]
-    fn resolves_github_pages_blob_releases_and_gist_urls() {
-        // GitHub Pages (`adguardteam.github.io`) maps to `@gh-pages` + keeps original fallback
-        let pages = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt";
+    fn resolves_github_pages_blob_and_releases_with_dedup_and_custom_priority() {
+        let pages = "https://example-org.github.io/privacy-lists/filters/core.txt";
         let pages_auto = resolve_subscription_fetch_urls(pages, GithubMirrorMode::Auto, None);
         assert_eq!(
             pages_auto[0].url,
-            "https://ghfast.top/https://raw.githubusercontent.com/adguardteam/AdGuardSDNSFilter/gh-pages/Filters/filter.txt"
+            "https://ghfast.top/https://raw.githubusercontent.com/example-org/privacy-lists/gh-pages/filters/core.txt"
         );
         assert_eq!(
             pages_auto[1].url,
-            "https://fastly.jsdelivr.net/gh/adguardteam/AdGuardSDNSFilter@gh-pages/Filters/filter.txt"
+            "https://fastly.jsdelivr.net/gh/example-org/privacy-lists@gh-pages/filters/core.txt"
         );
         assert_eq!(pages_auto.last().unwrap().url, pages);
 
-        // Pasted `github.com/.../blob/...` converts to raw + jsDelivr + raw direct fallback
-        let blob = "https://github.com/StevenBlack/hosts/blob/master/hosts";
-        let blob_auto = resolve_subscription_fetch_urls(blob, GithubMirrorMode::JsDelivr, None);
+        let blob = "https://github.com/example-org/hosts-list/blob/main/hosts.txt";
+        let blob_jsd = resolve_subscription_fetch_urls(blob, GithubMirrorMode::JsDelivr, None);
         assert_eq!(
-            blob_auto[0].url,
-            "https://fastly.jsdelivr.net/gh/StevenBlack/hosts@master/hosts"
+            blob_jsd[0].url,
+            "https://fastly.jsdelivr.net/gh/example-org/hosts-list@main/hosts.txt"
         );
-        assert!(blob_auto.iter().any(|c| {
-            c.url == "https://ghfast.top/https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
-        }));
-        assert!(blob_auto.iter().any(|c| {
+        assert!(blob_jsd.iter().any(|c| {
             !c.is_accelerated
-                && c.url == "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+                && c.url
+                    == "https://raw.githubusercontent.com/example-org/hosts-list/main/hosts.txt"
         }));
 
-        // Releases & Gists skip jsDelivr `/gh/` and use ghproxy + direct
-        let release = "https://github.com/org/repo/releases/latest/download/filter.txt";
-        let rel_res = resolve_subscription_fetch_urls(release, GithubMirrorMode::Auto, None);
-        assert_eq!(rel_res[0].url, format!("https://ghfast.top/{release}"));
-        assert!(!rel_res.iter().any(|c| c.url.contains("jsdelivr.net")));
-        assert_eq!(rel_res.last().unwrap().url, release);
+        // Releases use GHProxy mirrors + direct fallback (skipping jsDelivr `/gh/`).
+        let release = "https://github.com/example-org/repo/releases/latest/download/filter.txt";
+        let rel_auto = resolve_subscription_fetch_urls(release, GithubMirrorMode::Auto, None);
+        assert_eq!(rel_auto[0].channel, "ghfast.top");
+        assert_eq!(rel_auto[0].url, format!("https://ghfast.top/{release}"));
+        assert!(!rel_auto.iter().any(|c| c.channel.contains("jsdelivr")));
+        assert_eq!(rel_auto.last().unwrap().url, release);
 
-        let gist = "https://gist.githubusercontent.com/user/deadbeef/raw/custom.txt";
-        let gist_res = resolve_subscription_fetch_urls(gist, GithubMirrorMode::Auto, None);
-        assert_eq!(gist_res[0].url, format!("https://ghfast.top/{gist}"));
-        assert!(!gist_res.iter().any(|c| c.url.contains("jsdelivr.net")));
-    }
-
-    #[test]
-    fn preserves_non_github_urls_private_tokens_direct_mode_and_custom_mirrors() {
-        // Non-GitHub URLs are never rewritten
-        let anti_ad = "https://anti-ad.net/adguard.txt";
-        assert!(!is_github_subscription_url(anti_ad));
-        let non_gh = resolve_subscription_fetch_urls(
-            anti_ad,
-            GithubMirrorMode::Auto,
-            Some("https://my-mirror.example.com/"),
-        );
-        assert_eq!(non_gh.len(), 1);
-        assert_eq!(non_gh[0].url, anti_ad);
-        assert!(!non_gh[0].is_accelerated);
-
-        // Already-accelerated URLs are never double-wrapped
-        let already = "https://ghfast.top/https://raw.githubusercontent.com/a/b/main/c.txt";
-        assert!(!is_github_subscription_url(already));
-        assert_eq!(
-            resolve_subscription_fetch_urls(already, GithubMirrorMode::Auto, None).len(),
-            1
-        );
-
-        // Private GitHub token URLs must never leak tokens to third-party public mirrors
-        let private_url =
-            "https://raw.githubusercontent.com/org/private/main/list.txt?token=SECRET123";
-        let priv_res = resolve_subscription_fetch_urls(private_url, GithubMirrorMode::Auto, None);
-        assert_eq!(priv_res.len(), 1);
-        assert_eq!(priv_res[0].url, private_url);
-        assert!(!priv_res[0].is_accelerated);
-
-        // Direct mode disables all acceleration mirrors
-        let gh = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
-        let direct = resolve_subscription_fetch_urls(
-            gh,
-            GithubMirrorMode::Direct,
-            Some("https://my-mirror.example.com/"),
-        );
-        assert_eq!(direct.len(), 1);
-        assert_eq!(direct[0].url, gh);
-        assert!(!direct[0].is_accelerated);
-
-        // Custom mirror prefix (both slash-prefix and `{url}` template) takes top priority & dedups
-        let custom = resolve_subscription_fetch_urls(
-            gh,
-            GithubMirrorMode::Auto,
-            Some("https://my-worker.example.dev/"),
-        );
-        assert_eq!(custom[0].channel, "my-worker.example.dev");
-        assert_eq!(custom[0].url, format!("https://my-worker.example.dev/{gh}"));
-
-        let templated = resolve_subscription_fetch_urls(
-            gh,
-            GithubMirrorMode::Auto,
-            Some("https://proxy.example.dev/fetch?u={url}"),
-        );
-        assert_eq!(
-            templated[0].url,
-            format!("https://proxy.example.dev/fetch?u={gh}")
-        );
-
-        // Setting custom mirror equal to a built-in mirror deduplicates cleanly
+        // Custom mirror equal to a built-in mirror deduplicates cleanly.
+        let gh = "https://raw.githubusercontent.com/example-org/repo/main/list.txt";
         let dedup = resolve_subscription_fetch_urls(
             gh,
             GithubMirrorMode::Auto,
@@ -689,8 +677,76 @@ mod tests {
             .filter(|c| c.url == format!("https://ghfast.top/{gh}"))
             .count();
         assert_eq!(ghfast_count, 1);
+    }
 
-        // `prioritize_channel` moves a proven mirror to slot 0
+    #[test]
+    fn sensitive_urls_non_github_urls_and_http_mirrors_always_stay_direct() {
+        // Non-GitHub URLs are never rewritten.
+        let external = "https://lists.example.test/privacy.txt";
+        assert!(!is_github_subscription_url(external));
+        let non_gh = resolve_subscription_fetch_urls(
+            external,
+            GithubMirrorMode::Auto,
+            Some("https://mirror.example.test/"),
+        );
+        assert_eq!(non_gh.len(), 1);
+        assert_eq!(non_gh[0].url, external);
+        assert!(!non_gh[0].is_accelerated);
+
+        // Any URL with query params (`?`), path-embedded `token=`, `@` (userinfo or path),
+        // or `gist.github*` MUST stay Direct HTTPS regardless of mirror mode or custom mirror!
+        let sensitive_urls = [
+            "https://raw.githubusercontent.com/org/private/main/list.txt?token=SECRET123",
+            "https://raw.githubusercontent.com/org/repo/main/list.txt?v=2",
+            "https://raw.githubusercontent.com/org/repo/main/token=SECRET123/list.txt",
+            "https://raw.githubusercontent.com/org/repo/main/TOKEN=SECRET123/list.txt",
+            "https://user:pass@raw.githubusercontent.com/org/repo/main/list.txt",
+            "https://token@github.com/org/repo/raw/main/list.txt",
+            "https://raw.githubusercontent.com/org/repo/ref@foo/list.txt",
+            "https://gist.githubusercontent.com/user/deadbeef/raw/custom.txt",
+            "https://gist.github.com/user/deadbeef/raw/custom.txt",
+            "https://gist.github.io/repo/list.txt",
+            "http://raw.githubusercontent.com/org/repo/main/list.txt",
+        ];
+        for url in sensitive_urls {
+            assert!(
+                !is_github_subscription_url(url),
+                "sensitive URL must bypass acceleration: {url}"
+            );
+            for mode in GithubMirrorMode::ALL {
+                let res = resolve_subscription_fetch_urls(
+                    url,
+                    mode,
+                    Some("https://mirror.example.test/"),
+                );
+                assert_eq!(res.len(), 1, "sensitive URL leaked to mirror: {url}");
+                assert_eq!(res[0].channel, "direct");
+                assert_eq!(res[0].url, url);
+                assert!(!res[0].is_accelerated);
+            }
+        }
+
+        // Templated HTTPS custom mirror works; plaintext `http://` custom mirror is rejected.
+        let gh = "https://raw.githubusercontent.com/example-org/repo/main/list.txt";
+        let templated = resolve_subscription_fetch_urls(
+            gh,
+            GithubMirrorMode::Auto,
+            Some("https://proxy.example.test/fetch?u={url}"),
+        );
+        assert_eq!(
+            templated[0].url,
+            format!("https://proxy.example.test/fetch?u={gh}")
+        );
+
+        let insecure_custom = resolve_subscription_fetch_urls(
+            gh,
+            GithubMirrorMode::Custom,
+            Some("http://insecure-mirror.example.test/"),
+        );
+        assert_eq!(insecure_custom.len(), 1);
+        assert_eq!(insecure_custom[0].channel, "direct");
+
+        // `prioritize_channel` moves a proven mirror to slot 0.
         let mut prioritized = resolve_subscription_fetch_urls(gh, GithubMirrorMode::Auto, None);
         prioritize_channel(&mut prioritized, "gcore.jsdelivr.net");
         assert_eq!(prioritized[0].channel, "gcore.jsdelivr.net");
@@ -698,13 +754,11 @@ mod tests {
 
     #[test]
     fn smart_channel_ranker_promotes_fastest_healthy_and_demotes_failures() {
-        let gh = "https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/AWAvenue-Ads-Rule.txt";
+        let gh = "https://raw.githubusercontent.com/example-org/privacy-rules/main/rules.txt";
         let mut ranker = SmartChannelRanker::new();
         assert!(!ranker.has_healthy_accelerated());
         assert_eq!(ranker.best_healthy_channel(), None);
 
-        // Simulate primary mirror (`ghfast.top`) failing while `gcore.jsdelivr.net` (220ms) and
-        // `fastly.jsdelivr.net` (480ms) both succeed.
         ranker.record_failure("ghfast.top");
         ranker.record_success("fastly.jsdelivr.net", 480);
         ranker.record_success("gcore.jsdelivr.net", 220);
@@ -715,8 +769,6 @@ mod tests {
         let mut candidates = resolve_subscription_fetch_urls(gh, GithubMirrorMode::Auto, None);
         ranker.rank_candidates(&mut candidates);
 
-        // Fastest healthy accelerated mirror goes first, second healthy mirror second,
-        // failed `ghfast.top` demoted after untested mirrors & direct!
         assert_eq!(candidates[0].channel, "gcore.jsdelivr.net");
         assert_eq!(candidates[1].channel, "fastly.jsdelivr.net");
         let direct_pos = candidates
@@ -729,10 +781,9 @@ mod tests {
             .unwrap();
         assert!(
             failed_pos > direct_pos,
-            "failed mirror must be demoted behind untested mirrors and direct fallback"
+            "failed channel must be demoted behind untested mirrors and direct fallback"
         );
 
-        // If `ghfast.top` later recovers with low latency, it is immediately re-promoted
         ranker.record_success("ghfast.top", 90);
         assert_eq!(ranker.best_healthy_channel(), Some("ghfast.top"));
         let mut recovered = resolve_subscription_fetch_urls(gh, GithubMirrorMode::Auto, None);
@@ -741,7 +792,7 @@ mod tests {
     }
 
     #[test]
-    fn validates_custom_mirror_prefixes() {
+    fn validates_custom_mirror_prefixes_strictly_https() {
         assert_eq!(
             normalize_custom_mirror_prefix("  https://ghfast.top/  "),
             Some("https://ghfast.top".to_owned())
@@ -749,6 +800,14 @@ mod tests {
         assert_eq!(
             normalize_custom_mirror_prefix("https://my.proxy.test/gh/?url={url}"),
             Some("https://my.proxy.test/gh/?url={url}".to_owned())
+        );
+        assert_eq!(
+            normalize_custom_mirror_prefix("http://mirror.example.test/"),
+            None
+        );
+        assert_eq!(
+            normalize_custom_mirror_prefix("https://user:pass@mirror.example.test/"),
+            None
         );
         assert_eq!(normalize_custom_mirror_prefix(""), None);
         assert_eq!(normalize_custom_mirror_prefix("ghfast.top"), None);

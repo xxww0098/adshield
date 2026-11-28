@@ -1,0 +1,44 @@
+[package]
+name = "adshield-proxy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Two-pass Peel->Filter->Wrap proxy pipeline, ProxyPeelStage, AntiDpiWriter, in-process DoH interception, 10-stage streaming HTTP/HTML/CSS/Scriptlet filters, LocalAPI, and dynamic NE rule calculator"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+ech-aws-lc = ["adshield-tls/ech-aws-lc"]
+
+[dependencies]
+adshield-dns = { path = "../adshield-dns", features = ["full-http"] }
+adshield-filter = { path = "../adshield-filter", features = ["full-http"] }
+adshield-proto.workspace = true
+adshield-tls.workspace = true
+argon2 = "0.5"
+base64 = "0.22"
+brotli = { version = "7", default-features = false, features = ["std"] }
+bytes = "1"
+flate2 = "1"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "http2", "client", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1", "http2", "server-auto"] }
+ipnet.workspace = true
+lol_html = "2"
+parking_lot.workspace = true
+regex.workspace = true
+ring = "0.17"
+rustc-hash.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+socket2 = "0.5"
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tracing.workspace = true
+webpki-roots.workspace = true
+zstd = "0.14"

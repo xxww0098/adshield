@@ -1,9 +1,14 @@
-//! End-to-end DNS filtering resolver integrating [`FilterEngine`], [`DnsCache`],
-//! CNAME uncloaking, [`UpstreamTransport`], TUN packet handling, and [`QueryLogStore`].
+//! End-to-end DNS filtering resolver integrating [`FilterEngine`], [`DnsCache`] (positive,
+//! RFC 2308 negative, and optimistic stale-while-revalidate), [`EchConfigCache`], SVCB/HTTPS
+//! parameter rewriting, CNAME uncloaking, `$dnsrewrite`, `$network` IP rules, Sequoia Private
+//! Relay workaround, editable fallback domains, and [`UpstreamTransport`].
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,34 +41,88 @@ impl Stopwatch {
     }
 }
 
-use adshield_filter::{BlockReason, Decision, DnsRecordType, FilterEngine, normalize_domain};
+use adshield_filter::{
+    BlockReason, Decision, DnsRecordType, FilterEngine, domain_matches_suffix, normalize_domain,
+    wildcard_matches,
+};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::{
-    cache::{CacheStats, DnsCache},
+    cache::{CacheLookup, CacheStats, DnsCache, EchConfigCache},
     error::DnsError,
     log_store::{DomainHitCount, QueryLogEntry, QueryLogStore, QueryOutcome, TrafficStats},
     packet::{DNS_PORT, build_tun_udp_reply, parse_tun_udp_packet},
+    svcb::rewrite_svcb_https_response,
     upstream::{NetworkUpstream, UPSTREAM_PRESETS, UpstreamTransport},
     wire::{
-        BlockMode, DNS_HEADER_LEN, parse_message, rewrite_transaction_id,
-        synthesize_blocked_response,
+        BlockMode, DEFAULT_BLOCKED_ANSWER_TTL_SECS, DNS_HEADER_LEN, DnsRewriteAction,
+        ensure_edns0_do_bit, parse_message, rewrite_transaction_id,
+        synthesize_blocked_response_with_ttl, synthesize_dnsrewrite_response,
     },
 };
 
+const fn default_true() -> bool {
+    true
+}
+
+const fn default_blocked_ttl() -> u32 {
+    DEFAULT_BLOCKED_ANSWER_TTL_SECS
+}
+
+/// Active `$dnsrewrite` rule registered with [`DnsResolver`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DnsRewriteRule {
+    /// Normalized domain suffix matched by this rewrite rule.
+    pub domain_suffix: String,
+    /// Optional record type filter (`None` applies to any QTYPE).
+    pub record_type: Option<DnsRecordType>,
+    /// Synthesis action returned to the client.
+    pub action: DnsRewriteAction,
+    /// Originating list ID for logging.
+    pub list_id: String,
+    /// Original rule text for logging.
+    pub raw: String,
+}
+
 /// Runtime settings controlling [`DnsResolver`] behavior.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ResolverConfig {
     /// Master switch: when `false`, all queries pass through unblocked.
     pub protection_enabled: bool,
-    /// Wire-format synthesis policy for blocked domains.
+    /// Wire-format synthesis policy for blocked Adblock-syntax domains.
     pub block_mode: BlockMode,
-    /// Inspect DNS answer CNAME chains for disguised trackers.
+    /// Optional separate synthesis policy for `/etc/hosts` blocked domains (`None` = inherit `block_mode`).
+    pub hosts_block_mode: Option<BlockMode>,
+    /// TTL (seconds) stamped onto synthesized blocked answers.
+    #[serde(default = "default_blocked_ttl")]
+    pub blocked_response_ttl_secs: u32,
+    /// Inspect DNS answer CNAME/HTTPS/SVCB chains for disguised trackers.
     pub cname_uncloaking: bool,
     /// Cache upstream DNS answers respecting TTL bounds.
     pub cache_enabled: bool,
+    /// Cache RFC 2308 negative answers (`NXDOMAIN` and `NODATA`).
+    #[serde(default = "default_true")]
+    pub negative_cache_enabled: bool,
+    /// Serve slightly expired positive cache entries immediately while refreshing in background.
+    pub optimistic_cache: bool,
+    /// Strip SvcParam `ech` (key 5) from HTTPS DNS answers toward local clients.
+    pub strip_ech_param: bool,
+    /// Strip `"h3"` / `"h3-*"` from HTTPS ALPN SvcParam when HTTP/3 MITM is disabled.
+    pub strip_h3_alpn: bool,
+    /// Return empty NOERROR NODATA for all `AAAA` queries.
+    pub block_ipv6: bool,
+    /// Stamp EDNS0 `DO` (DNSSEC OK) bit onto outgoing upstream queries.
+    pub enable_dnssec_ok: bool,
+    /// Return `NXDOMAIN`+SOA for Apple Private Relay canary domains (`mask.icloud.com`, `mask-h2.icloud.com`).
+    pub sequoia_private_relay_workaround: bool,
+    /// User-editable local/router/VoWiFi domains routed directly to fallback upstream without filtering.
+    pub fallback_domains: Vec<String>,
+    /// Retain recent queried domains and per-domain blocked counters in memory.
+    #[serde(default = "default_true")]
+    pub query_logging_enabled: bool,
     /// Display label for the active upstream resolver.
     pub upstream_label: String,
 }
@@ -73,8 +132,19 @@ impl Default for ResolverConfig {
         Self {
             protection_enabled: true,
             block_mode: BlockMode::NullIp,
+            hosts_block_mode: None,
+            blocked_response_ttl_secs: DEFAULT_BLOCKED_ANSWER_TTL_SECS,
             cname_uncloaking: true,
             cache_enabled: true,
+            negative_cache_enabled: true,
+            optimistic_cache: false,
+            strip_ech_param: false,
+            strip_h3_alpn: false,
+            block_ipv6: false,
+            enable_dnssec_ok: false,
+            sequoia_private_relay_workaround: false,
+            fallback_domains: Vec::new(),
+            query_logging_enabled: true,
             upstream_label: UPSTREAM_PRESETS[0].name.to_owned(),
         }
     }
@@ -118,13 +188,18 @@ pub struct ProxyVerdict {
 }
 
 /// Central thread-safe DNS filtering resolver shared by the NSH UI, desktop proxies,
-/// Android `VpnService`, and iOS `NEPacketTunnelProvider`.
+/// macOS NetworkExtension SysExt, Android `VpnService`, and iOS `NEPacketTunnelProvider`.
 #[derive(Debug)]
 pub struct DnsResolver {
     engine: RwLock<Arc<FilterEngine>>,
+    #[cfg(feature = "full-http")]
+    network_rules: RwLock<Option<Arc<adshield_filter::NetworkRuleEngine>>>,
+    dns_rewrites: RwLock<Vec<DnsRewriteRule>>,
     upstream: RwLock<Arc<dyn UpstreamTransport>>,
+    fallback_upstream: RwLock<Option<Arc<dyn UpstreamTransport>>>,
     config: RwLock<ResolverConfig>,
-    cache: DnsCache,
+    cache: Arc<DnsCache>,
+    ech_cache: EchConfigCache,
     logs: QueryLogStore,
     query_seq: AtomicU64,
     query_events_tx: watch::Sender<u64>,
@@ -141,16 +216,21 @@ impl DnsResolver {
         let (query_events_tx, _) = watch::channel(0);
         Self {
             engine: RwLock::new(engine),
+            #[cfg(feature = "full-http")]
+            network_rules: RwLock::new(None),
+            dns_rewrites: RwLock::new(Vec::new()),
             upstream: RwLock::new(upstream),
+            fallback_upstream: RwLock::new(None),
             config: RwLock::new(config),
-            cache: DnsCache::default(),
+            cache: Arc::new(DnsCache::default()),
+            ech_cache: EchConfigCache::default(),
             logs: QueryLogStore::default(),
             query_seq: AtomicU64::new(0),
             query_events_tx,
         }
     }
 
-    /// Subscribes to live notifications whenever a DNS query is recorded (e.g. via [`crate::LocalDnsServer`]).
+    /// Subscribes to live notifications whenever a DNS query is recorded.
     #[must_use]
     pub fn subscribe_query_events(&self) -> watch::Receiver<u64> {
         self.query_events_tx.subscribe()
@@ -159,6 +239,52 @@ impl DnsResolver {
     fn notify_query_recorded(&self) {
         let next = self.query_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let _ = self.query_events_tx.send(next);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_query(
+        &self,
+        logging_enabled: bool,
+        domain: String,
+        record_type: DnsRecordType,
+        outcome: QueryOutcome,
+        matched_rule: Option<String>,
+        list_id: Option<String>,
+        cname_target: Option<String>,
+        latency_us: u64,
+        cached: bool,
+        upstream_label: String,
+    ) -> QueryLogEntry {
+        let entry = if logging_enabled {
+            self.logs.record(
+                domain,
+                record_type,
+                outcome,
+                matched_rule,
+                list_id,
+                cname_target,
+                latency_us,
+                cached,
+                upstream_label,
+            )
+        } else {
+            self.logs.record_stats_only(outcome, cached);
+            QueryLogEntry {
+                id: 0,
+                timestamp_ms: 0,
+                domain,
+                record_type,
+                outcome,
+                matched_rule,
+                list_id,
+                cname_target,
+                latency_us,
+                cached,
+                upstream_label,
+            }
+        };
+        self.notify_query_recorded();
+        entry
     }
 
     /// Creates a [`DnsResolver`] configured with the default Cloudflare DoH upstream.
@@ -174,10 +300,35 @@ impl DnsResolver {
         self.cache.clear();
     }
 
+    /// Attaches an optional compiled `$network` IP/CIDR rule matcher for public IP literal filtering.
+    #[cfg(feature = "full-http")]
+    pub fn set_network_rules(&self, rules: Option<Arc<adshield_filter::NetworkRuleEngine>>) {
+        *self.network_rules.write() = rules;
+    }
+
+    /// Replaces active `$dnsrewrite` rules and flushes stale cache entries.
+    pub fn set_dns_rewrites(&self, rules: Vec<DnsRewriteRule>) {
+        *self.dns_rewrites.write() = rules;
+        self.cache.clear();
+    }
+
+    /// Configures a dedicated fallback upstream for `fallback_domains` and upstream failures.
+    pub fn set_fallback_upstream(&self, fallback: Option<Arc<dyn UpstreamTransport>>) {
+        *self.fallback_upstream.write() = fallback;
+    }
+
     /// Returns a cloned [`Arc`] snapshot of the active [`FilterEngine`].
     #[must_use]
     pub fn engine(&self) -> Arc<FilterEngine> {
         Arc::clone(&self.engine.read())
+    }
+
+    /// Returns the most recently cached real `ECHConfigList` bytes extracted from Type 65 HTTPS
+    /// responses for `domain` (for in-process dual-leg ECH in `adshield-tls`).
+    #[must_use]
+    pub fn cached_ech_config(&self, domain: &str) -> Option<Vec<u8>> {
+        let norm = normalize_domain(domain)?;
+        self.ech_cache.get(&norm)
     }
 
     /// Atomically replaces the active upstream transport and clears the cache.
@@ -188,17 +339,32 @@ impl DnsResolver {
     }
 
     /// Updates resolver configuration in place, flushing stale cached entries whenever
-    /// filtering security policies (`protection_enabled`, `cname_uncloaking`, `block_mode`) change.
+    /// filtering or protocol rewriting policies change.
     pub fn update_config(&self, mutate: impl FnOnce(&mut ResolverConfig)) {
         let should_flush = {
             let mut cfg = self.config.write();
-            let prev_protection = cfg.protection_enabled;
-            let prev_cname = cfg.cname_uncloaking;
-            let prev_block_mode = cfg.block_mode;
+            let prev = (
+                cfg.protection_enabled,
+                cfg.cname_uncloaking,
+                cfg.block_mode,
+                cfg.hosts_block_mode,
+                cfg.strip_ech_param,
+                cfg.strip_h3_alpn,
+                cfg.block_ipv6,
+                cfg.sequoia_private_relay_workaround,
+            );
             mutate(&mut cfg);
-            cfg.protection_enabled != prev_protection
-                || cfg.cname_uncloaking != prev_cname
-                || cfg.block_mode != prev_block_mode
+            let next = (
+                cfg.protection_enabled,
+                cfg.cname_uncloaking,
+                cfg.block_mode,
+                cfg.hosts_block_mode,
+                cfg.strip_ech_param,
+                cfg.strip_h3_alpn,
+                cfg.block_ipv6,
+                cfg.sequoia_private_relay_workaround,
+            );
+            prev != next
         };
         if should_flush {
             self.cache.clear();
@@ -216,9 +382,10 @@ impl DnsResolver {
         self.cache.prune_expired()
     }
 
-    /// Clears the DNS cache.
+    /// Clears both the DNS cache and the ECH configuration cache.
     pub fn clear_cache(&self) {
         self.cache.clear();
+        self.ech_cache.clear();
     }
 
     /// Returns DNS cache statistics.
@@ -233,8 +400,7 @@ impl DnsResolver {
         self.logs.recent(limit)
     }
 
-    /// Checks the newest `window` log entries in place (without cloning entries) for an upstream
-    /// error burst newer than `last_seen_id`.
+    /// Checks the newest `window` log entries in place for an upstream error burst.
     #[must_use]
     pub fn check_error_burst_since(
         &self,
@@ -263,10 +429,7 @@ impl DnsResolver {
         self.logs.clear();
     }
 
-    /// Evaluates a domain locally against the active [`FilterEngine`], records the result
-    /// in the query log, and returns a [`DomainInspection`] summary.
-    ///
-    /// Useful for instant offline rule diagnostics inside the mobile app UI.
+    /// Evaluates a domain locally against the active [`FilterEngine`].
     ///
     /// # Errors
     ///
@@ -300,7 +463,8 @@ impl DnsResolver {
         };
 
         let latency_us = started.elapsed_us();
-        self.logs.record(
+        self.record_query(
+            cfg.query_logging_enabled,
             normalized.clone(),
             record_type,
             outcome,
@@ -315,7 +479,6 @@ impl DnsResolver {
                 cfg.upstream_label
             },
         );
-        self.notify_query_recorded();
 
         Ok(DomainInspection {
             domain: normalized,
@@ -328,14 +491,24 @@ impl DnsResolver {
     }
 
     /// Evaluates an HTTP / HTTPS `CONNECT` / SOCKS5 proxy connection target against the live
-    /// [`FilterEngine`], records the result into the query log, and notifies live UI subscribers.
-    ///
-    /// Loopback and private LAN hosts are always permitted without blocking so local dev servers
-    /// and router consoles never break.
+    /// [`FilterEngine`] (and compiled `$network` IP/CIDR rules when `full-http` is enabled).
     #[must_use]
     pub fn evaluate_proxy_target(
         &self,
         host: &str,
+        full_url: Option<&str>,
+        record_type: DnsRecordType,
+        upstream_route_label: &str,
+    ) -> ProxyVerdict {
+        self.evaluate_proxy_target_with_port(host, 443, full_url, record_type, upstream_route_label)
+    }
+
+    /// Evaluates a proxy target `(host, port)` against URL rules, `$network` IP rules, and domain rules.
+    #[must_use]
+    pub fn evaluate_proxy_target_with_port(
+        &self,
+        host: &str,
+        port: u16,
         full_url: Option<&str>,
         record_type: DnsRecordType,
         upstream_route_label: &str,
@@ -352,7 +525,8 @@ impl DnsResolver {
             };
         }
 
-        let display_domain = normalize_domain(trimmed).unwrap_or_else(|| trimmed.to_ascii_lowercase());
+        let display_domain =
+            normalize_domain(trimmed).unwrap_or_else(|| trimmed.to_ascii_lowercase());
         let engine = self.engine();
 
         let (outcome, matched_rule, list_id) = if !cfg.protection_enabled {
@@ -372,27 +546,43 @@ impl DnsResolver {
                     matched_rule.map(|r| r.list_id),
                 ),
             }
-        } else if trimmed.parse::<std::net::IpAddr>().is_ok() {
-            // Raw public IP literals (no hostname) pass through cleanly.
-            (QueryOutcome::Allowed, None, None)
-        } else {
-            match engine.evaluate(&display_domain, record_type) {
-                Decision::Blocked { matched_rule } => (
-                    QueryOutcome::Blocked,
-                    Some(matched_rule.raw),
-                    Some(matched_rule.list_id),
-                ),
-                Decision::Allowed { matched_rule } => (
-                    QueryOutcome::Allowed,
-                    matched_rule.as_ref().map(|r| r.raw.clone()),
-                    matched_rule.map(|r| r.list_id),
-                ),
+        } else if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+            // Check compiled `$network` IP/CIDR rules first (Phase 2 fix for public IP literals),
+            // then fall back to exact/domain IP rules (e.g. `||1.2.3.4^`) in FilterEngine.
+            #[cfg(feature = "full-http")]
+            let net_verdict = self
+                .network_rules
+                .read()
+                .as_ref()
+                .map(|nr| nr.evaluate(ip, port, None));
+            #[cfg(not(feature = "full-http"))]
+            let _ = (ip, port);
+
+            #[cfg(feature = "full-http")]
+            if let Some(adshield_filter::NetworkDecision::Blocked { raw, list_id, .. }) =
+                net_verdict
+            {
+                (QueryOutcome::Blocked, Some(raw), Some(list_id))
+            } else if let Some(adshield_filter::NetworkDecision::Allowed { raw, list_id, .. }) =
+                net_verdict
+            {
+                (QueryOutcome::Allowed, Some(raw), Some(list_id))
+            } else {
+                evaluate_engine_domain(&engine, &display_domain, record_type)
             }
+
+            #[cfg(not(feature = "full-http"))]
+            {
+                evaluate_engine_domain(&engine, &display_domain, record_type)
+            }
+        } else {
+            evaluate_engine_domain(&engine, &display_domain, record_type)
         };
 
         let latency_us = started.elapsed_us();
         let blocked = outcome.is_blocked();
-        self.logs.record(
+        self.record_query(
+            cfg.query_logging_enabled,
             display_domain,
             record_type,
             outcome,
@@ -407,7 +597,6 @@ impl DnsResolver {
                 upstream_route_label.to_owned()
             },
         );
-        self.notify_query_recorded();
 
         ProxyVerdict {
             blocked,
@@ -417,12 +606,26 @@ impl DnsResolver {
     }
 
     /// Resolves a wire-format DNS query through filtering, caching, upstream forwarding,
-    /// and optional CNAME cloaking inspection.
+    /// SVCB/HTTPS rewriting, and CNAME cloaking inspection.
     ///
     /// # Errors
     ///
     /// Returns [`DnsError`] if the incoming wire query is malformed or upstream resolution fails.
     pub async fn resolve_wire(&self, query_wire: &[u8]) -> Result<ResolvedPacket, DnsError> {
+        self.resolve_wire_with_origin(query_wire, None).await
+    }
+
+    /// Resolves a wire-format DNS query with an optional original destination socket address
+    /// (for zero-loopback in-process dispatch inside macOS NetworkExtension SysExt).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DnsError`] if the incoming wire query is malformed or upstream resolution fails.
+    pub async fn resolve_wire_with_origin(
+        &self,
+        query_wire: &[u8],
+        original_dst: Option<SocketAddr>,
+    ) -> Result<ResolvedPacket, DnsError> {
         let started = Stopwatch::start();
         let parsed = parse_message(query_wire)?;
         if parsed.header.is_response() {
@@ -436,15 +639,130 @@ impl DnsResolver {
         let cfg = self.config();
         let engine = self.engine();
 
-        // 1. Pre-resolution domain filtering (preserve any explicit allowlist match for logging).
+        // 0. Fallback domains (local / router / VoWiFi compatibility list): bypass blocklists
+        //    and route directly to fallback upstream (or main upstream when no separate fallback is set).
+        if matches_fallback_domain(&question.name, &cfg.fallback_domains) {
+            let up = self
+                .fallback_upstream
+                .read()
+                .clone()
+                .unwrap_or_else(|| Arc::clone(&self.upstream.read()));
+            let mut resp = up.exchange_with_origin(query_wire, original_dst).await?;
+            if resp.len() < DNS_HEADER_LEN || (resp[2] & 0x80) == 0 {
+                return Err(DnsError::MalformedPacket(
+                    "fallback upstream returned invalid DNS packet",
+                ));
+            }
+            rewrite_transaction_id(&mut resp, parsed.header.id)?;
+            let latency_us = started.elapsed_us();
+            let entry = self.record_query(
+                cfg.query_logging_enabled,
+                question.name,
+                question.record_type,
+                QueryOutcome::Allowed,
+                None,
+                None,
+                None,
+                latency_us,
+                false,
+                "Fallback DNS".to_owned(),
+            );
+            return Ok(ResolvedPacket { wire: resp, entry });
+        }
+
+        // 1a. macOS Sequoia iCloud Private Relay canary workaround: return NXDOMAIN+SOA so Safari
+        //     gracefully falls back instead of stalling on 0.0.0.0.
+        if cfg.protection_enabled
+            && cfg.sequoia_private_relay_workaround
+            && is_private_relay_canary(&question.name)
+        {
+            let wire = synthesize_blocked_response_with_ttl(
+                query_wire,
+                BlockMode::NxDomain,
+                cfg.blocked_response_ttl_secs,
+            )?;
+            let latency_us = started.elapsed_us();
+            let entry = self.record_query(
+                cfg.query_logging_enabled,
+                question.name,
+                question.record_type,
+                QueryOutcome::Blocked,
+                Some("||mask.icloud.com^$nxdomain".to_owned()),
+                Some("sequoia-private-relay".to_owned()),
+                None,
+                latency_us,
+                false,
+                "Local Shield".to_owned(),
+            );
+            return Ok(ResolvedPacket { wire, entry });
+        }
+
+        // 1b. Optional IPv6 (`AAAA`) blocking: return empty NOERROR NODATA immediately.
+        if cfg.protection_enabled
+            && cfg.block_ipv6
+            && question.record_type == DnsRecordType::Aaaa
+        {
+            let wire = synthesize_dnsrewrite_response(
+                query_wire,
+                &DnsRewriteAction::Rcode(0),
+                cfg.blocked_response_ttl_secs,
+            )?;
+            let latency_us = started.elapsed_us();
+            let entry = self.record_query(
+                cfg.query_logging_enabled,
+                question.name,
+                question.record_type,
+                QueryOutcome::Blocked,
+                Some("block-ipv6".to_owned()),
+                Some("dns-policy".to_owned()),
+                None,
+                latency_us,
+                false,
+                "Local Shield".to_owned(),
+            );
+            return Ok(ResolvedPacket { wire, entry });
+        }
+
+        // 1c. `$dnsrewrite` rule match.
+        if cfg.protection_enabled
+            && let Some(rw) = self.match_dns_rewrite(&question.name, question.record_type)
+        {
+            let wire = synthesize_dnsrewrite_response(
+                query_wire,
+                &rw.action,
+                cfg.blocked_response_ttl_secs,
+            )?;
+            let latency_us = started.elapsed_us();
+            let entry = self.record_query(
+                cfg.query_logging_enabled,
+                question.name,
+                question.record_type,
+                QueryOutcome::Blocked,
+                Some(rw.raw),
+                Some(rw.list_id),
+                None,
+                latency_us,
+                false,
+                "DNS Rewrite".to_owned(),
+            );
+            return Ok(ResolvedPacket { wire, entry });
+        }
+
+        // 1d. Pre-resolution domain filtering (with separate Adblock vs Hosts block mode).
         let mut allow_rule_raw: Option<String> = None;
         let mut allow_list_id: Option<String> = None;
         if cfg.protection_enabled {
             match engine.evaluate(&question.name, question.record_type) {
                 Decision::Blocked { matched_rule } => {
-                    let wire = synthesize_blocked_response(query_wire, cfg.block_mode)?;
+                    let effective_mode = select_block_mode(&cfg, &matched_rule.raw);
+                    let wire = synthesize_blocked_response_with_ttl(
+                        query_wire,
+                        effective_mode,
+                        cfg.blocked_response_ttl_secs,
+                    )?;
                     let latency_us = started.elapsed_us();
-                    let entry = self.logs.record(
+                    let entry = self.record_query(
+                        cfg.query_logging_enabled,
                         question.name,
                         question.record_type,
                         QueryOutcome::Blocked,
@@ -455,7 +773,6 @@ impl DnsResolver {
                         false,
                         "Local Shield".to_owned(),
                     );
-                    self.notify_query_recorded();
                     return Ok(ResolvedPacket { wire, entry });
                 }
                 Decision::Allowed {
@@ -468,37 +785,112 @@ impl DnsResolver {
             }
         }
 
-        // 2. TTL-aware local DNS cache lookup.
-        if cfg.cache_enabled
-            && let Some(mut cached_wire) = self.cache.get(&question.name, question.record_type)
-        {
-            rewrite_transaction_id(&mut cached_wire, parsed.header.id)?;
-            let latency_us = started.elapsed_us();
-            let entry = self.logs.record(
-                question.name,
-                question.record_type,
-                QueryOutcome::Allowed,
-                allow_rule_raw,
-                allow_list_id,
-                None,
-                latency_us,
-                true,
-                "Cache".to_owned(),
-            );
-            self.notify_query_recorded();
-            return Ok(ResolvedPacket {
-                wire: cached_wire,
-                entry,
-            });
+        // 2. TTL-aware local DNS cache lookup (supporting optimistic stale-while-revalidate).
+        if cfg.cache_enabled {
+            let lookup = if cfg.optimistic_cache {
+                self.cache.get_optimistic(&question.name, question.record_type)
+            } else {
+                match self.cache.get(&question.name, question.record_type) {
+                    Some(bytes) => CacheLookup::Fresh(bytes),
+                    None => CacheLookup::Miss,
+                }
+            };
+
+            match lookup {
+                CacheLookup::Fresh(mut cached_wire) => {
+                    rewrite_transaction_id(&mut cached_wire, parsed.header.id)?;
+                    let latency_us = started.elapsed_us();
+                    let entry = self.record_query(
+                        cfg.query_logging_enabled,
+                        question.name,
+                        question.record_type,
+                        QueryOutcome::Allowed,
+                        allow_rule_raw,
+                        allow_list_id,
+                        None,
+                        latency_us,
+                        true,
+                        "Cache".to_owned(),
+                    );
+                    return Ok(ResolvedPacket {
+                        wire: cached_wire,
+                        entry,
+                    });
+                }
+                CacheLookup::Stale(mut stale_wire) => {
+                    rewrite_transaction_id(&mut stale_wire, parsed.header.id)?;
+                    // Refresh asynchronously in the background without delaying the client.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let bg_upstream = Arc::clone(&self.upstream.read());
+                        let bg_cache = Arc::clone(&self.cache);
+                        let bg_query = if cfg.enable_dnssec_ok {
+                            ensure_edns0_do_bit(query_wire)
+                        } else {
+                            query_wire.to_vec()
+                        };
+                        let bg_domain = question.name.clone();
+                        let bg_qtype = question.record_type;
+                        let bg_strip_ech = cfg.strip_ech_param;
+                        let bg_strip_h3 = cfg.strip_h3_alpn;
+                        tokio::spawn(async move {
+                            if let Ok(resp) = bg_upstream
+                                .exchange_with_origin(&bg_query, original_dst)
+                                .await
+                                && let Ok(rewritten) =
+                                    rewrite_svcb_https_response(&resp, bg_strip_ech, bg_strip_h3)
+                                && let Ok(parsed_bg) = parse_message(&rewritten.wire)
+                                && parsed_bg.header.rcode() == 0
+                                && !parsed_bg.header.is_truncated()
+                                && parsed_bg.header.ancount > 0
+                            {
+                                let ttl = parsed_bg.min_ttl.unwrap_or(60);
+                                bg_cache.insert(&bg_domain, bg_qtype, rewritten.wire, ttl);
+                            }
+                        });
+                    }
+
+                    let latency_us = started.elapsed_us();
+                    let entry = self.record_query(
+                        cfg.query_logging_enabled,
+                        question.name,
+                        question.record_type,
+                        QueryOutcome::Allowed,
+                        allow_rule_raw,
+                        allow_list_id,
+                        None,
+                        latency_us,
+                        true,
+                        "Cache (Optimistic)".to_owned(),
+                    );
+                    return Ok(ResolvedPacket {
+                        wire: stale_wire,
+                        entry,
+                    });
+                }
+                CacheLookup::Miss => {}
+            }
         }
 
-        // 3. Forward to upstream resolver (DoH / DoT / UDP).
+        // 3. Forward to upstream resolver (with optional EDNS0 DO bit).
+        let outgoing_query;
+        let query_to_send = if cfg.enable_dnssec_ok {
+            outgoing_query = ensure_edns0_do_bit(query_wire);
+            outgoing_query.as_slice()
+        } else {
+            query_wire
+        };
+
         let upstream = Arc::clone(&self.upstream.read());
-        let mut upstream_response = match upstream.exchange(query_wire).await {
+        let mut upstream_response = match upstream
+            .exchange_with_origin(query_to_send, original_dst)
+            .await
+        {
             Ok(resp) => resp,
             Err(err) => {
                 let latency_us = started.elapsed_us();
-                self.logs.record(
+                self.record_query(
+                    cfg.query_logging_enabled,
                     question.name,
                     question.record_type,
                     QueryOutcome::Error,
@@ -509,17 +901,14 @@ impl DnsResolver {
                     false,
                     cfg.upstream_label,
                 );
-                self.notify_query_recorded();
                 return Err(err);
             }
         };
 
-        // Validate that upstream returned at least a 12-byte DNS header with QR=1 set,
-        // then normalize returned TXID to match the incoming query's TXID (RFC 8484 DoH
-        // servers may return TXID 0, and clients reject replies with mismatched transaction IDs).
         if upstream_response.len() < DNS_HEADER_LEN || (upstream_response[2] & 0x80) == 0 {
             let latency_us = started.elapsed_us();
-            self.logs.record(
+            self.record_query(
+                cfg.query_logging_enabled,
                 question.name,
                 question.record_type,
                 QueryOutcome::Error,
@@ -530,14 +919,31 @@ impl DnsResolver {
                 false,
                 cfg.upstream_label,
             );
-            self.notify_query_recorded();
             return Err(DnsError::MalformedPacket(
                 "upstream returned truncated or non-response DNS packet",
             ));
         }
         rewrite_transaction_id(&mut upstream_response, parsed.header.id)?;
 
-        // 4. Parse upstream answer for CNAME cloaking inspection & TTL caching.
+        // 4. Inspect & optionally rewrite SVCB/HTTPS records (extracting real ECHConfigList).
+        if let Ok(svcb) = rewrite_svcb_https_response(
+            &upstream_response,
+            cfg.strip_ech_param,
+            cfg.strip_h3_alpn,
+        ) {
+            if let Some(ech_bytes) = svcb.extracted_ech_config {
+                let ech_ttl = parse_message(&upstream_response)
+                    .ok()
+                    .and_then(|m| m.min_ttl)
+                    .unwrap_or(300);
+                self.ech_cache.insert(&question.name, ech_bytes, ech_ttl);
+            }
+            if svcb.modified {
+                upstream_response = svcb.wire;
+            }
+        }
+
+        // 5. Parse upstream answer for CNAME cloaking inspection & positive/negative caching.
         let parsed_resp = parse_message(&upstream_response).ok();
 
         if cfg.protection_enabled
@@ -554,9 +960,15 @@ impl DnsResolver {
                 BlockReason::CnameCloaking { target_domain } => Some(target_domain.clone()),
                 _ => resp_msg.cname_targets.first().cloned(),
             };
-            let wire = synthesize_blocked_response(query_wire, cfg.block_mode)?;
+            let effective_mode = select_block_mode(&cfg, &matched_rule.raw);
+            let wire = synthesize_blocked_response_with_ttl(
+                query_wire,
+                effective_mode,
+                cfg.blocked_response_ttl_secs,
+            )?;
             let latency_us = started.elapsed_us();
-            let entry = self.logs.record(
+            let entry = self.record_query(
+                cfg.query_logging_enabled,
                 question.name,
                 question.record_type,
                 QueryOutcome::CnameBlocked,
@@ -567,27 +979,37 @@ impl DnsResolver {
                 false,
                 "CNAME Shield".to_owned(),
             );
-            self.notify_query_recorded();
             return Ok(ResolvedPacket { wire, entry });
         }
 
-        // 5. Cache valid, non-truncated NOERROR response.
+        // 6. Cache valid, non-truncated positive (NOERROR + answers) and negative (NXDOMAIN / NODATA) replies.
         if cfg.cache_enabled
             && let Some(resp_msg) = &parsed_resp
-            && resp_msg.header.rcode() == 0
             && !resp_msg.header.is_truncated()
         {
-            let ttl = resp_msg.min_ttl.unwrap_or(60);
-            self.cache.insert(
-                &question.name,
-                question.record_type,
-                upstream_response.clone(),
-                ttl,
-            );
+            let rcode = resp_msg.header.rcode();
+            if rcode == 0 && resp_msg.header.ancount > 0 {
+                let ttl = resp_msg.min_ttl.unwrap_or(60);
+                self.cache.insert(
+                    &question.name,
+                    question.record_type,
+                    upstream_response.clone(),
+                    ttl,
+                );
+            } else if cfg.negative_cache_enabled && (rcode == 3 || (rcode == 0 && resp_msg.header.ancount == 0)) {
+                let neg_ttl = resp_msg.negative_ttl.unwrap_or(60);
+                self.cache.insert_negative(
+                    &question.name,
+                    question.record_type,
+                    upstream_response.clone(),
+                    neg_ttl,
+                );
+            }
         }
 
         let latency_us = started.elapsed_us();
-        let entry = self.logs.record(
+        let entry = self.record_query(
+            cfg.query_logging_enabled,
             question.name,
             question.record_type,
             QueryOutcome::Allowed,
@@ -598,7 +1020,6 @@ impl DnsResolver {
             false,
             cfg.upstream_label,
         );
-        self.notify_query_recorded();
 
         Ok(ResolvedPacket {
             wire: upstream_response,
@@ -606,10 +1027,22 @@ impl DnsResolver {
         })
     }
 
+    fn match_dns_rewrite(&self, domain: &str, record_type: DnsRecordType) -> Option<DnsRewriteRule> {
+        let guard = self.dns_rewrites.read();
+        for rule in guard.iter() {
+            if let Some(req_type) = rule.record_type
+                && req_type != record_type
+            {
+                continue;
+            }
+            if domain_matches_suffix(domain, &rule.domain_suffix) {
+                return Some(rule.clone());
+            }
+        }
+        None
+    }
+
     /// Processes a raw IPv4/IPv6 TUN packet from Android `VpnService` or iOS `NEPacketTunnelProvider`.
-    ///
-    /// Returns `Ok(Some(reply_ip_packet))` when the packet was a UDP/53 DNS query, or
-    /// `Ok(None)` for non-DNS/non-UDP packets that the tunnel should ignore.
     ///
     /// # Errors
     ///
@@ -626,6 +1059,64 @@ impl DnsResolver {
         let reply = build_tun_udp_reply(&udp, &resolved.wire)?;
         Ok(Some(reply))
     }
+}
+
+fn evaluate_engine_domain(
+    engine: &FilterEngine,
+    display_domain: &str,
+    record_type: DnsRecordType,
+) -> (QueryOutcome, Option<String>, Option<String>) {
+    match engine.evaluate(display_domain, record_type) {
+        Decision::Blocked { matched_rule } => (
+            QueryOutcome::Blocked,
+            Some(matched_rule.raw),
+            Some(matched_rule.list_id),
+        ),
+        Decision::Allowed { matched_rule } => (
+            QueryOutcome::Allowed,
+            matched_rule.as_ref().map(|r| r.raw.clone()),
+            matched_rule.map(|r| r.list_id),
+        ),
+    }
+}
+
+fn select_block_mode(cfg: &ResolverConfig, matched_rule_raw: &str) -> BlockMode {
+    if let Some(hosts_mode) = cfg.hosts_block_mode
+        && is_hosts_format_rule(matched_rule_raw)
+    {
+        return hosts_mode;
+    }
+    cfg.block_mode
+}
+
+fn is_hosts_format_rule(raw: &str) -> bool {
+    let first = raw.split_whitespace().next().unwrap_or("");
+    first.parse::<std::net::IpAddr>().is_ok()
+}
+
+fn is_private_relay_canary(domain: &str) -> bool {
+    domain == "mask.icloud.com" || domain == "mask-h2.icloud.com"
+}
+
+fn matches_fallback_domain(domain: &str, patterns: &[String]) -> bool {
+    for raw in patterns {
+        let pat = raw.trim().to_ascii_lowercase();
+        if pat.is_empty() {
+            continue;
+        }
+        if let Some(suffix) = pat.strip_prefix("*.") {
+            if domain_matches_suffix(domain, suffix) {
+                return true;
+            }
+        } else if pat.contains('*') {
+            if wildcard_matches(&pat, domain) {
+                return true;
+            }
+        } else if domain == pat {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_local_or_private_host(host: &str) -> bool {

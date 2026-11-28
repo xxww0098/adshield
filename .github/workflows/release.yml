@@ -393,7 +393,7 @@ jobs:
             release-assets/AdShield-"${VERSION}"-windows-*.zip
             release-assets/AdShield-"${VERSION}"-linux-*.tar.gz
           )
-          LINKS=(--link "ios=https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}")
+          LINKS=()
           if [ -f "release-assets/AdShield-${VERSION}-android-arm64-v8a.apk" ]; then
             LINKS+=(--link "android=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/AdShield-${VERSION}-android-arm64-v8a.apk")
           elif [ -f "release-assets/AdShield-${VERSION}-android.apk" ]; then

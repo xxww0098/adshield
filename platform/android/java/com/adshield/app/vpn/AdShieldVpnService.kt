@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Non-root system-wide Android DNS Ad-Blocking VPN Service (AdAway / RethinkDNS architecture).
+ * Non-root system-wide Android Encrypted DNS Privacy VPN Service.
  *
  * Creates a local TUN interface routing ONLY DNS traffic (`10.111.222.2/32` and `fd66::2/128`)
  * through the embedded Rust `adshield-ffi` engine so non-DNS app connections remain at native speed.
@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicLong
 class AdShieldVpnService : VpnService() {
     companion object {
         private const val TAG = "AdShieldVpnService"
+        private const val PREFS_NAME = "adshield_vpn_prefs"
         private const val CHANNEL_ID = "adshield_vpn_channel"
         private const val NOTIFICATION_ID = 1001
 
@@ -50,6 +51,7 @@ class AdShieldVpnService : VpnService() {
         const val ACTION_STOP = "com.adshield.app.vpn.STOP"
         const val ACTION_UPDATE_CONFIG = "com.adshield.app.vpn.UPDATE_CONFIG"
         const val ACTION_UPDATE_STATUS = "com.adshield.app.vpn.UPDATE_STATUS"
+        const val ACTION_CLEAR_DATA = "com.adshield.app.vpn.CLEAR_DATA"
         const val EXTRA_STATE_DIR = "state_dir"
         const val EXTRA_BYPASS_PACKAGES = "bypass_packages"
         const val EXTRA_STATUS_TITLE = "status_title"
@@ -79,7 +81,7 @@ class AdShieldVpnService : VpnService() {
     @Volatile
     private var statusTitle: String = "AdShield"
     @Volatile
-    private var statusBody: String = "Blocking ads & trackers via local on-device DNS"
+    private var statusBody: String = "Local encrypted DNS privacy protection active"
     private val lifecycleExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "AdShield-VPN-Lifecycle").apply { isDaemon = true }
     }
@@ -92,6 +94,17 @@ class AdShieldVpnService : VpnService() {
                 enqueueLifecycle {
                     val stillLatest = lifecycleGeneration.get() == gen
                     stopTunnelOnLifecycleThread(removeNotification = stillLatest)
+                    stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_CLEAR_DATA -> {
+                val gen = lifecycleGeneration.incrementAndGet()
+                running.set(false)
+                enqueueLifecycle {
+                    val stillLatest = lifecycleGeneration.get() == gen
+                    stopTunnelOnLifecycleThread(removeNotification = stillLatest)
+                    clearLocalData()
                     stopSelf(startId)
                 }
                 return START_NOT_STICKY
@@ -189,7 +202,7 @@ class AdShieldVpnService : VpnService() {
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to read bypass-packages.json: ${e.message}")
+            Log.w(TAG, "Failed to read bypass-packages.json: ${e.javaClass.simpleName}")
             emptyList()
         }
     }
@@ -209,9 +222,9 @@ class AdShieldVpnService : VpnService() {
         val stateDir = resolveStateDir(stateDirPath)
         val hasManifest = File(stateDir, "active-lists.json").isFile
         val initConfigJson = if (hasManifest) {
-            """{"preload_defaults":false,"retain_export_metadata":false}"""
+            """{"preload_defaults":false,"retain_export_metadata":false,"query_logging_enabled":false}"""
         } else {
-            """{"preload_defaults":true,"retain_export_metadata":false}"""
+            """{"preload_defaults":true,"retain_export_metadata":false,"query_logging_enabled":false}"""
         }
 
         val handle = AdShieldNative.nativeCreate(initConfigJson)
@@ -227,7 +240,7 @@ class AdShieldVpnService : VpnService() {
         if (stateDir.isDirectory) {
             val rc = AdShieldNative.nativeReloadFromDir(handle, stateDir.absolutePath)
             if (rc != 0) {
-                Log.w(TAG, "Initial nativeReloadFromDir returned $rc for ${stateDir.absolutePath}")
+                Log.w(TAG, "Initial nativeReloadFromDir returned $rc")
             }
         }
 
@@ -260,7 +273,7 @@ class AdShieldVpnService : VpnService() {
             try {
                 builder.addDisallowedApplication(pkg)
             } catch (_: PackageManager.NameNotFoundException) {
-                Log.w(TAG, "Bypassed package not installed: $pkg")
+                Log.w(TAG, "Skipped one bypassed package (not installed)")
             }
         }
 
@@ -362,9 +375,9 @@ class AdShieldVpnService : VpnService() {
                             }
                             maybeRefreshStatsNotification(handle, sessionActive)
                         }
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         if (sessionActive.get()) {
-                            Log.w(TAG, "Dropped DNS packet due to processing error: ${e.message}")
+                            Log.w(TAG, "Dropped DNS packet due to processing error")
                         }
                     }
                 }
@@ -482,6 +495,28 @@ class AdShieldVpnService : VpnService() {
         }
     }
 
+    private fun clearLocalData() {
+        statusTitle = "AdShield"
+        statusBody = "Local encrypted DNS privacy protection active"
+        lastNotifiedBlocked.set(-1L)
+        try {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .clear()
+                .apply()
+        } catch (_: Exception) {
+        }
+        try {
+            File(filesDir, AdShieldHostBridge.VPN_STATE_DIR_NAME).deleteRecursively()
+        } catch (_: Exception) {
+        }
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.cancel(NOTIFICATION_ID)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -489,9 +524,9 @@ class AdShieldVpnService : VpnService() {
                 "AdShield Live Protection Status",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Silent ongoing protection status shown in the notification shade and lock screen"
+                description = "Ongoing local encrypted DNS protection status"
                 setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                lockscreenVisibility = Notification.VISIBILITY_SECRET
             }
             val manager = getSystemService(NotificationManager::class.java)
             manager?.createNotificationChannel(channel)
@@ -523,13 +558,6 @@ class AdShieldVpnService : VpnService() {
             builder.setContentIntent(contentPi)
         }
 
-        val stopIntent = Intent(this, AdShieldVpnService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPi = PendingIntent.getService(this, NOTIFICATION_ID + 1, stopIntent, piFlags)
-        @Suppress("DEPRECATION")
-        builder.addAction(android.R.drawable.ic_media_pause, "Pause", stopPi)
-
         return builder
             .setSmallIcon(smallIcon)
             .setContentTitle(title)
@@ -538,7 +566,7 @@ class AdShieldVpnService : VpnService() {
             .setOnlyAlertOnce(true)
             .setAutoCancel(false)
             .setShowWhen(true)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .setCategory(Notification.CATEGORY_SERVICE)
             .build()
     }

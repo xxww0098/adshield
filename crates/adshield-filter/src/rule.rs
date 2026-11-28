@@ -1,5 +1,5 @@
-//! Multi-format ad-block rule parser supporting AdGuard DNS, uBlock Origin,
-//! Pi-hole/AdAway hosts files, OISD plain/wildcard domain lists, and Shadowrocket rules.
+//! Multi-format DNS and content filter rule parser supporting domain-anchor syntax,
+//! `/etc/hosts` files, plain/wildcard domain lists, and comma-delimited domain rulesets.
 
 use std::{fmt, str::FromStr};
 
@@ -28,7 +28,7 @@ const IGNORED_HOSTS_ENTRIES: &[&str] = &[
     "127.0.0.1",
 ];
 
-/// Browser/HTTP-only AdGuard/uBlock modifiers that cannot be enforced safely at the DNS layer.
+/// Browser/HTTP-only modifiers that cannot be enforced safely at the DNS layer.
 const HTTP_ONLY_MODIFIERS: &[&str] = &[
     "script",
     "image",
@@ -199,12 +199,12 @@ pub enum RuleKind {
     Allow,
 }
 
-/// Provenance of a rule, used for AdGuard/uBlock priority ordering.
+/// Provenance of a rule, used for priority ordering.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RuleOrigin {
-    /// Loaded from a built-in or remote filter subscription.
+    /// Loaded from a built-in or user-added filter subscription.
     Subscription {
-        /// Stable identifier of the filter list (e.g. `adguard-dns`).
+        /// Stable identifier of the filter list (e.g. `core-trackers`).
         list_id: String,
     },
     /// Added directly by the user.
@@ -214,14 +214,14 @@ pub enum RuleOrigin {
 /// Source syntax detected for a parsed rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RuleFormat {
-    /// AdGuard / Adblock Plus / uBlock Origin syntax (`||domain^`, `@@||domain^`).
-    AdGuard,
+    /// Domain-anchor filter syntax (`||domain^`, `@@||domain^`).
+    DomainAnchor,
     /// `/etc/hosts` format (`0.0.0.0 domain` / `127.0.0.1 domain`).
     Hosts,
-    /// Plain domain or OISD wildcard domain (`ads.example.com` or `*.ads.example.com`).
+    /// Plain domain or wildcard domain (`tracker.example.test` or `*.tracker.example.test`).
     PlainDomain,
-    /// Shadowrocket / Surge / Clash format (`DOMAIN-SUFFIX,ads.com,REJECT`).
-    Shadowrocket,
+    /// Comma-delimited domain ruleset format (`DOMAIN-SUFFIX,tracker.example.test,REJECT`).
+    DomainRuleset,
 }
 
 /// Matching strategy for a DNS rule.
@@ -242,7 +242,7 @@ pub enum MatcherPattern {
     Regex(String),
 }
 
-/// AdGuard/uBlock DNS rule modifiers parsed from `$...`.
+/// DNS rule modifiers parsed from `$...`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RuleModifiers {
     /// `$important` elevates rule priority above regular allow/block rules.
@@ -428,7 +428,7 @@ pub fn parse_rule_line(line: &str) -> ParseLineResult {
         return ParseLineResult::Comment;
     }
 
-    // Adblock Plus / AdGuard list headers and `!` comments.
+    // Filter list headers and `!` comments.
     if trimmed.starts_with('!') || trimmed.starts_with('[') {
         return ParseLineResult::Comment;
     }
@@ -444,8 +444,8 @@ pub fn parse_rule_line(line: &str) -> ParseLineResult {
         return ParseLineResult::Comment;
     }
 
-    // Shadowrocket / Clash / Surge syntax.
-    if let Some(rule) = try_parse_shadowrocket(trimmed) {
+    // Comma-delimited domain ruleset syntax (`DOMAIN-SUFFIX,...`).
+    if let Some(rule) = try_parse_domain_ruleset(trimmed) {
         return ParseLineResult::DnsRules(vec![rule]);
     }
 
@@ -458,8 +458,8 @@ pub fn parse_rule_line(line: &str) -> ParseLineResult {
         };
     }
 
-    // AdGuard / uBlock DNS filter syntax and plain/wildcard domain lists.
-    parse_adguard_or_domain_line(trimmed)
+    // Domain-anchor DNS filter syntax and plain/wildcard domain lists.
+    parse_domain_anchor_or_domain_line(trimmed)
 }
 
 enum CosmeticParse {
@@ -550,7 +550,7 @@ fn try_parse_cosmetic(line: &str) -> CosmeticParse {
     })
 }
 
-/// Rejects uBlock Origin scriptlet (`+js(...)`), HTML filtering (`^...`), and extended
+/// Rejects scriptlet (`+js(...)`), HTML filtering (`^...`), and extended
 /// procedural CSS pseudo-classes that are not valid WebKit Safari Content Blocker CSS selectors.
 fn is_unsupported_cosmetic_selector(selector: &str) -> bool {
     if selector.starts_with("+js(") || selector.starts_with('^') {
@@ -572,7 +572,7 @@ fn is_unsupported_cosmetic_selector(selector: &str) -> bool {
     PROCEDURAL_PSEUDOS.iter().any(|p| lower.contains(p))
 }
 
-fn try_parse_shadowrocket(line: &str) -> Option<ParsedRule> {
+fn try_parse_domain_ruleset(line: &str) -> Option<ParsedRule> {
     let parts: Vec<&str> = line.split(',').map(str::trim).collect();
     if parts.len() < 2 {
         return None;
@@ -605,7 +605,7 @@ fn try_parse_shadowrocket(line: &str) -> Option<ParsedRule> {
 
     Some(ParsedRule {
         raw: line.to_owned(),
-        format: RuleFormat::Shadowrocket,
+        format: RuleFormat::DomainRuleset,
         kind,
         pattern,
         modifiers: RuleModifiers::default(),
@@ -646,7 +646,7 @@ fn try_parse_hosts_line(line: &str) -> Option<Vec<ParsedRule>> {
     Some(rules)
 }
 
-fn parse_adguard_or_domain_line(line: &str) -> ParseLineResult {
+fn parse_domain_anchor_or_domain_line(line: &str) -> ParseLineResult {
     let raw_trimmed = line.trim();
     // Strip trailing inline comment separated by whitespace + `#` (e.g. `ads.example.com # note $5`),
     // while leaving `/regex/` rules untouched.
@@ -700,7 +700,7 @@ fn parse_adguard_or_domain_line(line: &str) -> ParseLineResult {
         }
         return ParseLineResult::DnsRules(vec![ParsedRule {
             raw: raw_trimmed.to_owned(),
-            format: RuleFormat::AdGuard,
+            format: RuleFormat::DomainAnchor,
             kind,
             pattern: MatcherPattern::Regex(regex_body.to_owned()),
             modifiers,
@@ -722,7 +722,7 @@ fn parse_adguard_or_domain_line(line: &str) -> ParseLineResult {
         };
         return ParseLineResult::DnsRules(vec![ParsedRule {
             raw: raw_trimmed.to_owned(),
-            format: RuleFormat::AdGuard,
+            format: RuleFormat::DomainAnchor,
             kind,
             pattern: MatcherPattern::DomainSuffix(domain),
             modifiers,
@@ -740,14 +740,14 @@ fn parse_adguard_or_domain_line(line: &str) -> ParseLineResult {
         };
         return ParseLineResult::DnsRules(vec![ParsedRule {
             raw: raw_trimmed.to_owned(),
-            format: RuleFormat::AdGuard,
+            format: RuleFormat::DomainAnchor,
             kind,
             pattern: MatcherPattern::ExactDomain(domain),
             modifiers,
         }]);
     }
 
-    // OISD wildcard domain syntax: `*.ads.example.com`
+    // Wildcard domain syntax: `*.tracker.example.test`
     if let Some(after_star_dot) = pattern_part.strip_prefix("*.")
         && !after_star_dot.contains('*')
         && !after_star_dot.contains('/')
@@ -789,7 +789,7 @@ fn parse_adguard_or_domain_line(line: &str) -> ParseLineResult {
         return ParseLineResult::DnsRules(vec![ParsedRule {
             raw: raw_trimmed.to_owned(),
             format: if kind == RuleKind::Allow || modifiers_part.is_some() {
-                RuleFormat::AdGuard
+                RuleFormat::DomainAnchor
             } else {
                 RuleFormat::PlainDomain
             },
@@ -903,7 +903,7 @@ fn build_wildcard_or_keyword_rule(
 
     ParseLineResult::DnsRules(vec![ParsedRule {
         raw: raw.to_owned(),
-        format: RuleFormat::AdGuard,
+        format: RuleFormat::DomainAnchor,
         kind,
         pattern,
         modifiers,
