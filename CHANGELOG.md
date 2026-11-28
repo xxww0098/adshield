@@ -2,6 +2,19 @@
 
 All notable changes to **AdShield** are documented in this file.
 
+## [v0.0.3] - 2026-11-28
+
+### Added
+- **Expanded Encrypted DNS & Protocol Engine**: Added DNSCrypt, DNS Stamps (`sdns://`), DoQ, and SVCB/HTTPS record filtering (`adshield-dns`), alongside full-rule/network-rule compilation, mmap filter snapshots (`adshield-filter`), and differential Filter List Manager (`adshield-flm`).
+- **macOS Native Companion Architecture**: Added `adshield-macos-helper`, `adshield-netext-ffi` (Transparent Proxy Network Extension with flow gate and HTTP/3 MITM support), and `adshield-nm` (isolated-world Native Messaging host for Browser & Safari extensions).
+- **Live Telemetry Wave & Rule Inspector Quick Overrides**: Added a live telemetry activity sparkline on the Protection screen and one-tap Allow/Block overrides in the Rule Inspector with Undo syncing verdicts cleanly without inflating query statistics.
+- **Android Predictive-Back & Keyboard Safe-Area Polish**: Added conditional `on_back_press` navigation handling (preserving native back-to-home at the root Protection tab) and soft-keyboard inset handling that keeps forms visible and hides the mobile bottom dock while typing.
+- **Enforceable Architecture Guards**: Added automated architecture governance tests (`tests/architecture_guards.rs`) and hardened CI checks.
+
+### Changed & Improved
+- **Workspace & Core Modularization**: Hoisted workspace dependencies, unified protocol config via `adshield-proto`, removed legacy `adshield-dns::http_proxy`, cached `$removeparam` regexes, eliminated `h3_mitm` unwraps, and routed runtime lifecycle through `ControlPlaneBackend`.
+- **UI Design System SSOT & Motion Polish**: Established `src/ui/theme.rs` as the single source of truth across all screens, modularized `src/i18n/`, `src/state/`, `src/ui/settings/`, and `src/mobile_platform/`, separated root-level blocking modal scrims from floating toasts, refined hero shield medallion motion (respecting OS Reduce Motion), and polished Browser/Safari extension popup typography.
+
 ## [v0.0.2] - 2026-11-27
 
 ### Added

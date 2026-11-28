@@ -1,8 +1,8 @@
 {
   "name": "AdShield",
   "id": "com.adshield.app",
-  "version": "0.0.2",
-  "build": 2,
+  "version": "0.0.3",
+  "build": 3,
   "icon": {
     "ios": "assets/icon-ios.png",
     "macos": "assets/icon-macos.png",

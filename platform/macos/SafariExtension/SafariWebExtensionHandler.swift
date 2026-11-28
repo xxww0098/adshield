@@ -52,7 +52,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
                 "type": "handshake_ack",
                 "protocol_major": 1,
                 "protocol_minor": 0,
-                "host_version": "0.0.2",
+                "host_version": "0.0.3",
             ]
         case "get_status":
             let defaults = UserDefaults(suiteName: Self.appGroupIdentifier)
