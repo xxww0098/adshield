@@ -518,12 +518,7 @@ mod android {
             let mut builder = adshield_filter::FilterEngineBuilder::new();
             if let Some(subs_dir) = vpn_subscriptions_dir() {
                 for id in &saved.active_list_ids {
-                    let clean: String = id
-                        .chars()
-                        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-                        .take(96)
-                        .collect();
-                    if !clean.is_empty()
+                    if let Some(clean) = crate::state::safe_subscription_cache_stem(id)
                         && let Ok(text) =
                             std::fs::read_to_string(subs_dir.join(format!("{clean}.txt")))
                     {

@@ -2,6 +2,573 @@
 
 use super::*;
 
+pub(super) fn build_subscription_rows(
+    custom_subs: &[CustomSubscription],
+    counts: &BTreeMap<String, usize>,
+    fetched: &BTreeMap<String, String>,
+    synced_channels: &BTreeMap<String, String>,
+) -> Vec<SubscriptionRow> {
+    custom_subs
+        .iter()
+        .filter(|custom| !custom.url.trim().is_empty())
+        .map(|custom| {
+            let is_local = custom.url.starts_with("local://");
+            let (category_label, description) = if is_local {
+                let raw_name = custom.url.strip_prefix("local://").unwrap_or(&custom.name);
+                let (_, _, desc) = build_local_import_metadata(raw_name);
+                ("Local".to_owned(), desc)
+            } else {
+                ("URL".to_owned(), display_url_without_query(&custom.url))
+            };
+            SubscriptionRow {
+                id: custom.id.clone(),
+                name: custom.name.clone(),
+                description,
+                url: custom.url.clone(),
+                category_label,
+                enabled: custom.enabled,
+                is_custom: true,
+                rule_count: counts.get(&custom.id).copied().unwrap_or(0),
+                synced_live: fetched.contains_key(&custom.id),
+                synced_via: synced_channels.get(&custom.id).cloned(),
+            }
+        })
+        .collect()
+}
+
+/// Derives a clean, human-readable subscription display name from a validated `https://` URL
+/// when the user leaves the optional name field blank.
+#[must_use]
+pub fn derive_subscription_name_from_url(url: &str) -> String {
+    let trimmed = url.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let without_query = without_scheme
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(without_scheme);
+    let (authority, path_raw) = without_query.split_once('/').unwrap_or((without_query, ""));
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if host_port.starts_with('[') {
+        host_port
+            .strip_prefix('[')
+            .and_then(|s| s.split(']').next())
+            .unwrap_or(host_port)
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    }
+    .to_ascii_lowercase();
+
+    let segments: Vec<&str> = path_raw.split('/').filter(|s| !s.is_empty()).collect();
+    fn strip_rule_ext(seg: &str) -> &str {
+        for ext in [".txt", ".list", ".conf", ".rules", ".hosts", ".adblock"] {
+            if let Some(stem) = seg
+                .len()
+                .checked_sub(ext.len())
+                .filter(|&i| seg[i..].eq_ignore_ascii_case(ext))
+                .map(|i| &seg[..i])
+                && !stem.is_empty()
+            {
+                return stem;
+            }
+        }
+        seg
+    }
+
+    if matches!(
+        host.as_str(),
+        "raw.githubusercontent.com" | "raw.github.com" | "github.com" | "www.github.com"
+    ) && segments.len() >= 2
+    {
+        let repo = segments[1];
+        if let Some(last) = segments.last().filter(|&&l| l != repo) {
+            let stem = strip_rule_ext(last);
+            return format!("{repo} · {stem}");
+        }
+        return repo.to_owned();
+    }
+
+    if let Some(last) = segments.last() {
+        let stem = strip_rule_ext(last);
+        if !stem.is_empty() && !host.is_empty() {
+            return format!("{host} · {stem}");
+        }
+    }
+
+    if host.is_empty() {
+        "HTTPS Filter List".to_owned()
+    } else {
+        host
+    }
+}
+
+/// Strips query parameters and fragments from a URL before displaying it in list subtitles so
+/// private tokens or query secrets are never rendered in UI cards.
+#[must_use]
+pub fn display_url_without_query(url: &str) -> String {
+    let trimmed = url.trim();
+    trimmed
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(trimmed)
+        .to_owned()
+}
+
+struct SyncedSubscription {
+    text: String,
+    channel: String,
+    is_accelerated: bool,
+}
+
+/// Validates a user-provided remote subscription URL, strictly requiring `https://` and a
+/// valid hostname while rejecting plaintext `http://`, embedded credentials, and control chars.
+#[must_use]
+pub fn validate_custom_subscription_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let rest = trimmed.strip_prefix("https://")?;
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        bracketed.split(']').next()?
+    } else {
+        authority.split(':').next()?
+    };
+    if host.is_empty() || (!host.contains('.') && !host.eq_ignore_ascii_case("localhost")) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+/// Builds basename-only local import metadata (`(basename, "local://<basename>", description)`)
+/// so full OS filesystem paths are never persisted or displayed.
+#[must_use]
+pub fn build_local_import_metadata(raw_path_or_name: &str) -> (String, String, String) {
+    let trimmed = raw_path_or_name.trim();
+    let basename = trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Local Filter List")
+        .to_owned();
+    let source_uri = format!("local://{basename}");
+    let description = format!("Imported local file ({basename})");
+    (basename, source_uri, description)
+}
+
+fn redact_url_host(url: &str) -> &str {
+    let without_scheme = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    let authority = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("unknown");
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    if host.is_empty() { "unknown" } else { host }
+}
+
+async fn fetch_validated_candidate(candidate: &FetchCandidate) -> Result<(String, u64), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let started = std::time::Instant::now();
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let resp = match tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        fetch(candidate.url.as_str()),
+    )
+    .await
+    {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => return Err("network request failed".to_owned()),
+        Err(_) => return Err("request timed out".to_owned()),
+    };
+
+    #[cfg(target_arch = "wasm32")]
+    let resp = fetch(candidate.url.as_str())
+        .await
+        .map_err(|_| "network request failed".to_owned())?;
+
+    if !resp.ok() {
+        return Err("non-2xx HTTP response".to_owned());
+    }
+
+    let validated = validate_subscription_payload(resp.header("content-type"), &resp.body)
+        .map_err(str::to_owned)?;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    #[cfg(target_arch = "wasm32")]
+    let latency_ms = 0;
+
+    Ok((validated, latency_ms))
+}
+
+fn record_candidate_success(
+    candidate: &FetchCandidate,
+    text: String,
+    latency_ms: u64,
+    track_in_ranker: bool,
+    ranker: &RefCell<SmartChannelRanker>,
+) -> SyncedSubscription {
+    if track_in_ranker {
+        ranker
+            .borrow_mut()
+            .record_success(&candidate.channel, latency_ms);
+    }
+    SyncedSubscription {
+        text,
+        channel: candidate.channel.clone(),
+        is_accelerated: candidate.is_accelerated,
+    }
+}
+
+fn record_candidate_failure(
+    list_id: &str,
+    candidate: &FetchCandidate,
+    reason: &str,
+    track_in_ranker: bool,
+    ranker: &RefCell<SmartChannelRanker>,
+) {
+    tracing::warn!(
+        list_id,
+        channel = %candidate.channel,
+        host = redact_url_host(&candidate.url),
+        reason,
+        "Rejected remote subscription candidate"
+    );
+    if track_in_ranker {
+        ranker.borrow_mut().record_failure(&candidate.channel);
+    }
+}
+
+async fn fetch_subscription_smart(
+    list_id: &str,
+    candidates: &[FetchCandidate],
+    allow_staggered_hedge: bool,
+    track_in_ranker: bool,
+    ranker: &RefCell<SmartChannelRanker>,
+) -> Option<SyncedSubscription> {
+    if candidates.is_empty() {
+        return None;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut next_idx = 0usize;
+    #[cfg(target_arch = "wasm32")]
+    let next_idx = 0usize;
+
+    // On native cold-start when smart GitHub mirror acceleration (`Auto`, `JsDelivr`, `GhProxy`)
+    // is active, use a Happy Eyeballs 1.5s staggered hedge between the top two accelerated
+    // channels before failing over through the remaining channels and direct HTTPS fallback.
+    #[cfg(not(target_arch = "wasm32"))]
+    if allow_staggered_hedge
+        && candidates.len() >= 2
+        && candidates[0].is_accelerated
+        && candidates[1].is_accelerated
+        && !ranker.borrow().has_healthy_accelerated()
+    {
+        let c0 = &candidates[0];
+        let c1 = &candidates[1];
+        let mut fut0 = std::pin::pin!(fetch_validated_candidate(c0));
+        let mut hedge = std::pin::pin!(tokio::time::sleep(std::time::Duration::from_millis(1500)));
+
+        let first_stage = tokio::select! {
+            res0 = &mut fut0 => Some(res0),
+            () = &mut hedge => None,
+        };
+
+        match first_stage {
+            Some(Ok((text, latency_ms))) => {
+                return Some(record_candidate_success(
+                    c0,
+                    text,
+                    latency_ms,
+                    track_in_ranker,
+                    ranker,
+                ));
+            }
+            Some(Err(reason)) => {
+                record_candidate_failure(list_id, c0, &reason, track_in_ranker, ranker);
+                next_idx = 1;
+            }
+            None => {
+                let mut fut1 = std::pin::pin!(fetch_validated_candidate(c1));
+                let race_outcome = tokio::select! {
+                    res0 = &mut fut0 => (true, res0),
+                    res1 = &mut fut1 => (false, res1),
+                };
+                let (winner, loser, winner_res, loser_fut) = match race_outcome {
+                    (true, res0) => (c0, c1, res0, fut1),
+                    (false, res1) => (c1, c0, res1, fut0),
+                };
+                match winner_res {
+                    Ok((text, latency_ms)) => {
+                        return Some(record_candidate_success(
+                            winner,
+                            text,
+                            latency_ms,
+                            track_in_ranker,
+                            ranker,
+                        ));
+                    }
+                    Err(reason_w) => {
+                        record_candidate_failure(
+                            list_id,
+                            winner,
+                            &reason_w,
+                            track_in_ranker,
+                            ranker,
+                        );
+                        match loser_fut.await {
+                            Ok((text, latency_ms)) => {
+                                return Some(record_candidate_success(
+                                    loser,
+                                    text,
+                                    latency_ms,
+                                    track_in_ranker,
+                                    ranker,
+                                ));
+                            }
+                            Err(reason_l) => {
+                                record_candidate_failure(
+                                    list_id,
+                                    loser,
+                                    &reason_l,
+                                    track_in_ranker,
+                                    ranker,
+                                );
+                                next_idx = 2;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = allow_staggered_hedge;
+
+    for candidate in &candidates[next_idx..] {
+        match fetch_validated_candidate(candidate).await {
+            Ok((text, latency_ms)) => {
+                return Some(record_candidate_success(
+                    candidate,
+                    text,
+                    latency_ms,
+                    track_in_ranker,
+                    ranker,
+                ));
+            }
+            Err(reason) => {
+                record_candidate_failure(list_id, candidate, &reason, track_in_ranker, ranker);
+            }
+        }
+    }
+
+    None
+}
+
+async fn fetch_subscription_for_url(
+    list_id: &str,
+    url: &str,
+    mirror_mode: GithubMirrorMode,
+    custom_mirror: Option<&str>,
+    ranker: &RefCell<SmartChannelRanker>,
+) -> Option<SyncedSubscription> {
+    let is_github = is_github_subscription_url(url);
+    let mut candidates = resolve_subscription_fetch_urls(url, mirror_mode, custom_mirror);
+    if is_github {
+        ranker.borrow().rank_candidates(&mut candidates);
+    }
+    let allow_staggered_hedge = is_github
+        && matches!(
+            mirror_mode,
+            GithubMirrorMode::Auto | GithubMirrorMode::JsDelivr | GithubMirrorMode::GhProxy
+        )
+        && custom_mirror.is_none();
+    fetch_subscription_smart(
+        list_id,
+        &candidates,
+        allow_staggered_hedge,
+        is_github,
+        ranker,
+    )
+    .await
+}
+
+/// Returns the live-synced or locally imported rule payload for subscription `list_id`.
+///
+/// AdShield ships zero built-in blocklist rules; every subscription derives rules strictly from
+/// its fetched HTTPS payload or imported local file.
+fn effective_subscription_source<'a>(
+    list_id: &str,
+    fetched: &'a BTreeMap<String, String>,
+) -> Option<&'a str> {
+    fetched.get(list_id).map(String::as_str)
+}
+
+pub(super) fn compile_engine(
+    subscriptions: &[SubscriptionRow],
+    user_rules: &[String],
+    fetched: &BTreeMap<String, String>,
+) -> Result<(FilterEngine, BTreeMap<String, usize>), adshield_filter::FilterError> {
+    let mut builder = FilterEngineBuilder::new();
+    let mut per_list_counts = BTreeMap::new();
+
+    for sub in subscriptions {
+        let dns_rules = match effective_subscription_source(&sub.id, fetched) {
+            Some(source) if sub.enabled => builder.add_subscription_list(&sub.id, source).dns_rules,
+            Some(source) => {
+                // Still compute count for display without activating rules.
+                let mut probe = FilterEngineBuilder::new();
+                probe.add_subscription_list(&sub.id, source).dns_rules
+            }
+            None => 0,
+        };
+        per_list_counts.insert(sub.id.clone(), dns_rules);
+    }
+
+    if !user_rules.is_empty() {
+        let joined = user_rules.join("\n");
+        builder.add_user_rules(&joined);
+    }
+
+    let engine = builder.build()?;
+    Ok((engine, per_list_counts))
+}
+
+fn collect_bootstrap_ips(preset: &adshield_dns::UpstreamPreset) -> Vec<String> {
+    let mut ips = vec![preset.bootstrap_ipv4.to_string()];
+    if let Some(v6) = preset.bootstrap_ipv6 {
+        ips.push(v6.to_string());
+    }
+    ips
+}
+
+fn build_export_text(format: ExportFormat, engine: &FilterEngine, upstream_id: &str) -> String {
+    match format {
+        ExportFormat::SafariJson => export_safari_content_blocker_json(engine, SAFARI_MAX_RULES)
+            .unwrap_or_else(|err| format!("Export error: {err}")),
+        ExportFormat::IosMobileConfig => {
+            let preset = upstream_preset_by_id(upstream_id).unwrap_or(&UPSTREAM_PRESETS[0]);
+            let (effective_preset, protocol) = match preset.kind {
+                adshield_dns::UpstreamPresetKind::Dot { host } => (
+                    preset,
+                    IosDnsProtocol::Dot {
+                        server_name: host.to_owned(),
+                        bootstrap_ips: collect_bootstrap_ips(preset),
+                    },
+                ),
+                adshield_dns::UpstreamPresetKind::Doh { .. } => (
+                    preset,
+                    IosDnsProtocol::Doh {
+                        server_url: preset.endpoint.to_owned(),
+                        bootstrap_ips: collect_bootstrap_ips(preset),
+                    },
+                ),
+                adshield_dns::UpstreamPresetKind::Udp
+                | adshield_dns::UpstreamPresetKind::Doq { .. } => {
+                    // Apple `com.apple.dnsSettings.managed` supports DoH and DoT profiles only.
+                    let fallback = &UPSTREAM_PRESETS[0];
+                    (
+                        fallback,
+                        IosDnsProtocol::Doh {
+                            server_url: fallback.endpoint.to_owned(),
+                            bootstrap_ips: collect_bootstrap_ips(fallback),
+                        },
+                    )
+                }
+            };
+            export_ios_mobileconfig(&IosDnsProfileConfig {
+                display_name: format!("AdShield ({})", effective_preset.name),
+                identifier: format!("com.adshield.app.dns.{}", effective_preset.id),
+                protocol,
+            })
+        }
+    }
+}
+
+fn take_conflicting_user_rules(
+    rules: &mut Vec<String>,
+    normalized_domain: &str,
+) -> Vec<(usize, String)> {
+    let candidates = [
+        format!("||{normalized_domain}^"),
+        format!("||{normalized_domain}^$important"),
+        format!("@@||{normalized_domain}^"),
+        format!("@@||{normalized_domain}^$important"),
+    ];
+    let mut removed = Vec::new();
+    let mut idx = 0usize;
+    rules.retain(|existing| {
+        let hit = candidates.contains(existing);
+        if hit {
+            removed.push((idx, existing.clone()));
+        }
+        idx += 1;
+        !hit
+    });
+    removed
+}
+
+/// Returns `true` if `normalized_domain` matches any `$important` rule in `engine`
+/// across `A`, `AAAA`, `HTTPS`, `SVCB`, or `CNAME` DNS record types.
+#[must_use]
+pub fn domain_matches_important_rule(engine: &FilterEngine, normalized_domain: &str) -> bool {
+    const CHECKED_TYPES: [DnsRecordType; 5] = [
+        DnsRecordType::A,
+        DnsRecordType::Aaaa,
+        DnsRecordType::Https,
+        DnsRecordType::Svcb,
+        DnsRecordType::Cname,
+    ];
+    CHECKED_TYPES.into_iter().any(|record_type| {
+        engine
+            .evaluate(normalized_domain, record_type)
+            .matched_rule()
+            .is_some_and(|rule| rule.is_important)
+    })
+}
+
+/// Normalizes and validates user input from the Custom Rules text field into a valid rule string.
+#[must_use]
+pub fn format_user_rule_input(raw: &str, mode: CustomRuleMode) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Bare domain without explicit rule syntax -> wrap cleanly as `||domain^` or `@@||domain^`.
+    // Reject bare IPv4 literals (such as truncated hosts lines like `0.0.0.0 `) so they fall
+    // through to the rule parser and are rejected instead of becoming `||0.0.0.0^`.
+    if let Some(domain) = normalize_domain(trimmed)
+        && domain.contains('.')
+        && domain.parse::<std::net::Ipv4Addr>().is_err()
+    {
+        return match mode {
+            CustomRuleMode::Block => Some(format!("||{domain}^")),
+            CustomRuleMode::Allow => Some(format!("@@||{domain}^")),
+        };
+    }
+
+    // Explicit domain-filter, Hosts, wildcard, cosmetic, HTTP path, regex, or ruleset syntax:
+    // validate with the real rule parser so malformed lines are never saved as dead rules.
+    match parse_rule_line(trimmed) {
+        ParseLineResult::DnsRules(rules) if !rules.is_empty() => Some(trimmed.to_owned()),
+        ParseLineResult::Cosmetic(_) | ParseLineResult::HttpPath(_) => Some(trimmed.to_owned()),
+        ParseLineResult::DnsRules(_) | ParseLineResult::Comment | ParseLineResult::Skipped => None,
+    }
+}
+
 impl AppController {
     /// Toggles a filter list subscription on or off and recompiles the engine atomically.
     pub fn toggle_subscription(&self, list_id: &str) {
@@ -46,7 +613,10 @@ impl AppController {
         let name = if trimmed_name.is_empty() {
             let derived = derive_subscription_name_from_url(&url);
             if rows.iter().any(|r| r.name == derived) {
-                format!("{derived} ({:04x})", (fnv1a_64(&url) & 0xffff) as u16)
+                format!(
+                    "{derived} ({:04x})",
+                    (adshield_proto::fnv1a_64(url.as_bytes()) & 0xffff) as u16
+                )
             } else {
                 derived
             }
@@ -65,12 +635,18 @@ impl AppController {
             .map(|c| c.to_ascii_lowercase())
             .collect();
         let candidate_id = if slug.is_empty() {
-            format!("custom-{:08x}", fnv1a_64(&format!("{name}\0{url}")) as u32)
+            format!(
+                "custom-{:08x}",
+                adshield_proto::fnv1a_64(format!("{name}\0{url}").as_bytes()) as u32
+            )
         } else {
             format!("custom-{slug}")
         };
         let id = if rows.iter().any(|r| r.id == candidate_id) {
-            format!("{candidate_id}-{:04x}", (fnv1a_64(&url) & 0xffff) as u16)
+            format!(
+                "{candidate_id}-{:04x}",
+                (adshield_proto::fnv1a_64(url.as_bytes()) & 0xffff) as u16
+            )
         } else {
             candidate_id
         };
@@ -164,27 +740,11 @@ impl AppController {
         drop(self.spawn_root(async move {
             let mut updated_ids: Vec<(String, String, Option<String>)> = Vec::new();
             for (id, url) in stale {
-                let is_github = is_github_subscription_url(&url);
-                let mut candidates =
-                    resolve_subscription_fetch_urls(&url, mirror_mode, custom_mirror.as_deref());
-                if is_github {
-                    ctrl.github_channel_ranker
-                        .borrow()
-                        .rank_candidates(&mut candidates);
-                }
-                let allow_hedge = is_github
-                    && matches!(
-                        mirror_mode,
-                        GithubMirrorMode::Auto
-                            | GithubMirrorMode::JsDelivr
-                            | GithubMirrorMode::GhProxy
-                    )
-                    && custom_mirror.is_none();
-                if let Some(synced) = fetch_subscription_smart(
+                if let Some(synced) = fetch_subscription_for_url(
                     &id,
-                    &candidates,
-                    allow_hedge,
-                    is_github,
+                    &url,
+                    mirror_mode,
+                    custom_mirror.as_deref(),
                     &ctrl.github_channel_ranker,
                 )
                 .await
@@ -257,27 +817,11 @@ impl AppController {
         let custom_mirror = (!custom_mirror_raw.trim().is_empty()).then_some(custom_mirror_raw);
 
         drop(self.spawn_root(async move {
-            let is_github = is_github_subscription_url(&url);
-            let mut candidates =
-                resolve_subscription_fetch_urls(&url, mirror_mode, custom_mirror.as_deref());
-            if is_github {
-                ctrl.github_channel_ranker
-                    .borrow()
-                    .rank_candidates(&mut candidates);
-            }
-
-            let allow_staggered_hedge = is_github
-                && matches!(
-                    mirror_mode,
-                    GithubMirrorMode::Auto | GithubMirrorMode::JsDelivr | GithubMirrorMode::GhProxy
-                )
-                && custom_mirror.is_none();
-
-            let result = fetch_subscription_smart(
+            let result = fetch_subscription_for_url(
                 &id,
-                &candidates,
-                allow_staggered_hedge,
-                is_github,
+                &url,
+                mirror_mode,
+                custom_mirror.as_deref(),
                 &ctrl.github_channel_ranker,
             )
             .await;
@@ -480,29 +1024,11 @@ impl AppController {
             let mut newly_synced: Vec<(String, String, Option<String>)> = Vec::new();
 
             for (id, url) in targets {
-                let is_github = is_github_subscription_url(&url);
-                let mut candidates =
-                    resolve_subscription_fetch_urls(&url, mirror_mode, custom_mirror.as_deref());
-                if is_github {
-                    ctrl.github_channel_ranker
-                        .borrow()
-                        .rank_candidates(&mut candidates);
-                }
-
-                let allow_staggered_hedge = is_github
-                    && matches!(
-                        mirror_mode,
-                        GithubMirrorMode::Auto
-                            | GithubMirrorMode::JsDelivr
-                            | GithubMirrorMode::GhProxy
-                    )
-                    && custom_mirror.is_none();
-
-                match fetch_subscription_smart(
+                match fetch_subscription_for_url(
                     &id,
-                    &candidates,
-                    allow_staggered_hedge,
-                    is_github,
+                    &url,
+                    mirror_mode,
+                    custom_mirror.as_deref(),
                     &ctrl.github_channel_ranker,
                 )
                 .await
@@ -899,7 +1425,7 @@ impl AppController {
         let mut rows = self.subscriptions.get_untracked();
         let id = format!(
             "local-{:08x}",
-            fnv1a_64(&format!("{basename}\0{source_uri}")) as u32
+            adshield_proto::fnv1a_64(format!("{basename}\0{source_uri}").as_bytes()) as u32
         );
         let id_for_persist = id.clone();
         self.fetched_rules

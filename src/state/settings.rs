@@ -2,6 +2,65 @@
 
 use super::*;
 
+/// Formats a concise human-readable summary of a validated `sdns://` DNS Stamp for confirmation modals.
+#[must_use]
+pub fn summarize_dns_stamp(stamp: &adshield_dns::DnsStamp) -> String {
+    match stamp {
+        adshield_dns::DnsStamp::Doh { hostname, path, .. } => {
+            if path.is_empty() || path == "/dns-query" {
+                format!("DoH · {hostname}")
+            } else {
+                format!("DoH · {hostname}{path}")
+            }
+        }
+        adshield_dns::DnsStamp::Dot { hostname, .. } => format!("DoT · {hostname}"),
+        adshield_dns::DnsStamp::Doq { hostname, .. } => format!("DoQ · {hostname}"),
+        adshield_dns::DnsStamp::Dnscrypt {
+            provider_name,
+            addr,
+            ..
+        } => format!("DNSCrypt · {provider_name} ({addr})"),
+        adshield_dns::DnsStamp::Plain { addr, .. } => format!("Plain DNS · {addr}"),
+        adshield_dns::DnsStamp::OdohTarget { hostname, .. } => format!("ODoH · {hostname}"),
+        adshield_dns::DnsStamp::DnscryptRelay { addr } => format!("DNSCrypt Relay · {addr}"),
+        adshield_dns::DnsStamp::OdohRelay { hostname, .. } => format!("ODoH Relay · {hostname}"),
+    }
+}
+
+/// Parses and validates an `sdns://` stamp string against fallback bootstrap IPs and build
+/// transport support, returning `(summary_label, UpstreamProtocol)` on success.
+pub(super) fn parse_validated_sdns_stamp(
+    raw: &str,
+) -> Option<(String, adshield_dns::UpstreamProtocol)> {
+    let fallback_ips = [
+        std::net::IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1)),
+        std::net::IpAddr::V4(std::net::Ipv4Addr::new(9, 9, 9, 9)),
+    ];
+    let parsed = adshield_dns::DnsStamp::parse(raw.trim()).ok()?;
+    let proto = parsed.to_upstream_protocol(&fallback_ips).ok()?;
+    if !proto.is_supported_in_this_build() {
+        return None;
+    }
+    Some((summarize_dns_stamp(&parsed), proto))
+}
+
+/// Selects the default encrypted upstream DNS preset for the active UI language/locale.
+///
+/// Simplified Chinese (`zh-CN` / `Lang::ZhHans`) defaults to `alidns-doh` (`223.5.5.5` over HTTPS)
+/// for fast, reliable direct connections in Mainland China; all other locales default to
+/// `cloudflare-doh` (`1.1.1.1` over HTTPS). Users can switch to any preset at any time.
+#[must_use]
+pub fn default_upstream_id_for_lang(lang: Lang) -> &'static str {
+    match lang {
+        Lang::ZhHans => "alidns-doh",
+        Lang::En | Lang::ZhHant | Lang::Ja | Lang::Ko => UPSTREAM_PRESETS[0].id,
+    }
+}
+
+pub(super) fn default_upstream_id_for_locale() -> &'static str {
+    default_upstream_id_for_lang(AppLanguage::System.resolve())
+}
+
 impl AppController {
     /// Switches the active upstream encrypted DNS preset (selection highlights in place).
     pub fn select_upstream(&self, preset_id: &str) {
@@ -32,31 +91,13 @@ impl AppController {
     /// Applies a validated `sdns://` DNS Stamp as the active encrypted upstream resolver.
     pub fn apply_custom_dns_stamp(&self, stamp_raw: &str, label_override: Option<&str>) -> bool {
         let trimmed = stamp_raw.trim();
-        let fallback_ips = [
-            std::net::IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1)),
-            std::net::IpAddr::V4(std::net::Ipv4Addr::new(9, 9, 9, 9)),
-        ];
-        let Ok(parsed) = adshield_dns::DnsStamp::parse(trimmed) else {
+        let Some((default_label, proto)) = parse_validated_sdns_stamp(trimmed) else {
             self.sdns_input_error.set(Some(
                 self.lang_untracked().notice_invalid_sdns_stamp().to_owned(),
             ));
             return false;
         };
-        let Ok(proto) = parsed.to_upstream_protocol(&fallback_ips) else {
-            self.sdns_input_error.set(Some(
-                self.lang_untracked().notice_invalid_sdns_stamp().to_owned(),
-            ));
-            return false;
-        };
-        if !proto.is_supported_in_this_build() {
-            self.sdns_input_error.set(Some(
-                self.lang_untracked().notice_invalid_sdns_stamp().to_owned(),
-            ));
-            return false;
-        }
-        let label = label_override
-            .map(str::to_owned)
-            .unwrap_or_else(|| helpers::summarize_dns_stamp(&parsed));
+        let label = label_override.map_or(default_label, str::to_owned);
         self.custom_sdns_stamp.set(Some(trimmed.to_owned()));
         self.sdns_stamp_input.set(trimmed.to_owned());
         self.sdns_input_error.set(None);

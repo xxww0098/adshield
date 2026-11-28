@@ -59,7 +59,6 @@ use crate::i18n::{AppLanguage, Lang};
 
 mod activity_feedback;
 mod filters;
-mod helpers;
 mod persistence;
 mod protection;
 mod settings;
@@ -68,24 +67,21 @@ mod settings;
     feature = "desktop-updater",
     not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
 ))]
-pub use self::helpers::{is_newer_semver, parse_github_release_version};
-pub use self::helpers::{
-    build_local_import_metadata, default_upstream_id_for_lang, derive_subscription_name_from_url,
-    display_url_without_query, domain_matches_important_rule, format_user_rule_input,
-    has_packaged_updater, parse_persisted_state, percent_decode_simple,
-    validate_custom_subscription_url,
+pub use self::activity_feedback::{is_newer_semver, parse_github_release_version};
+pub use self::activity_feedback::has_packaged_updater;
+use self::activity_feedback::status_toast_duration_ms;
+pub use self::filters::{
+    build_local_import_metadata, derive_subscription_name_from_url, display_url_without_query,
+    domain_matches_important_rule, format_user_rule_input, validate_custom_subscription_url,
 };
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
-use self::helpers::fetch_latest_github_release;
-use self::helpers::{
-    build_export_text, build_subscription_rows, clear_error_on_edit, compile_engine,
-    default_upstream_id_for_locale, detect_platform, effective_subscription_source,
-    fetch_subscription_smart, fnv1a_64, load_persisted_state, status_toast_duration_ms,
-    take_conflicting_user_rules,
-};
+use self::filters::{build_subscription_rows, compile_engine};
+pub use self::persistence::parse_persisted_state;
+use self::persistence::load_persisted_state;
+#[cfg(target_os = "android")]
+pub(crate) use self::persistence::safe_subscription_cache_stem;
+pub use self::protection::percent_decode_simple;
+pub use self::settings::default_upstream_id_for_lang;
+use self::settings::{default_upstream_id_for_locale, parse_validated_sdns_stamp};
 
 /// Semantic version compiled into this build (`Cargo.toml`).
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -834,18 +830,7 @@ impl AppController {
         let (initial_upstream_label, initial_upstream_proto) = persisted
             .custom_sdns_stamp
             .as_deref()
-            .and_then(|raw| adshield_dns::DnsStamp::parse(raw).ok())
-            .and_then(|stamp| {
-                let fallback_ips = [
-                    std::net::IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1)),
-                    std::net::IpAddr::V4(std::net::Ipv4Addr::new(9, 9, 9, 9)),
-                ];
-                let proto = stamp.to_upstream_protocol(&fallback_ips).ok()?;
-                if !proto.is_supported_in_this_build() {
-                    return None;
-                }
-                Some((helpers::summarize_dns_stamp(&stamp), proto))
-            })
+            .and_then(parse_validated_sdns_stamp)
             .unwrap_or_else(|| {
                 (
                     upstream_preset.name.to_owned(),
@@ -1244,35 +1229,7 @@ impl AppController {
                                 let Some(active) = *vpn_rx.borrow_and_update() else {
                                     continue;
                                 };
-                                let was_enabled = vpn_ctrl.protection_enabled.get_untracked();
-                                vpn_ctrl
-                                    .toggle_seq
-                                    .set(vpn_ctrl.toggle_seq.get().wrapping_add(1));
-                                vpn_ctrl.protection_enabled.set(active);
-                                vpn_ctrl.resolver.update_config(|cfg| {
-                                    cfg.protection_enabled = active;
-                                });
-                                vpn_ctrl.persist();
-
-                                if active {
-                                    vpn_ctrl.vpn_error.set(None);
-                                } else if was_enabled {
-                                    let lang = vpn_ctrl.lang_untracked();
-                                    vpn_ctrl
-                                        .vpn_error
-                                        .set(Some(lang.notif_vpn_disconnected_body().to_owned()));
-                                    vpn_ctrl.show_action_toast(
-                                        lang.notif_vpn_disconnected_title(),
-                                        lang.btn_reconnect(),
-                                        ToastActionKind::RetryVpnEnable,
-                                    );
-                                    vpn_ctrl.send_os_notification_if_backgrounded(
-                                        "vpn.error",
-                                        lang.notif_vpn_disconnected_title(),
-                                        lang.notif_vpn_disconnected_body(),
-                                    );
-                                }
-                                vpn_ctrl.sync_mobile_status_notification(false);
+                                vpn_ctrl.apply_vpn_status_update(active);
                             }
                         }
                     }
@@ -1300,35 +1257,7 @@ impl AppController {
         let telemetry_ctrl = controller.clone();
         on_host_event("vpn.status", move |payload| {
             if let Some(active) = payload.get("active").and_then(nsh_core::JsonValue::as_bool) {
-                let was_enabled = telemetry_ctrl.protection_enabled.get_untracked();
-                telemetry_ctrl
-                    .toggle_seq
-                    .set(telemetry_ctrl.toggle_seq.get().wrapping_add(1));
-                telemetry_ctrl.protection_enabled.set(active);
-                telemetry_ctrl.resolver.update_config(|cfg| {
-                    cfg.protection_enabled = active;
-                });
-                telemetry_ctrl.persist();
-
-                if active {
-                    telemetry_ctrl.vpn_error.set(None);
-                } else if was_enabled {
-                    let lang = telemetry_ctrl.lang_untracked();
-                    telemetry_ctrl
-                        .vpn_error
-                        .set(Some(lang.notif_vpn_disconnected_body().to_owned()));
-                    telemetry_ctrl.show_action_toast(
-                        lang.notif_vpn_disconnected_title(),
-                        lang.btn_reconnect(),
-                        ToastActionKind::RetryVpnEnable,
-                    );
-                    telemetry_ctrl.send_os_notification_if_backgrounded(
-                        "vpn.error",
-                        lang.notif_vpn_disconnected_title(),
-                        lang.notif_vpn_disconnected_body(),
-                    );
-                }
-                telemetry_ctrl.sync_mobile_status_notification(false);
+                telemetry_ctrl.apply_vpn_status_update(active);
             }
         });
 
@@ -1346,6 +1275,36 @@ impl AppController {
     #[must_use]
     pub const fn is_mobile(&self) -> bool {
         self.platform.is_ios || self.platform.is_android
+    }
+
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    fn apply_vpn_status_update(&self, active: bool) {
+        let was_enabled = self.protection_enabled.get_untracked();
+        self.toggle_seq.set(self.toggle_seq.get().wrapping_add(1));
+        self.protection_enabled.set(active);
+        self.resolver.update_config(|cfg| {
+            cfg.protection_enabled = active;
+        });
+        self.persist();
+
+        if active {
+            self.vpn_error.set(None);
+        } else if was_enabled {
+            let lang = self.lang_untracked();
+            self.vpn_error
+                .set(Some(lang.notif_vpn_disconnected_body().to_owned()));
+            self.show_action_toast(
+                lang.notif_vpn_disconnected_title(),
+                lang.btn_reconnect(),
+                ToastActionKind::RetryVpnEnable,
+            );
+            self.send_os_notification_if_backgrounded(
+                "vpn.error",
+                lang.notif_vpn_disconnected_title(),
+                lang.notif_vpn_disconnected_body(),
+            );
+        }
+        self.sync_mobile_status_notification(false);
     }
 
     /// Spawns an async task attached to the root `App` reactive owner so switching tabs or
@@ -1447,6 +1406,85 @@ impl AppController {
         cfg.diagnostics.har_recording_enabled = self.har_recording_enabled.get_untracked();
         cfg
     }
+}
+
+fn detect_platform() -> PlatformSummary {
+    match try_os().unwrap_or(Os::Ios) {
+        Os::Ios => PlatformSummary {
+            os: Os::Ios,
+            os_badge: "iOS",
+            tunnel_mode: "NEPacketTunnelProvider + Safari Blocker",
+            detail: "Local VPN DNS firewall (<15 MiB budget) + Safari Content Blocker JSON + encrypted .mobileconfig DNS profile.",
+            is_ios: true,
+            is_android: false,
+            is_desktop: false,
+            is_web: false,
+        },
+        Os::Android => PlatformSummary {
+            os: Os::Android,
+            os_badge: "Android",
+            tunnel_mode: "VpnService Local TUN (Non-Root)",
+            detail: "System-wide IPv4/IPv6 TUN DNS interception across all apps with per-app split-tunnel bypass.",
+            is_ios: false,
+            is_android: true,
+            is_desktop: false,
+            is_web: false,
+        },
+        Os::MacOs => PlatformSummary {
+            os: Os::MacOs,
+            os_badge: "macOS",
+            tunnel_mode: "Native macOS Shield + System Tray",
+            detail: "AppKit desktop app with Menu Bar tray, global hotkey (Cmd+Shift+A), local UDP DNS proxy, and .mobileconfig/Safari exporter.",
+            is_ios: false,
+            is_android: false,
+            is_desktop: true,
+            is_web: false,
+        },
+        Os::Linux => PlatformSummary {
+            os: Os::Linux,
+            os_badge: "Linux",
+            tunnel_mode: "Native Linux Shield + System Tray",
+            detail: "GTK desktop app with StatusNotifier tray, global hotkey (Ctrl+Shift+A), local UDP DNS proxy, and XDG autostart.",
+            is_ios: false,
+            is_android: false,
+            is_desktop: true,
+            is_web: false,
+        },
+        Os::Windows => PlatformSummary {
+            os: Os::Windows,
+            os_badge: "Windows",
+            tunnel_mode: "Native Windows Shield + System Tray",
+            detail: "Win32 desktop app with notification-area tray, global hotkey (Ctrl+Shift+A), local UDP DNS proxy, and login startup.",
+            is_ios: false,
+            is_android: false,
+            is_desktop: true,
+            is_web: false,
+        },
+        Os::Web => PlatformSummary {
+            os: Os::Web,
+            os_badge: "Web",
+            tunnel_mode: "WebAssembly Filter Engine Studio",
+            detail: "In-browser Rust/WASM filter compiler, rule inspector, HTTPS subscription sync, and Safari / Apple .mobileconfig DNS exporter.",
+            is_ios: false,
+            is_android: false,
+            is_desktop: false,
+            is_web: true,
+        },
+    }
+}
+
+fn clear_error_on_edit(input: Signal<String>, err: Signal<Option<String>>) {
+    let prev = RefCell::new(input.get_untracked());
+    effect(move || {
+        let next = input.get();
+        let mut guard = prev.borrow_mut();
+        if *guard != next {
+            *guard = next;
+            if err.get_untracked().is_some() {
+                err.set(None);
+            }
+        }
+    });
 }
 
 /// Discovers the host OS's non-loopback local DNS servers (for local/router/VoWiFi fallback domains)

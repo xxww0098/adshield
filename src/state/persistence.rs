@@ -1,6 +1,7 @@
 //! Persistent configuration (`nsh_core::storage::Storage`), desktop `adshield-flm` SQLite WAL
 //! bridge, and lightweight atomic file cache for mobile (iOS / Android) subscription payloads.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashSet;
 #[cfg(any(test, target_os = "android", target_os = "ios"))]
 use std::path::Path;
@@ -9,9 +10,50 @@ use std::path::PathBuf;
 
 use super::*;
 
+/// Parses a persisted JSON snapshot, prunes all legacy built-in preset IDs and empty-URL
+/// rows (pure BYOL migration), preserves user-added `https://` URL sources, `local://`
+/// imported files, and `user_rules`, migrates unknown upstreams to `cloudflare-doh`, and
+/// enforces explicit privacy consent before allowing protection to start active.
+#[must_use]
+pub fn parse_persisted_state(raw: &str) -> PersistedState {
+    let Ok(mut state) = serde_json::from_str::<PersistedState>(raw) else {
+        return PersistedState::default();
+    };
+
+    // Pure BYOL migration: remove any legacy built-in preset references and empty-URL rows.
+    state.enabled_presets.clear();
+    state.known_presets.clear();
+    state
+        .custom_subscriptions
+        .retain(|sub| !sub.url.trim().is_empty());
+
+    if upstream_preset_by_id(&state.upstream_id).is_none() {
+        state.upstream_id = UPSTREAM_PRESETS[0].id.to_owned();
+    }
+
+    if !state.privacy_consent_accepted {
+        state.protection_enabled = false;
+    }
+    if !state.https_mitm_consent_accepted {
+        state.https_mitm_enabled = false;
+    }
+
+    state
+}
+
+pub(super) fn load_persisted_state() -> PersistedState {
+    Storage::get_item(STORAGE_KEY)
+        .map(|raw| parse_persisted_state(&raw))
+        .unwrap_or_else(|| PersistedState {
+            upstream_id: default_upstream_id_for_locale().to_owned(),
+            ..PersistedState::default()
+        })
+}
+
 /// Sanitizes a subscription identifier into a safe filename stem (`[a-zA-Z0-9_-]`, max 96 chars).
 #[cfg(any(test, target_os = "android", target_os = "ios"))]
-pub(super) fn safe_subscription_cache_stem(id: &str) -> Option<String> {
+#[must_use]
+pub(crate) fn safe_subscription_cache_stem(id: &str) -> Option<String> {
     let clean: String = id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
@@ -171,8 +213,7 @@ pub(super) fn restore_desktop_flm_payloads(
     let Some(flm) = flm else {
         return (BTreeMap::new(), BTreeMap::new());
     };
-    let valid_ids: std::collections::HashSet<&str> =
-        custom_subs.iter().map(|s| s.id.as_str()).collect();
+    let valid_ids: HashSet<&str> = custom_subs.iter().map(|s| s.id.as_str()).collect();
     if valid_ids.is_empty() {
         return (BTreeMap::new(), BTreeMap::new());
     }

@@ -2,6 +2,153 @@
 
 use super::*;
 
+pub(super) fn status_toast_duration_ms(message: &str) -> u64 {
+    let chars = message.chars().count() as u64;
+    (3000 + chars.saturating_sub(24) * 45).clamp(3000, 5000)
+}
+
+/// Returns `true` only on desktop builds explicitly compiled with the `desktop-updater` feature
+/// AND packaged with an `nsh-updater.json` manifest alongside the binary.
+/// Always returns `false` on iOS, Android, Web, and App Store / default builds.
+#[must_use]
+pub fn has_packaged_updater() -> bool {
+    #[cfg(all(
+        feature = "desktop-updater",
+        not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+    ))]
+    {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let Some(dir) = exe.parent() else {
+            return false;
+        };
+        [
+            dir.join("nsh/assets/nsh-updater.json"),
+            dir.join("assets/nsh-updater.json"),
+            dir.join("../Resources/nsh/assets/nsh-updater.json"),
+            dir.join("../Resources/assets/nsh-updater.json"),
+            dir.join("../Resources/nsh-updater.json"),
+        ]
+        .into_iter()
+        .any(|p| p.is_file())
+    }
+    #[cfg(not(all(
+        feature = "desktop-updater",
+        not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+    )))]
+    {
+        false
+    }
+}
+
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+async fn fetch_text_url(url: &str) -> Result<String, String> {
+    let resp = match tokio::time::timeout(Duration::from_secs(10), fetch(url)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => return Err("network request failed".to_owned()),
+        Err(_) => return Err("request timed out".to_owned()),
+    };
+
+    if !resp.ok() {
+        return Err("non-2xx HTTP response".to_owned());
+    }
+    String::from_utf8(resp.body).map_err(|_| "invalid UTF-8 response".to_owned())
+}
+
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+async fn fetch_latest_github_release() -> Result<(String, String), String> {
+    // Always fetch release metadata directly from GitHub without third-party mirrors.
+    let urls = [GITHUB_LATEST_MANIFEST_URL, GITHUB_LATEST_API_URL];
+
+    let mut last_err = String::from("no reachable update endpoint");
+    for url in urls {
+        match fetch_text_url(url).await {
+            Ok(body) => {
+                if let Some(parsed) = parse_github_release_version(&body) {
+                    return Ok(parsed);
+                }
+                last_err = "invalid release metadata".to_owned();
+            }
+            Err(err) => last_err = err,
+        }
+    }
+    Err(last_err)
+}
+
+/// Parses either an NSH `latest.json` manifest (`{"version":"0.0.2"}`) or a GitHub Releases API
+/// response (`{"tag_name":"v0.0.2","html_url":"https://github.com/xxww0098/adshield/..."}`)
+/// into `(version, release_url)`, rejecting any `html_url` outside the official repository.
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+#[must_use]
+pub fn parse_github_release_version(body: &str) -> Option<(String, String)> {
+    let val: serde_json::Value = serde_json::from_str(body).ok()?;
+    let raw_ver = val
+        .get("version")
+        .or_else(|| val.get("tag_name"))
+        .and_then(serde_json::Value::as_str)?
+        .trim()
+        .trim_start_matches(['v', 'V']);
+    parse_semver_key(raw_ver)?;
+    let url = match val.get("html_url") {
+        Some(raw_url) => {
+            let u = raw_url.as_str()?;
+            if !u.starts_with(GITHUB_RELEASE_URL_PREFIX) {
+                return None;
+            }
+            u.to_owned()
+        }
+        None => format!("{GITHUB_RELEASE_URL_PREFIX}releases/tag/v{raw_ver}"),
+    };
+    Some((raw_ver.to_owned(), url))
+}
+
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+fn parse_semver_key(raw: &str) -> Option<(u64, u64, u64, bool)> {
+    let clean = raw.trim().trim_start_matches(['v', 'V']);
+    let without_build = clean.split('+').next()?;
+    let (core, is_stable) = match without_build.split_once('-') {
+        Some((c, _)) => (c, false),
+        None => (without_build, true),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch, is_stable))
+}
+
+/// Returns `true` when `candidate` is strictly newer than `current` under semantic versioning.
+#[cfg(all(
+    feature = "desktop-updater",
+    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
+))]
+#[must_use]
+pub fn is_newer_semver(current: &str, candidate: &str) -> bool {
+    let Some(cur) = parse_semver_key(current) else {
+        return false;
+    };
+    let Some(cand) = parse_semver_key(candidate) else {
+        return false;
+    };
+    cand > cur
+}
+
 impl AppController {
     /// Registers the live desktop [`WindowRef`] when the main window content mounts.
     pub fn bind_main_window(&self, win: WindowRef) {

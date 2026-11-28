@@ -2,6 +2,40 @@
 
 use super::*;
 
+/// Decodes simple URL percent-escapes (`%XX`) and `+` spaces in deep-link query parameters.
+#[must_use]
+pub fn percent_decode_simple(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        if bytes[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 impl AppController {
     /// Toggles local encrypted DNS privacy protection from the on-screen Protection hero card.
     pub fn toggle_protection(&self) {
@@ -436,28 +470,16 @@ impl AppController {
 
         // 1. `sdns://...` DNS Stamp deep link (validates stamp, always requires explicit confirmation).
         if lower.starts_with("sdns://") {
-            let fallback_ips = [
-                std::net::IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1)),
-                std::net::IpAddr::V4(std::net::Ipv4Addr::new(9, 9, 9, 9)),
-            ];
-            match adshield_dns::DnsStamp::parse(trimmed) {
-                Ok(parsed)
-                    if parsed
-                        .to_upstream_protocol(&fallback_ips)
-                        .is_ok_and(|p| p.is_supported_in_this_build()) =>
-                {
-                    let summary = helpers::summarize_dns_stamp(&parsed);
-                    self.pending_deep_link
-                        .set(Some(PendingDeepLink::ApplyDnsStamp {
-                            stamp: trimmed.to_owned(),
-                            summary,
-                        }));
-                    self.show_main_window();
-                }
-                _ => {
-                    self.show_status_toast(self.lang_untracked().notice_invalid_sdns_stamp());
-                    self.show_main_window();
-                }
+            if let Some((summary, _proto)) = parse_validated_sdns_stamp(trimmed) {
+                self.pending_deep_link
+                    .set(Some(PendingDeepLink::ApplyDnsStamp {
+                        stamp: trimmed.to_owned(),
+                        summary,
+                    }));
+                self.show_main_window();
+            } else {
+                self.show_status_toast(self.lang_untracked().notice_invalid_sdns_stamp());
+                self.show_main_window();
             }
             return;
         }
