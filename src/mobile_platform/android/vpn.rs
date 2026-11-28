@@ -108,7 +108,6 @@ fn vpn_data_dir() -> Option<std::path::PathBuf> {
         let s: String = env.get_string(&jstr)?.into();
         Ok((!s.is_empty()).then(|| std::path::PathBuf::from(s).join("adshield_vpn")))
     })
-    .ok()
     .flatten()
 }
 

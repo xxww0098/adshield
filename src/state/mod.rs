@@ -1583,13 +1583,13 @@ fn clear_error_on_edit(input: Signal<String>, err: Signal<Option<String>>) {
 /// so `fallback_domains` bypass encrypted public DNS (`1.1.1.1`) and resolve LAN portals cleanly.
 #[cfg(not(target_arch = "wasm32"))]
 fn build_os_fallback_upstream() -> Option<Arc<NetworkUpstream>> {
-    use std::net::{IpAddr, SocketAddr};
+    use std::net::SocketAddr;
 
     let mut addrs: Vec<SocketAddr> = Vec::new();
     #[cfg(target_os = "macos")]
     {
         for raw in crate::control_plane::macos_netext::query_macos_system_dns_servers() {
-            if let Ok(ip) = raw.trim().parse::<IpAddr>()
+            if let Ok(ip) = raw.trim().parse::<std::net::IpAddr>()
                 && !ip.is_loopback()
                 && !ip.is_unspecified()
             {
