@@ -619,7 +619,6 @@ mod macos_peer_audit {
     const K_CF_NUMBER_SINT32_TYPE: isize = 3;
     const K_CF_NUMBER_SINT64_TYPE: isize = 4;
     const K_SEC_CS_SIGNING_INFORMATION: u32 = 1 << 1;
-    const K_SEC_CS_DYNAMIC_INFORMATION: u32 = 1 << 4;
 
     type CFTypeRef = *const c_void;
     type CFAllocatorRef = *const c_void;
@@ -843,11 +842,12 @@ mod macos_peer_audit {
         }
 
         let mut info_dict: CFDictionaryRef = std::ptr::null();
-        // SAFETY: `static_code` is valid; `info_dict` receives retained CFDictionaryRef.
+        // SAFETY: `static_code` is a valid `SecStaticCodeRef`; `kSecCSSigningInformation` (1 << 1)
+        // retrieves Team ID, Signing ID, and CS flags without expensive bundle content hashing.
         let info_status = unsafe {
             SecCodeCopySigningInformation(
                 static_code,
-                K_SEC_CS_SIGNING_INFORMATION | K_SEC_CS_DYNAMIC_INFORMATION,
+                K_SEC_CS_SIGNING_INFORMATION,
                 &mut info_dict,
             )
         };

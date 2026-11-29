@@ -48,15 +48,21 @@ private struct NeNetworkRuleSpecDTO: Decodable {
 ///
 /// Key architectural invariants:
 /// - Overrides BOTH TCP (`handleNewFlow(_:)`) AND UDP (`handleNewUDPFlow` for macOS 15+ and
-///   macOS 13/14 legacy APIs) with per-datagram routing for unconnected UDP flows.
+///   macOS 13/14 legacy APIs via `handleNewFlow`) with per-datagram routing for unconnected UDP flows.
 /// - Stores container artifacts in `.userDomainMask` inside the SysExt's own sandbox container
 ///   (writable under `com.apple.security.app-sandbox`, zero main UI dependency at boot).
+/// - Guards EVERY FFI call against `stopProxy` teardown via `engineLock` + `engineStopping` +
+///   `engineInFlightGroup` so `adshield_netext_destroy` never frees `NetExtEngine` while any
+///   concurrent queue holds an in-flight pointer.
 /// - Validates XPC callers via `audit_token_t` -> `SecCodeCopyGuestWithAttributes` checking
 ///   `Team ID + exact Signing ID allowlist + CS_RUNTIME` (zero `CFBundleVersion` lock-in).
 final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCListenerDelegate, AdShieldNetExtXpcProtocol {
     private let log = OSLog(subsystem: "com.adshield.app.network-extension", category: "proxy")
     private let engineLock = NSLock()
     private var engine: OpaquePointer?
+    private var engineStopping: Bool = false
+    private let engineInFlightGroup = DispatchGroup()
+
     private var xpcListener: NSXPCListener?
     private var dynamicStore: SCDynamicStore?
 
@@ -67,8 +73,9 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     private let h3ReadQueue = DispatchQueue(label: "com.adshield.app.netext.h3.read", attributes: .concurrent)
     private let scStoreQueue = DispatchQueue(label: "com.adshield.app.netext.scstore")
 
-    private let flowCountLock = NSLock()
-    private var activeTcpFlows: Int = 0
+    private let flowRegistryLock = NSLock()
+    private var activeTcpSlots: Int = 0
+    private var activeTcpSessions: [ObjectIdentifier: (NEAppProxyTCPFlow, TcpFlowBridgeState)] = [:]
     private let maxConcurrentTcpFlows: Int = 512
     private var activeUdpBridges: [ObjectIdentifier: UdpFlowBridge] = [:]
 
@@ -98,6 +105,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
 
         engineLock.lock()
         engine = created
+        engineStopping = false
         engineLock.unlock()
 
         startXpcListener()
@@ -116,23 +124,70 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
         xpcListener?.invalidate()
         xpcListener = nil
 
-        closeAllUdpBridges()
-
+        // 1. Prevent any new FFI calls from entering `withEngine`.
         engineLock.lock()
-        let eng = engine
-        engine = nil
+        engineStopping = true
         engineLock.unlock()
 
-        if let eng {
-            adshield_netext_destroy(eng)
+        // 2. Actively close all TCP & UDP/H3 bridges so any blocked Rust readers
+        // (`read_tcp_server_bytes` / `read_h3_server_datagram`) wake immediately via `close_tx`.
+        closeAllTcpSessions()
+        closeAllUdpBridges()
+
+        // 3. Wait asynchronously off the main queue for ALL in-flight FFI calls across every queue
+        // (`dnsQueue`, `tcpReadQueue`, `tcpWriteQueue`, `h3ReadQueue`, XPC, `scStoreQueue`) to exit
+        // before freeing `Box<NetExtEngine>` via `adshield_netext_destroy`.
+        engineInFlightGroup.notify(queue: DispatchQueue.global(qos: .userInitiated)) { [weak self] in
+            guard let self else {
+                completionHandler()
+                return
+            }
+            self.engineLock.lock()
+            let eng = self.engine
+            self.engine = nil
+            self.engineLock.unlock()
+
+            if let eng {
+                adshield_netext_destroy(eng)
+            }
+            completionHandler()
         }
-        completionHandler()
     }
 
-    private func currentEngine() -> OpaquePointer? {
+    private func isEngineActive() -> Bool {
         engineLock.lock()
         defer { engineLock.unlock() }
-        return engine
+        return !engineStopping && engine != nil
+    }
+
+    /// Executes `body` with a guaranteed-live `NetExtEngine` pointer, tracking the call inside
+    /// `engineInFlightGroup` so `stopProxy` will NEVER destroy `engine` while `body` is running.
+    @discardableResult
+    private func withEngine<T>(_ body: (OpaquePointer) -> T) -> T? {
+        engineLock.lock()
+        guard !engineStopping, let eng = engine else {
+            engineLock.unlock()
+            return nil
+        }
+        engineInFlightGroup.enter()
+        engineLock.unlock()
+        defer { engineInFlightGroup.leave() }
+        return body(eng)
+    }
+
+    /// Teardown-only variant used strictly for `adshield_netext_close_tcp_flow` /
+    /// `adshield_netext_close_h3_session`, permitted while `engineStopping == true` (before
+    /// `engineInFlightGroup` drains and frees `engine`).
+    private func withEngineForTeardown(_ body: (OpaquePointer) -> Void) {
+        engineLock.lock()
+        guard let eng = engine else {
+            engineLock.unlock()
+            return
+        }
+        engineInFlightGroup.enter()
+        engineLock.unlock()
+        defer { engineInFlightGroup.leave() }
+        body(eng)
     }
 
     /// Resolves a writable container path strictly inside the sandboxed SysExt's own container
@@ -211,7 +266,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
         }
 
         var infoCF: CFDictionary?
-        let infoFlags = SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSDynamicInformation)
+        let infoFlags = SecCSFlags(rawValue: kSecCSSigningInformation)
         guard SecCodeCopySigningInformation(sCode, infoFlags, &infoCF) == errSecSuccess,
               let info = infoCF as? [String: Any]
         else {
@@ -251,7 +306,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     }
 
     func ping(reply: @escaping (Bool, String) -> Void) {
-        let ready = currentEngine() != nil
+        let ready = isEngineActive()
         reply(ready, ready ? "ready" : "stopped")
     }
 
@@ -260,22 +315,23 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
         hostCtxJson: String,
         reply: @escaping (Bool, String?) -> Void
     ) {
-        guard let eng = currentEngine() else {
-            reply(false, "NetExtEngine not initialized")
-            return
-        }
         let effectiveHostCtx = hostCtxJson.isEmpty ? queryHostNetworkContextJson() : hostCtxJson
-        let planPtr: UnsafeMutablePointer<CChar>? = cfgJson.withCString { cfgPtr in
-            effectiveHostCtx.withCString { hostPtr in
-                adshield_netext_apply_config_json(eng, cfgPtr, hostPtr)
+        let planStr: String? = withEngine { eng in
+            let planPtr: UnsafeMutablePointer<CChar>? = cfgJson.withCString { cfgPtr in
+                effectiveHostCtx.withCString { hostPtr in
+                    adshield_netext_apply_config_json(eng, cfgPtr, hostPtr)
+                }
             }
-        }
-        guard let planPtr else {
-            reply(false, "Failed to apply ServiceConfig JSON")
+            guard let planPtr else { return nil }
+            let result = String(cString: planPtr)
+            adshield_netext_string_free(planPtr)
+            return result
+        } ?? nil
+
+        guard let planStr else {
+            reply(false, "NetExtEngine unavailable or failed to apply ServiceConfig JSON")
             return
         }
-        let planStr = String(cString: planPtr)
-        adshield_netext_string_free(planPtr)
 
         if let data = planStr.data(using: .utf8),
            let plan = try? JSONDecoder().decode(ReconfigPlanDTO.self, from: data)
@@ -292,11 +348,12 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     }
 
     func reloadSnapshot(atPath stagedPath: String, reply: @escaping (Bool, String?) -> Void) {
-        guard let eng = currentEngine() else {
+        guard let rc = withEngine({ eng in
+            stagedPath.withCString { adshield_netext_reload_snapshot(eng, $0) }
+        }) else {
             reply(false, "NetExtEngine not initialized")
             return
         }
-        let rc = stagedPath.withCString { adshield_netext_reload_snapshot(eng, $0) }
         if rc == 0 {
             reply(true, nil)
         } else {
@@ -311,25 +368,26 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
         ttlSecs: UInt64,
         reply: @escaping (Bool, String?) -> Void
     ) {
-        guard let eng = currentEngine() else {
-            reply(false, "NetExtEngine not initialized")
-            return
-        }
-        let rc: Int32 = intermediateDer.withUnsafeBytes { interRaw in
-            rootDer.withUnsafeBytes { rootRaw in
-                keyPkcs8Der.withUnsafeBytes { keyRaw in
-                    adshield_netext_install_intermediate_ca(
-                        eng,
-                        interRaw.bindMemory(to: UInt8.self).baseAddress,
-                        intermediateDer.count,
-                        rootRaw.bindMemory(to: UInt8.self).baseAddress,
-                        rootDer.count,
-                        keyRaw.bindMemory(to: UInt8.self).baseAddress,
-                        keyPkcs8Der.count,
-                        ttlSecs
-                    )
+        guard let rc: Int32 = withEngine({ eng in
+            intermediateDer.withUnsafeBytes { interRaw in
+                rootDer.withUnsafeBytes { rootRaw in
+                    keyPkcs8Der.withUnsafeBytes { keyRaw in
+                        adshield_netext_install_intermediate_ca(
+                            eng,
+                            interRaw.bindMemory(to: UInt8.self).baseAddress,
+                            intermediateDer.count,
+                            rootRaw.bindMemory(to: UInt8.self).baseAddress,
+                            rootDer.count,
+                            keyRaw.bindMemory(to: UInt8.self).baseAddress,
+                            keyPkcs8Der.count,
+                            ttlSecs
+                        )
+                    }
                 }
             }
+        }) else {
+            reply(false, "NetExtEngine not initialized")
+            return
         }
         if rc == 0 {
             reply(true, nil)
@@ -339,6 +397,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     }
 
     func stopProtection(reply: @escaping (Bool) -> Void) {
+        closeAllTcpSessions()
         closeAllUdpBridges()
         setTunnelNetworkSettings(nil) { _ in
             reply(true)
@@ -355,7 +414,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
                 return startLegacyUdpFlowPump(udpFlow)
             }
         }
-        guard let tcpFlow = flow as? NEAppProxyTCPFlow, let eng = currentEngine() else {
+        guard let tcpFlow = flow as? NEAppProxyTCPFlow else {
             return false
         }
         guard let (remoteHost, remotePort) = extractTcpRemoteEndpoint(from: tcpFlow) else {
@@ -363,22 +422,26 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
         }
 
         let (bundleId, execPath, pid) = extractProcessIdentity(from: flow.metaData)
-        let decision = Int(remoteHost.withCString { ipPtr in
-            (bundleId ?? "").withCString { bidPtr in
-                (execPath ?? "").withCString { pathPtr in
-                    adshield_netext_evaluate_tcp_flow(
-                        eng,
-                        ipPtr,
-                        remotePort,
-                        bundleId == nil ? nil : bidPtr,
-                        execPath == nil ? nil : pathPtr,
-                        pid
-                    )
+        guard let decisionInt: Int = withEngine({ eng in
+            Int(remoteHost.withCString { ipPtr in
+                (bundleId ?? "").withCString { bidPtr in
+                    (execPath ?? "").withCString { pathPtr in
+                        adshield_netext_evaluate_tcp_flow(
+                            eng,
+                            ipPtr,
+                            remotePort,
+                            bundleId == nil ? nil : bidPtr,
+                            execPath == nil ? nil : pathPtr,
+                            pid
+                        )
+                    }
                 }
-            }
-        })
+            })
+        }) else {
+            return false
+        }
 
-        switch decision {
+        switch decisionInt {
         case Int(ADSHIELD_FLOW_BYPASS_NATIVE):
             return false
         case Int(ADSHIELD_FLOW_BLOCK_RESET), Int(ADSHIELD_FLOW_NULL_IP_RESET):
@@ -408,21 +471,44 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     }
 
     private func tryAcquireTcpFlowSlot() -> Bool {
-        flowCountLock.lock()
-        defer { flowCountLock.unlock() }
-        guard activeTcpFlows < maxConcurrentTcpFlows else {
+        flowRegistryLock.lock()
+        defer { flowRegistryLock.unlock() }
+        guard activeTcpSlots < maxConcurrentTcpFlows else {
             return false
         }
-        activeTcpFlows += 1
+        activeTcpSlots += 1
         return true
     }
 
     private func releaseTcpFlowSlot() {
-        flowCountLock.lock()
-        if activeTcpFlows > 0 {
-            activeTcpFlows -= 1
+        flowRegistryLock.lock()
+        if activeTcpSlots > 0 {
+            activeTcpSlots -= 1
         }
-        flowCountLock.unlock()
+        flowRegistryLock.unlock()
+    }
+
+    private func registerTcpSession(_ tcpFlow: NEAppProxyTCPFlow, state: TcpFlowBridgeState) {
+        flowRegistryLock.lock()
+        activeTcpSessions[ObjectIdentifier(state)] = (tcpFlow, state)
+        flowRegistryLock.unlock()
+    }
+
+    private func unregisterTcpSession(_ state: TcpFlowBridgeState) {
+        flowRegistryLock.lock()
+        activeTcpSessions.removeValue(forKey: ObjectIdentifier(state))
+        flowRegistryLock.unlock()
+    }
+
+    private func closeAllTcpSessions() {
+        flowRegistryLock.lock()
+        let sessions = Array(activeTcpSessions.values)
+        activeTcpSessions.removeAll()
+        flowRegistryLock.unlock()
+
+        for (tcpFlow, state) in sessions {
+            abortTcpFlow(tcpFlow, state: state, error: nil)
+        }
     }
 
     // MARK: - Bidirectional TCP Proxy Bridge (256 KiB Bounded Window, Split Read/Write)
@@ -487,23 +573,25 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     ) {
         openFlow(tcpFlow) { [weak self] error in
             guard let self else { return }
-            guard error == nil, let eng = self.currentEngine() else {
+            guard error == nil else {
                 tcpFlow.closeReadWithError(error)
                 tcpFlow.closeWriteWithError(error)
                 self.releaseTcpFlowSlot()
                 return
             }
 
-            let flowId: UInt64 = remoteHost.withCString { hostPtr in
-                (appName ?? "").withCString { appPtr in
-                    adshield_netext_open_tcp_flow(
-                        eng,
-                        hostPtr,
-                        remotePort,
-                        appName == nil ? nil : appPtr
-                    )
+            let flowId: UInt64 = self.withEngine { eng in
+                remoteHost.withCString { hostPtr in
+                    (appName ?? "").withCString { appPtr in
+                        adshield_netext_open_tcp_flow(
+                            eng,
+                            hostPtr,
+                            remotePort,
+                            appName == nil ? nil : appPtr
+                        )
+                    }
                 }
-            }
+            } ?? 0
             guard flowId != 0 else {
                 let err = NSError(domain: "com.adshield.app.netext", code: 2)
                 tcpFlow.closeReadWithError(err)
@@ -513,14 +601,25 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
             }
 
             let state = TcpFlowBridgeState(flowId: flowId)
+            self.registerTcpSession(tcpFlow, state: state)
+            if !self.isEngineActive() {
+                self.abortTcpFlow(tcpFlow, state: state, error: nil)
+                return
+            }
             self.pumpTcpClientToRust(tcpFlow: tcpFlow, state: state)
             self.pumpTcpRustToClient(tcpFlow: tcpFlow, state: state)
         }
     }
 
-    private func finalizeTcpFlow(_ state: TcpFlowBridgeState, _ decision: (shouldCloseRust: Bool, shouldReleaseSlot: Bool)) {
-        if decision.shouldCloseRust, let eng = currentEngine() {
-            adshield_netext_close_tcp_flow(eng, state.flowId)
+    private func finalizeTcpFlow(
+        _ state: TcpFlowBridgeState,
+        _ decision: (shouldCloseRust: Bool, shouldReleaseSlot: Bool)
+    ) {
+        if decision.shouldCloseRust {
+            unregisterTcpSession(state)
+            withEngineForTeardown { eng in
+                adshield_netext_close_tcp_flow(eng, state.flowId)
+            }
         }
         if decision.shouldReleaseSlot {
             releaseTcpFlowSlot()
@@ -535,22 +634,21 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     }
 
     private func pumpTcpClientToRust(tcpFlow: NEAppProxyTCPFlow, state: TcpFlowBridgeState) {
-        if state.isClosed { return }
+        if state.isClosed || !isEngineActive() { return }
         tcpFlow.readData { [weak self] data, readErr in
             guard let self else { return }
             if let readErr {
                 self.abortTcpFlow(tcpFlow, state: state, error: readErr)
                 return
             }
-            guard let eng = self.currentEngine() else {
-                self.abortTcpFlow(tcpFlow, state: state, error: nil)
-                return
-            }
             guard let data, !data.isEmpty else {
                 // Clean client FIN (half-close): signal EOF to Rust write half while allowing
                 // server->client response bytes to finish draining!
-                self.tcpWriteQueue.async {
-                    _ = adshield_netext_finish_tcp_client_write(eng, state.flowId)
+                self.tcpWriteQueue.async { [weak self] in
+                    guard let self else { return }
+                    _ = self.withEngine { eng in
+                        adshield_netext_finish_tcp_client_write(eng, state.flowId)
+                    }
                     tcpFlow.closeReadWithError(nil)
                     let decision = state.markClientReadDone()
                     self.finalizeTcpFlow(state, decision)
@@ -558,15 +656,18 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
                 return
             }
 
-            self.tcpWriteQueue.async {
-                let rc: Int32 = data.withUnsafeBytes { rawBuf in
-                    adshield_netext_push_tcp_client_bytes(
-                        eng,
-                        state.flowId,
-                        rawBuf.bindMemory(to: UInt8.self).baseAddress,
-                        data.count
-                    )
-                }
+            self.tcpWriteQueue.async { [weak self] in
+                guard let self else { return }
+                let rc: Int32 = self.withEngine { eng in
+                    data.withUnsafeBytes { rawBuf in
+                        adshield_netext_push_tcp_client_bytes(
+                            eng,
+                            state.flowId,
+                            rawBuf.bindMemory(to: UInt8.self).baseAddress,
+                            data.count
+                        )
+                    }
+                } ?? -1
                 if rc == 0 && !state.isClosed {
                     self.pumpTcpClientToRust(tcpFlow: tcpFlow, state: state)
                 } else {
@@ -581,11 +682,12 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
             guard let self else { return }
             var buf = [UInt8](repeating: 0, count: 32 * 1024)
             while !state.isClosed {
-                guard let eng = self.currentEngine() else {
+                guard let n: Int64 = self.withEngine({ eng in
+                    adshield_netext_read_tcp_server_bytes(eng, state.flowId, &buf, buf.count, 5000)
+                }) else {
                     self.abortTcpFlow(tcpFlow, state: state, error: nil)
                     return
                 }
-                let n = adshield_netext_read_tcp_server_bytes(eng, state.flowId, &buf, buf.count, 5000)
                 if n == Int64(ADSHIELD_IO_TIMEOUT) {
                     continue
                 }
@@ -616,7 +718,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
         }
     }
 
-    // MARK: - RFC 7766 Persistent TCP DNS Framing (Fragmentation + Pipelined Queries)
+    // MARK: - RFC 7766 Persistent TCP DNS Framing (Fragmentation + Pipelined Queries + Half-Close)
 
     private func pumpTcpDnsFlow(_ tcpFlow: NEAppProxyTCPFlow) {
         openFlow(tcpFlow) { [weak self] error in
@@ -626,17 +728,24 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
                 return
             }
             let writeSerialQueue = DispatchQueue(label: "com.adshield.app.netext.tcpdns.write")
-            self.readTcpDnsFrames(tcpFlow, buffer: Data(), writeSerialQueue: writeSerialQueue)
+            let pendingQueries = DispatchGroup()
+            self.readTcpDnsFrames(
+                tcpFlow,
+                buffer: Data(),
+                writeSerialQueue: writeSerialQueue,
+                pendingQueries: pendingQueries
+            )
         }
     }
 
     private func readTcpDnsFrames(
         _ tcpFlow: NEAppProxyTCPFlow,
         buffer existingBuffer: Data,
-        writeSerialQueue: DispatchQueue
+        writeSerialQueue: DispatchQueue,
+        pendingQueries: DispatchGroup
     ) {
         tcpFlow.readData { [weak self] data, error in
-            guard let self, let eng = self.currentEngine() else {
+            guard let self, self.isEngineActive() else {
                 tcpFlow.closeReadWithError(error)
                 tcpFlow.closeWriteWithError(error)
                 return
@@ -647,9 +756,11 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
                 return
             }
             guard let chunk = data, !chunk.isEmpty else {
-                // Clean client EOF on persistent RFC 7766 TCP DNS connection.
+                // Clean client FIN (half-close, e.g. `dig +tcp` / `mDNSResponder`):
+                // wait for ALL in-flight `dnsQueue` queries to finish resolving AND writing their
+                // framed replies before closing the write half!
                 tcpFlow.closeReadWithError(nil)
-                writeSerialQueue.async {
+                pendingQueries.notify(queue: writeSerialQueue) {
                     tcpFlow.closeWriteWithError(nil)
                 }
                 return
@@ -682,34 +793,49 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
                 let query = Data(buffer[payloadStart..<payloadEnd])
                 buffer.removeSubrange(firstIdx..<payloadEnd)
 
+                pendingQueries.enter()
                 self.dnsQueue.async { [weak self] in
-                    guard let self, self.currentEngine() != nil else { return }
+                    guard let self else {
+                        pendingQueries.leave()
+                        return
+                    }
                     var outBuf = [UInt8](repeating: 0, count: 65535)
                     var written = 0
-                    let rc = query.withUnsafeBytes { rawBuf -> Int32 in
-                        adshield_netext_resolve_dns_wire(
-                            eng,
-                            rawBuf.bindMemory(to: UInt8.self).baseAddress,
-                            query.count,
-                            &outBuf,
-                            outBuf.count,
-                            &written
-                        )
-                    }
+                    let rc: Int32 = self.withEngine { eng in
+                        query.withUnsafeBytes { rawBuf -> Int32 in
+                            adshield_netext_resolve_dns_wire(
+                                eng,
+                                rawBuf.bindMemory(to: UInt8.self).baseAddress,
+                                query.count,
+                                &outBuf,
+                                outBuf.count,
+                                &written
+                            )
+                        }
+                    } ?? -1
                     if rc == 0 && written > 0 && written <= 65535 {
                         var framed = Data(capacity: 2 + written)
                         framed.append(UInt8((written >> 8) & 0xFF))
                         framed.append(UInt8(written & 0xFF))
                         framed.append(contentsOf: outBuf.prefix(written))
                         writeSerialQueue.async {
-                            tcpFlow.write(framed) { _ in }
+                            tcpFlow.write(framed) { _ in
+                                pendingQueries.leave()
+                            }
                         }
+                    } else {
+                        pendingQueries.leave()
                     }
                 }
             }
 
             // Continue reading remaining fragmented bytes and subsequent queries on this connection.
-            self.readTcpDnsFrames(tcpFlow, buffer: buffer, writeSerialQueue: writeSerialQueue)
+            self.readTcpDnsFrames(
+                tcpFlow,
+                buffer: buffer,
+                writeSerialQueue: writeSerialQueue,
+                pendingQueries: pendingQueries
+            )
         }
     }
 
@@ -754,8 +880,10 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
             }
             lock.unlock()
 
-            if shouldCloseNew, let eng = provider?.currentEngine() {
-                adshield_netext_close_h3_session(eng, sessionId)
+            if shouldCloseNew {
+                provider?.withEngineForTeardown { eng in
+                    adshield_netext_close_h3_session(eng, sessionId)
+                }
             }
         }
 
@@ -871,32 +999,34 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
             for c in conns {
                 c.cancel()
             }
-            if let eng = provider?.currentEngine() {
-                for sid in sessions {
-                    adshield_netext_close_h3_session(eng, sid)
+            if !sessions.isEmpty {
+                provider?.withEngineForTeardown { eng in
+                    for sid in sessions {
+                        adshield_netext_close_h3_session(eng, sid)
+                    }
                 }
             }
         }
     }
 
     private func registerUdpBridge(_ bridge: UdpFlowBridge) {
-        flowCountLock.lock()
+        flowRegistryLock.lock()
         activeUdpBridges[ObjectIdentifier(bridge)] = bridge
-        flowCountLock.unlock()
+        flowRegistryLock.unlock()
     }
 
     private func unregisterUdpBridge(_ bridge: UdpFlowBridge) {
         bridge.closeAll()
-        flowCountLock.lock()
+        flowRegistryLock.lock()
         activeUdpBridges.removeValue(forKey: ObjectIdentifier(bridge))
-        flowCountLock.unlock()
+        flowRegistryLock.unlock()
     }
 
     private func closeAllUdpBridges() {
-        flowCountLock.lock()
+        flowRegistryLock.lock()
         let bridges = Array(activeUdpBridges.values)
         activeUdpBridges.removeAll()
-        flowCountLock.unlock()
+        flowRegistryLock.unlock()
         for bridge in bridges {
             bridge.closeAll()
         }
@@ -904,10 +1034,14 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
 
     @available(macOS 15.0, *)
     fileprivate func startUdpFlowPump(_ flow: NEAppProxyUDPFlow) -> Bool {
-        guard currentEngine() != nil else { return false }
+        guard isEngineActive() else { return false }
         let (bundleId, execPath, _) = extractProcessIdentity(from: flow.metaData)
         let bridge = UdpFlowBridge(provider: self, flow: flow)
         registerUdpBridge(bridge)
+        if !isEngineActive() {
+            unregisterUdpBridge(bridge)
+            return false
+        }
 
         openFlow(flow) { [weak self] error in
             guard let self, error == nil else {
@@ -971,10 +1105,14 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     }
 
     private func startLegacyUdpFlowPump(_ flow: NEAppProxyUDPFlow) -> Bool {
-        guard currentEngine() != nil else { return false }
+        guard isEngineActive() else { return false }
         let (bundleId, execPath, _) = extractProcessIdentity(from: flow.metaData)
         let bridge = UdpFlowBridge(provider: self, flow: flow)
         registerUdpBridge(bridge)
+        if !isEngineActive() {
+            unregisterUdpBridge(bridge)
+            return false
+        }
 
         openFlow(flow) { [weak self] error in
             guard let self, error == nil else {
@@ -1050,19 +1188,21 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
         bundleId: String?,
         execPath: String?
     ) {
-        guard let eng = currentEngine(), !bridge.isClosed else { return }
+        guard !bridge.isClosed else { return }
         let endpointKey = "\(hostStr):\(portNum)"
 
         // If an HTTP/3 MITM session is already active for this endpoint, forward datagram straight to quinn.
         if let activeH3Id = bridge.existingH3Session(for: endpointKey) {
-            let rc: Int32 = payload.withUnsafeBytes { rawBuf in
-                adshield_netext_push_h3_client_datagram(
-                    eng,
-                    activeH3Id,
-                    rawBuf.bindMemory(to: UInt8.self).baseAddress,
-                    payload.count
-                )
-            }
+            let rc: Int32 = withEngine { eng in
+                payload.withUnsafeBytes { rawBuf in
+                    adshield_netext_push_h3_client_datagram(
+                        eng,
+                        activeH3Id,
+                        rawBuf.bindMemory(to: UInt8.self).baseAddress,
+                        payload.count
+                    )
+                }
+            } ?? -1
             if rc == 0 {
                 return
             }
@@ -1070,44 +1210,50 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
         }
 
         var sessionOrReplayId: UInt64 = 0
-        let action = Int(payload.withUnsafeBytes { rawBuf -> Int32 in
-            let basePtr = rawBuf.bindMemory(to: UInt8.self).baseAddress
-            return hostStr.withCString { ipPtr in
-                (bundleId ?? "").withCString { bidPtr in
-                    (execPath ?? "").withCString { pathPtr in
-                        adshield_netext_route_udp_datagram(
-                            eng,
-                            ipPtr,
-                            portNum,
-                            basePtr,
-                            payload.count,
-                            bundleId == nil ? nil : bidPtr,
-                            execPath == nil ? nil : pathPtr,
-                            &sessionOrReplayId
-                        )
+        guard let action: Int = withEngine({ eng in
+            Int(payload.withUnsafeBytes { rawBuf -> Int32 in
+                let basePtr = rawBuf.bindMemory(to: UInt8.self).baseAddress
+                return hostStr.withCString { ipPtr in
+                    (bundleId ?? "").withCString { bidPtr in
+                        (execPath ?? "").withCString { pathPtr in
+                            adshield_netext_route_udp_datagram(
+                                eng,
+                                ipPtr,
+                                portNum,
+                                basePtr,
+                                payload.count,
+                                bundleId == nil ? nil : bidPtr,
+                                execPath == nil ? nil : pathPtr,
+                                &sessionOrReplayId
+                            )
+                        }
                     }
                 }
-            }
-        })
+            })
+        }) else {
+            return
+        }
 
         switch action {
         case Int(ADSHIELD_UDP_DISPATCH_DNS):
             // Dispatch off the NetworkExtension callback queue so slow encrypted DNS never stalls other flows!
             dnsQueue.async { [weak self] in
-                guard let self, !bridge.isClosed, self.currentEngine() != nil else { return }
+                guard let self, !bridge.isClosed else { return }
                 var outBuf = [UInt8](repeating: 0, count: 4096)
                 var written: Int = 0
-                let rc = payload.withUnsafeBytes { rawBuf -> Int32 in
-                    let basePtr = rawBuf.bindMemory(to: UInt8.self).baseAddress
-                    return adshield_netext_resolve_dns_wire(
-                        eng,
-                        basePtr,
-                        payload.count,
-                        &outBuf,
-                        outBuf.count,
-                        &written
-                    )
-                }
+                let rc: Int32 = self.withEngine { eng in
+                    payload.withUnsafeBytes { rawBuf -> Int32 in
+                        let basePtr = rawBuf.bindMemory(to: UInt8.self).baseAddress
+                        return adshield_netext_resolve_dns_wire(
+                            eng,
+                            basePtr,
+                            payload.count,
+                            &outBuf,
+                            outBuf.count,
+                            &written
+                        )
+                    }
+                } ?? -1
                 if rc == 0 && written > 0 {
                     bridge.writeReply(Data(outBuf.prefix(written)), to: replyEndpoint)
                 }
@@ -1122,21 +1268,23 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
                 bridge.sendRawDatagram(payload, host: hostStr, port: portNum, replyEndpoint: replyEndpoint)
                 return
             }
-            var replayBuf = [UInt8](repeating: 0, count: 65535)
-            while true {
-                let n = adshield_netext_pop_udp_replay_datagram(
-                    eng,
-                    sessionOrReplayId,
-                    &replayBuf,
-                    replayBuf.count
-                )
-                if n <= 0 { break }
-                bridge.sendRawDatagram(
-                    Data(replayBuf.prefix(Int(n))),
-                    host: hostStr,
-                    port: portNum,
-                    replyEndpoint: replyEndpoint
-                )
+            let replayPackets: [Data] = withEngine { eng in
+                var collected: [Data] = []
+                var replayBuf = [UInt8](repeating: 0, count: 65535)
+                while true {
+                    let n = adshield_netext_pop_udp_replay_datagram(
+                        eng,
+                        sessionOrReplayId,
+                        &replayBuf,
+                        replayBuf.count
+                    )
+                    if n <= 0 { break }
+                    collected.append(Data(replayBuf.prefix(Int(n))))
+                }
+                return collected
+            } ?? []
+            for pkt in replayPackets {
+                bridge.sendRawDatagram(pkt, host: hostStr, port: portNum, replyEndpoint: replyEndpoint)
             }
 
         case Int(ADSHIELD_UDP_MITM_HTTP3):
@@ -1169,8 +1317,11 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
             guard let self else { return }
             var outBuf = [UInt8](repeating: 0, count: 65535)
             while !bridge.isClosed {
-                guard let eng = self.currentEngine() else { break }
-                let n = adshield_netext_read_h3_server_datagram(eng, sessionId, &outBuf, outBuf.count, 5000)
+                guard let n: Int64 = self.withEngine({ eng in
+                    adshield_netext_read_h3_server_datagram(eng, sessionId, &outBuf, outBuf.count, 5000)
+                }) else {
+                    break
+                }
                 if n == Int64(ADSHIELD_IO_TIMEOUT) {
                     continue
                 }
@@ -1180,7 +1331,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
                 bridge.writeReply(Data(outBuf.prefix(Int(n))), to: replyEndpoint)
             }
             bridge.removeH3Session(for: endpointKey, matching: sessionId)
-            if let eng = self.currentEngine() {
+            self.withEngineForTeardown { eng in
                 adshield_netext_close_h3_session(eng, sessionId)
             }
         }
@@ -1240,22 +1391,28 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     // MARK: - Dynamic Network Settings (IPv4 + IPv6 + UDP/53 + Loopback + SCDynamicStore Refresh)
 
     private func applyInitialNetworkSettings(completionHandler: @escaping (Error?) -> Void) {
-        guard let eng = currentEngine() else {
-            completionHandler(NSError(domain: "com.adshield.app.netext", code: 1))
+        let hostCtxJson = queryHostNetworkContextJson()
+        let jsonStr: String? = withEngine { eng in
+            guard let rulesPtr = hostCtxJson.withCString({ adshield_netext_compute_ne_rules_json(eng, $0) }) else {
+                return nil
+            }
+            let str = String(cString: rulesPtr)
+            adshield_netext_string_free(rulesPtr)
+            return str
+        } ?? nil
+
+        if let jsonStr,
+           let data = jsonStr.data(using: .utf8),
+           let parsed = try? JSONDecoder().decode(ComputedNeRuleSetDTO.self, from: data),
+           !parsed.included.isEmpty
+        {
+            applyComputedNeRules(parsed, completionHandler: completionHandler)
             return
         }
-        let hostCtxJson = queryHostNetworkContextJson()
-        let rulesPtr = hostCtxJson.withCString { adshield_netext_compute_ne_rules_json(eng, $0) }
-        if let rulesPtr {
-            let jsonStr = String(cString: rulesPtr)
-            adshield_netext_string_free(rulesPtr)
-            if let data = jsonStr.data(using: .utf8),
-               let parsed = try? JSONDecoder().decode(ComputedNeRuleSetDTO.self, from: data),
-               !parsed.included.isEmpty
-            {
-                applyComputedNeRules(parsed, completionHandler: completionHandler)
-                return
-            }
+
+        guard isEngineActive() else {
+            completionHandler(NSError(domain: "com.adshield.app.netext", code: 1))
+            return
         }
 
         // Baseline dual-stack fallback covering IPv4 + IPv6 TCP, UDP/53 (DNS), and UDP/443 (QUIC/H3).
@@ -1376,6 +1533,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     }
 
     private func refreshNetworkSettingsOnNetworkChange() {
+        guard isEngineActive() else { return }
         applyInitialNetworkSettings { [weak self] err in
             guard let self else { return }
             if let err {
