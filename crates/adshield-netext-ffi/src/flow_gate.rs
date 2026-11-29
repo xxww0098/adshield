@@ -13,11 +13,52 @@
 
 use std::{net::IpAddr, sync::Arc};
 
-use adshield_filter::{OwnedSnapshot, SnapshotVerdict};
+use adshield_filter::{
+    OwnedSnapshot, SnapshotVerdict, domain_matches_suffix, normalize_domain,
+};
 use adshield_proto::{FilteredAppEntry, ServiceConfig, wildcard_glob_matches};
 use adshield_tls::{QuicInitialReassembler, QuicReassemblyOutcome, SslExclusionPolicy};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
+
+/// Parsed destination target from a macOS `NEAppProxyFlow` remote endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlowTarget {
+    /// Concrete IPv4 or IPv6 literal (with any IPv6 `%zone` scope index stripped).
+    Ip(IpAddr),
+    /// Normalized domain hostname (e.g. from `URLSession` / `Network.framework` endpoints).
+    Domain(String),
+}
+
+/// Parses a raw endpoint host string from `NEAppProxyFlow` into an IP literal (stripping
+/// brackets `[...]` and IPv6 `%zone` suffixes like `fe80::1%en0`) or a normalized domain name.
+#[must_use]
+pub fn parse_endpoint_target(raw: &str) -> Option<FlowTarget> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed)
+        .trim();
+    if unbracketed.is_empty() {
+        return None;
+    }
+
+    // Strip IPv6 zone index (`fe80::1%en0` -> `fe80::1`) before IP parsing.
+    let ip_candidate = if unbracketed.contains(':') {
+        unbracketed.split('%').next().unwrap_or(unbracketed)
+    } else {
+        unbracketed
+    };
+    if let Ok(ip) = ip_candidate.parse::<IpAddr>() {
+        return Some(FlowTarget::Ip(ip));
+    }
+
+    normalize_domain(unbracketed).map(FlowTarget::Domain)
+}
 
 /// Process identity metadata extracted synchronously from `NEAppProxyFlow.metaData`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +218,71 @@ impl FlowGate {
         FlowGateDecision::InterceptProxyPipeline
     }
 
+    /// Evaluates an incoming TCP flow given a raw endpoint host string (IPv4, IPv6, zone-scoped
+    /// IPv6 such as `fe80::1%en0`, or domain hostname from `URLSession`/`Network.framework`).
+    #[must_use]
+    pub fn evaluate_tcp_endpoint(
+        &self,
+        raw_host: &str,
+        dst_port: u16,
+        app: &FlowAppMeta,
+    ) -> FlowGateDecision {
+        let Some(target) = parse_endpoint_target(raw_host) else {
+            return FlowGateDecision::BypassNative;
+        };
+        match target {
+            FlowTarget::Ip(ip) => self.evaluate_tcp_flow(ip, dst_port, app),
+            FlowTarget::Domain(domain) => self.evaluate_tcp_domain(&domain, dst_port, app),
+        }
+    }
+
+    /// Runs the Three-Gate evaluation for a hostname-addressed TCP flow (e.g. `URLSession` /
+    /// `NWConnection` domain endpoints).
+    #[must_use]
+    pub fn evaluate_tcp_domain(
+        &self,
+        domain: &str,
+        dst_port: u16,
+        app: &FlowAppMeta,
+    ) -> FlowGateDecision {
+        let cfg = Arc::clone(&self.config.read());
+        if !cfg.protection_enabled {
+            return FlowGateDecision::BypassNative;
+        }
+
+        let snap_opt = self.snapshot.read().clone();
+        if self.fail_closed_when_unready && snap_opt.is_none() {
+            return FlowGateDecision::BlockAndReset;
+        }
+
+        // Gate 1: System-wide port 53 DNS exception.
+        if dst_port == 53 && cfg.dns.enabled {
+            if is_app_dns_excluded(app, &cfg.apps.dns_exclude_bundle_ids) {
+                return FlowGateDecision::BypassNative;
+            }
+            return FlowGateDecision::InterceptDnsInProcess;
+        }
+
+        // Honor configured NetworkExtension excluded domains before intercepting.
+        if is_domain_excluded(domain, &cfg.network.exclude_domains) {
+            return FlowGateDecision::BypassNative;
+        }
+
+        // Gate 2: Application allowlist check.
+        if !is_app_in_filter_allowlist(app, &cfg.apps.filtered_apps) {
+            return FlowGateDecision::BypassNative;
+        }
+
+        // Gate 2b: Domain rule evaluation against the immutable mmap snapshot.
+        if let Some(ref snap) = snap_opt
+            && snap.view().evaluate_domain(domain).is_blocked()
+        {
+            return FlowGateDecision::BlockAndReset;
+        }
+
+        FlowGateDecision::InterceptProxyPipeline
+    }
+
     /// Evaluates EVERY individual datagram received on an unconnected `NEAppProxyUDPFlow`
     /// (`handleNewUDPFlow`), since subsequent datagrams can target arbitrary `(ip, port)` endpoints.
     pub fn route_udp_datagram(
@@ -216,6 +322,75 @@ impl FlowGate {
             }
         }
 
+        self.route_udp_quic_or_passthrough(&cfg, None, dst_port, payload, app)
+    }
+
+    /// Evaluates a UDP datagram targeting a raw endpoint host string (IPv4, IPv6, zone-scoped
+    /// IPv6 like `fe80::1%en0`, or domain hostname).
+    pub fn route_udp_endpoint(
+        &self,
+        raw_host: &str,
+        dst_port: u16,
+        payload: &[u8],
+        app: &FlowAppMeta,
+    ) -> UdpDatagramAction {
+        let Some(target) = parse_endpoint_target(raw_host) else {
+            return UdpDatagramAction::PassThroughRaw;
+        };
+        match target {
+            FlowTarget::Ip(ip) => self.route_udp_datagram(ip, dst_port, payload, app),
+            FlowTarget::Domain(domain) => {
+                self.route_udp_domain(&domain, dst_port, payload, app)
+            }
+        }
+    }
+
+    /// Evaluates a UDP datagram addressed by domain hostname against Gates 1-2, snapshot domain
+    /// rules, and QUIC/HTTP3 pre-reassembly.
+    pub fn route_udp_domain(
+        &self,
+        domain: &str,
+        dst_port: u16,
+        payload: &[u8],
+        app: &FlowAppMeta,
+    ) -> UdpDatagramAction {
+        let cfg = Arc::clone(&self.config.read());
+        if !cfg.protection_enabled {
+            return UdpDatagramAction::PassThroughRaw;
+        }
+
+        if dst_port == 53 && cfg.dns.enabled {
+            if is_app_dns_excluded(app, &cfg.apps.dns_exclude_bundle_ids) {
+                return UdpDatagramAction::PassThroughRaw;
+            }
+            return UdpDatagramAction::DispatchDnsInProcess;
+        }
+
+        if is_domain_excluded(domain, &cfg.network.exclude_domains) {
+            return UdpDatagramAction::PassThroughRaw;
+        }
+
+        if !is_app_in_filter_allowlist(app, &cfg.apps.filtered_apps) {
+            return UdpDatagramAction::PassThroughRaw;
+        }
+
+        if let Some(ref snap) = *self.snapshot.read()
+            && snap.view().evaluate_domain(domain).is_blocked()
+        {
+            return UdpDatagramAction::DropBlocked;
+        }
+
+        self.route_udp_quic_or_passthrough(&cfg, Some(domain), dst_port, payload, app)
+    }
+
+    fn route_udp_quic_or_passthrough(
+        &self,
+        cfg: &ServiceConfig,
+        fallback_domain: Option<&str>,
+        dst_port: u16,
+        payload: &[u8],
+        app: &FlowAppMeta,
+    ) -> UdpDatagramAction {
         // Legacy gQUIC block + bounded RFC 9001 PQ QUIC Initial pre-reassembler on UDP/443 (or force_udp).
         if dst_port == 443 || cfg.network.force_udp {
             let outcome = self.quic_reassembler.lock().ingest(payload);
@@ -229,15 +404,16 @@ impl FlowGate {
                     buffered_datagrams,
                     ..
                 } => {
+                    let effective_sni = sni.or_else(|| fallback_domain.map(str::to_owned));
                     let h3_mitm_enabled = cfg.https.enabled && cfg.https.filter_http3;
-                    let excluded = sni.as_deref().is_some_and(|h| {
+                    let excluded = effective_sni.as_deref().is_some_and(|h| {
                         self.ssl_exclusions
                             .read()
                             .is_excluded(h, app.bundle_id.as_deref())
                     });
                     if h3_mitm_enabled && !excluded {
                         UdpDatagramAction::MitmHttp3 {
-                            sni,
+                            sni: effective_sni,
                             alpns,
                             buffered_datagrams,
                         }
@@ -266,6 +442,13 @@ fn build_ssl_policy(cfg: &ServiceConfig) -> SslExclusionPolicy {
             cfg.https.always_filter_ev_domains.iter().cloned(),
         )
     }
+}
+
+fn is_domain_excluded(normalized_domain: &str, excluded_domains: &[String]) -> bool {
+    excluded_domains.iter().any(|raw| {
+        normalize_domain(raw)
+            .is_some_and(|ex| domain_matches_suffix(normalized_domain, &ex))
+    })
 }
 
 fn is_app_dns_excluded(app: &FlowAppMeta, excluded_ids: &[String]) -> bool {

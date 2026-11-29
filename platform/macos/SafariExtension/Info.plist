@@ -20,6 +20,8 @@
 	<string>0.0.3</string>
 	<key>CFBundleVersion</key>
 	<string>3</string>
+	<key>AdShieldAppGroupIdentifier</key>
+	<string>$(TeamIdentifierPrefix)com.adshield.app</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

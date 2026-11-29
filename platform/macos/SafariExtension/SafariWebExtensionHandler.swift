@@ -5,6 +5,7 @@
 
 import Foundation
 import SafariServices
+import Security
 import os.log
 
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
@@ -12,7 +13,39 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         subsystem: "com.adshield.app.safari-extension",
         category: "SafariWebExtensionHandler"
     )
-    private static let appGroupIdentifier = "group.com.adshield.app"
+    /// Resolves the macOS App Group identifier matching `SafariExtension.entitlements`
+    /// (`$(TeamIdentifierPrefix)com.adshield.app`) via `Info.plist` or runtime `SecCodeCopySelf`
+    /// Team ID lookup — never hardcoding iOS-style `"group.com.adshield.app"`.
+    private static let appGroupIdentifier: String = resolveAppGroupIdentifier()
+
+    private static func resolveAppGroupIdentifier() -> String {
+        if let configured = Bundle.main.object(forInfoDictionaryKey: "AdShieldAppGroupIdentifier") as? String,
+           !configured.isEmpty,
+           !configured.contains("$(")
+        {
+            return configured
+        }
+        var selfCode: SecCode?
+        if SecCodeCopySelf(SecCSFlags(), &selfCode) == errSecSuccess,
+           let code = selfCode
+        {
+            var staticCode: SecStaticCode?
+            if SecCodeCopyStaticCode(code, SecCSFlags(), &staticCode) == errSecSuccess,
+               let sCode = staticCode
+            {
+                var infoCF: CFDictionary?
+                let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+                if SecCodeCopySigningInformation(sCode, flags, &infoCF) == errSecSuccess,
+                   let info = infoCF as? [String: Any],
+                   let teamId = info[kSecCodeInfoTeamIdentifier as String] as? String,
+                   !teamId.isEmpty
+                {
+                    return "\(teamId).com.adshield.app"
+                }
+            }
+        }
+        return "com.adshield.app"
+    }
 
     func beginRequest(with context: NSExtensionContext) {
         let request = context.inputItems.first as? NSExtensionItem

@@ -15,9 +15,15 @@ pub mod reconfig;
 pub mod snapshot_container;
 
 pub use crate::{
-    c_abi::{NetExtEngine, TCP_FLOW_BRIDGE_WINDOW_BYTES},
-    flow_gate::{FlowAppMeta, FlowGate, FlowGateDecision, UdpDatagramAction},
-    h3_mitm::{ChannelUdpSocket, H3MitmError, VirtualUdpPeerHandle, run_h3_mitm_session},
+    c_abi::{NetExtEngine, TCP_FLOW_BRIDGE_WINDOW_BYTES, UdpBridgeOutcome},
+    flow_gate::{
+        FlowAppMeta, FlowGate, FlowGateDecision, FlowTarget, UdpDatagramAction,
+        parse_endpoint_target,
+    },
+    h3_mitm::{
+        ChannelUdpSocket, H3MitmError, VirtualUdpClientReader, VirtualUdpClientWriter,
+        VirtualUdpPeerHandle, run_h3_mitm_session, upstream_quic_bind_addr,
+    },
     reconfig::{ReconfigPlan, ReconfigState, ReconfigStateMachine},
     snapshot_container::{ContainerError, SnapshotContainer},
 };
