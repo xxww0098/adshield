@@ -51,12 +51,15 @@ public final class AdShieldVpnService extends VpnService {
     private static final String PREF_BYPASS_PACKAGES = "bypass_packages";
     private static final String PREF_STATUS_TITLE = "status_title";
     private static final String PREF_STATUS_BODY = "status_body";
+    private static final String PREF_UPSTREAM_ID = "upstream_id";
+    private static final String PREF_CUSTOM_SDNS_STAMP = "custom_sdns_stamp";
 
     public static final String CHANNEL_ID = "adshield_vpn_channel";
     public static final int NOTIFICATION_ID = 1001;
 
     public static final String ACTION_START = "com.adshield.app.vpn.START";
     public static final String ACTION_STOP = "com.adshield.app.vpn.STOP";
+    public static final String ACTION_UPDATE_CONFIG = "com.adshield.app.vpn.UPDATE_CONFIG";
     public static final String ACTION_UPDATE_STATUS = "com.adshield.app.vpn.UPDATE_STATUS";
     public static final String ACTION_UPDATE_BYPASS = "com.adshield.app.vpn.UPDATE_BYPASS";
     public static final String ACTION_CLEAR_DATA = "com.adshield.app.vpn.CLEAR_DATA";
@@ -64,6 +67,8 @@ public final class AdShieldVpnService extends VpnService {
     public static final String EXTRA_BYPASS_PACKAGES = "bypass_packages";
     public static final String EXTRA_STATUS_TITLE = "status_title";
     public static final String EXTRA_STATUS_BODY = "status_body";
+    public static final String EXTRA_UPSTREAM_ID = "upstream_id";
+    public static final String EXTRA_CUSTOM_SDNS_STAMP = "custom_sdns_stamp";
 
     private static final String TUN_IPV4 = "10.111.222.1";
     private static final String DNS_IPV4_PRIMARY = "10.111.222.2";
@@ -91,6 +96,7 @@ public final class AdShieldVpnService extends VpnService {
     }
 
     private static native void nativeEnsureEngineReady();
+    private static native void nativeApplyUpstreamConfig(String upstreamId, String customSdnsStamp);
     private static native byte[] nativeProcessTunPacket(byte[] packet);
     private static native String nativeGetStatsSummary();
     private static native void nativeOnVpnStateChanged(boolean active);
@@ -153,6 +159,21 @@ public final class AdShieldVpnService extends VpnService {
             return START_NOT_STICKY;
         }
 
+        if (ACTION_UPDATE_CONFIG.equals(action)) {
+            final String[] upstreamPair = extractAndPersistUpstreamConfig(intent);
+            if (!running.get()) {
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+            enqueueLifecycle(new Runnable() {
+                @Override
+                public void run() {
+                    safeApplyUpstreamConfig(upstreamPair[0], upstreamPair[1]);
+                }
+            });
+            return START_STICKY;
+        }
+
         if (ACTION_UPDATE_STATUS.equals(action)) {
             applyStatusExtras(intent);
             if (running.get()) {
@@ -166,11 +187,12 @@ public final class AdShieldVpnService extends VpnService {
             if (!running.get()) {
                 return START_NOT_STICKY;
             }
+            final String[] upstreamPair = extractAndPersistUpstreamConfig(intent);
             final int gen = lifecycleGeneration.incrementAndGet();
             enqueueLifecycle(new Runnable() {
                 @Override
                 public void run() {
-                    startTunnelOnLifecycleThread(bypass, gen, startId);
+                    startTunnelOnLifecycleThread(bypass, upstreamPair[0], upstreamPair[1], gen, startId);
                 }
             });
             return START_STICKY;
@@ -183,11 +205,12 @@ public final class AdShieldVpnService extends VpnService {
         startForegroundNotification();
 
         final List<String> bypass = extractAndPersistBypassPackages(intent);
+        final String[] upstreamPair = extractAndPersistUpstreamConfig(intent);
         final int gen = lifecycleGeneration.incrementAndGet();
         enqueueLifecycle(new Runnable() {
             @Override
             public void run() {
-                startTunnelOnLifecycleThread(bypass, gen, startId);
+                startTunnelOnLifecycleThread(bypass, upstreamPair[0], upstreamPair[1], gen, startId);
             }
         });
         return START_STICKY;
@@ -311,7 +334,57 @@ public final class AdShieldVpnService extends VpnService {
         return Collections.singletonList("com.android.vending");
     }
 
-    private void startTunnelOnLifecycleThread(List<String> bypassPackages, int generation, int startId) {
+    private String[] extractAndPersistUpstreamConfig(Intent intent) {
+        String upstreamId = null;
+        String customSdnsStamp = null;
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            upstreamId = prefs.getString(PREF_UPSTREAM_ID, null);
+            customSdnsStamp = prefs.getString(PREF_CUSTOM_SDNS_STAMP, null);
+            boolean updated = false;
+            if (intent != null && intent.hasExtra(EXTRA_UPSTREAM_ID)) {
+                String nextId = intent.getStringExtra(EXTRA_UPSTREAM_ID);
+                upstreamId = nextId != null && !nextId.trim().isEmpty() ? nextId.trim() : null;
+                updated = true;
+            }
+            if (intent != null && intent.hasExtra(EXTRA_CUSTOM_SDNS_STAMP)) {
+                String nextStamp = intent.getStringExtra(EXTRA_CUSTOM_SDNS_STAMP);
+                customSdnsStamp = nextStamp != null && !nextStamp.trim().isEmpty() ? nextStamp.trim() : null;
+                updated = true;
+            }
+            if (updated) {
+                prefs.edit()
+                        .putString(PREF_UPSTREAM_ID, upstreamId)
+                        .putString(PREF_CUSTOM_SDNS_STAMP, customSdnsStamp)
+                        .apply();
+            }
+        } catch (Exception ignored) {
+        }
+        return new String[]{upstreamId, customSdnsStamp};
+    }
+
+    private void safeApplyUpstreamConfig(String upstreamId, String customSdnsStamp) {
+        if (!NATIVE_LOADED) {
+            return;
+        }
+        if ((upstreamId == null || upstreamId.isEmpty())
+                && (customSdnsStamp == null || customSdnsStamp.isEmpty())) {
+            return;
+        }
+        try {
+            nativeApplyUpstreamConfig(upstreamId, customSdnsStamp);
+        } catch (Throwable t) {
+            Log.w(TAG, "nativeApplyUpstreamConfig failed");
+        }
+    }
+
+    private void startTunnelOnLifecycleThread(
+            List<String> bypassPackages,
+            String upstreamId,
+            String customSdnsStamp,
+            int generation,
+            int startId
+    ) {
         if (lifecycleGeneration.get() != generation) {
             return;
         }
@@ -329,6 +402,7 @@ public final class AdShieldVpnService extends VpnService {
 
         try {
             nativeEnsureEngineReady();
+            safeApplyUpstreamConfig(upstreamId, customSdnsStamp);
         } catch (Throwable t) {
             Log.e(TAG, "nativeEnsureEngineReady failed", t);
         }

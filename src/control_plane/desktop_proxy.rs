@@ -27,6 +27,8 @@ struct DesktopProxyInner {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     http_proxy_server: Option<DesktopProxyServer>,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    root_ca_der: Option<Vec<u8>>,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     system_proxy_seq: u64,
 }
 
@@ -68,6 +70,8 @@ impl DesktopProxyBackend {
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 http_proxy_server: None,
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                root_ca_der: None,
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 system_proxy_seq: 0,
             })),
             #[cfg(not(target_arch = "wasm32"))]
@@ -102,6 +106,15 @@ impl ControlPlaneBackend for DesktopProxyBackend {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         if let Some(proxy) = inner.http_proxy_server.as_ref() {
             proxy.set_config(cfg.clone());
+            let effective_ca = if cfg.https.enabled {
+                inner
+                    .root_ca_der
+                    .clone()
+                    .or_else(|| proxy.tls_engine().root_ca_cert_der())
+            } else {
+                None
+            };
+            proxy.filter_pipeline().set_root_ca_der(effective_ca);
         }
         Ok(inner.status.clone())
     }
@@ -146,6 +159,15 @@ impl ControlPlaneBackend for DesktopProxyBackend {
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    fn set_root_ca_der(&mut self, root_ca_der: Option<Vec<u8>>) {
+        let mut inner = self.inner.borrow_mut();
+        inner.root_ca_der = root_ca_der.clone();
+        if let Some(srv) = inner.http_proxy_server.as_ref() {
+            srv.filter_pipeline().set_root_ca_der(root_ca_der);
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     fn prepare_proxy_sync(
         &mut self,
         enable: bool,
@@ -180,9 +202,18 @@ impl ControlPlaneBackend for DesktopProxyBackend {
             }));
         }
 
+        let cached_ca_der = if cfg.https.enabled {
+            inner
+                .root_ca_der
+                .clone()
+                .or_else(|| tls_engine.root_ca_cert_der())
+        } else {
+            None
+        };
         let existing_info = inner.http_proxy_server.as_ref().map(|existing| {
             existing.set_config(cfg.clone());
             existing.set_rules(Arc::clone(&http_rules));
+            existing.filter_pipeline().set_root_ca_der(cached_ca_der.clone());
             let addr = existing.local_addr();
             (addr.port(), addr.to_string())
         });
@@ -254,7 +285,14 @@ impl ControlPlaneBackend for DesktopProxyBackend {
             }
 
             if let Some(srv) = newly_started {
-                state_handle.borrow_mut().http_proxy_server = Some(srv);
+                let mut inner = state_handle.borrow_mut();
+                let effective_ca = if srv.tls_engine().is_mitm_ready() {
+                    inner.root_ca_der.clone().or(cached_ca_der)
+                } else {
+                    inner.root_ca_der.clone()
+                };
+                srv.filter_pipeline().set_root_ca_der(effective_ca);
+                inner.http_proxy_server = Some(srv);
             }
 
             let setter = state_handle
@@ -326,5 +364,105 @@ impl ControlPlaneBackend for DesktopProxyBackend {
     #[cfg(not(target_arch = "wasm32"))]
     fn prepare_local_dns_toggle(&mut self, resolver: Arc<DnsResolver>) -> LocalDnsToggleAction {
         self.local_dns.prepare_toggle(resolver)
+    }
+}
+
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
+mod tests {
+    use super::*;
+    use adshield_dns::{NetworkUpstream, ResolverConfig, UPSTREAM_PRESETS};
+    use adshield_filter::FilterEngine;
+    use adshield_tls::RootCaMaterial;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn fetch_cert_cer(proxy_addr: SocketAddr) -> Vec<u8> {
+        let mut stream = tokio::net::TcpStream::connect(proxy_addr)
+            .await
+            .expect("connect to local desktop proxy");
+        stream
+            .write_all(
+                b"GET http://local.adshield.internal/cert.cer HTTP/1.1\r\nHost: local.adshield.internal\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .expect("write GET /cert.cer");
+        let mut resp = Vec::new();
+        stream.read_to_end(&mut resp).await.expect("read /cert.cer response");
+        resp
+    }
+
+    #[test]
+    fn desktop_proxy_backend_syncs_root_ca_der_live_to_active_proxy() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+
+        rt.block_on(async {
+            let resolver = Arc::new(DnsResolver::new(
+                Arc::new(FilterEngine::empty()),
+                Arc::new(NetworkUpstream::new(UPSTREAM_PRESETS[0].to_protocol())),
+                ResolverConfig::default(),
+            ));
+            let tls = Arc::new(TlsMitmEngine::new());
+            let mut cfg = ServiceConfig {
+                protection_enabled: true,
+                ..ServiceConfig::default()
+            };
+            let rules = Arc::new(HttpRuleIndex::empty());
+
+            // Start proxy in Layer 1 (zero-CA mode): `/cert.cer` must return 404.
+            let srv = DesktopProxyServer::start(
+                SocketAddr::from(([127, 0, 0, 1], 0)),
+                resolver,
+                Arc::clone(&tls),
+                cfg.clone(),
+                rules,
+                None,
+            )
+            .await
+            .expect("start desktop proxy server");
+            let addr = srv.local_addr();
+
+            let mut backend = DesktopProxyBackend::new();
+            backend.inner.borrow_mut().http_proxy_server = Some(srv);
+
+            let resp_before = fetch_cert_cer(addr).await;
+            assert!(
+                String::from_utf8_lossy(&resp_before).starts_with("HTTP/1.1 404"),
+                "expected 404 before Layer 2 activation"
+            );
+
+            // Activate Layer 2 at runtime and push Root CA DER into the live proxy backend.
+            let root = RootCaMaterial::generate_local_personal_ca().expect("generate CA");
+            let der = root.cert_der().to_vec();
+            backend.set_root_ca_der(Some(der.clone()));
+            cfg.https.enabled = true;
+            let _ = backend.apply_config(&cfg).expect("apply config");
+
+            let resp_after = fetch_cert_cer(addr).await;
+            let sep = resp_after
+                .windows(4)
+                .position(|w| w == b"\r\n\r\n")
+                .expect("HTTP response header separator");
+            let head = String::from_utf8_lossy(&resp_after[..sep]);
+            assert!(head.starts_with("HTTP/1.1 200"), "unexpected status: {head}");
+            assert_eq!(&resp_after[sep + 4..], der.as_slice());
+
+            // Disabling Layer 2 clears `/cert.cer` immediately back to 404.
+            backend.set_root_ca_der(None);
+            let resp_cleared = fetch_cert_cer(addr).await;
+            assert!(
+                String::from_utf8_lossy(&resp_cleared).starts_with("HTTP/1.1 404"),
+                "expected 404 after clearing Root CA DER"
+            );
+
+            let srv = backend.inner.borrow_mut().http_proxy_server.take();
+            if let Some(srv) = srv {
+                srv.stop().await;
+            }
+        });
     }
 }

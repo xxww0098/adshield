@@ -1723,6 +1723,8 @@ impl AppController {
         }
         drop(fetched);
 
+        let upstream_id = self.upstream_id.get_untracked();
+        let custom_sdns_stamp = self.custom_sdns_stamp.get_untracked();
         let config = serde_json::json!({
             "protection_enabled": self.protection_enabled.get_untracked(),
             "block_mode": self.block_mode.get_untracked(),
@@ -1730,7 +1732,8 @@ impl AppController {
             "cache_enabled": self.cache_enabled.get_untracked(),
             // Headless iOS PacketTunnelProvider runs in compact no-log mode and never retains domains.
             "query_logging_enabled": !self.platform.is_ios && self.query_logging_enabled.get_untracked(),
-            "upstream_id": self.upstream_id.get_untracked(),
+            "upstream_id": upstream_id,
+            "custom_sdns_stamp": custom_sdns_stamp,
             "silent_background": self.background_silent_mode.get_untracked(),
             "show_status_notification": self.show_status_notification.get_untracked(),
         });
@@ -1738,12 +1741,17 @@ impl AppController {
 
         if self.platform.is_android {
             crate::mobile_platform::android_persist_vpn_fallback_state(
-                &self.upstream_id.get_untracked(),
+                &upstream_id,
+                custom_sdns_stamp.as_deref(),
                 self.block_mode.get_untracked(),
                 self.cname_uncloaking.get_untracked(),
                 self.cache_enabled.get_untracked(),
                 &self.user_rules.get_untracked(),
                 &active_list_ids,
+            );
+            let _ = crate::mobile_platform::android_update_vpn_upstream(
+                &upstream_id,
+                custom_sdns_stamp.as_deref(),
             );
         }
 

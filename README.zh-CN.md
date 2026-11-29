@@ -42,13 +42,13 @@
 ## 核心特性
 
 - **8 大目标平台 100% 原生 UI（零 JS VM）** — 基于 `nsh-core` 与 `nsh-base` 纯 Rust 编写，同一套代码原生渲染至 **iOS (UIKit)**、**Android (原生 View)**、**macOS (AppKit)**、**Windows (Win32)**、**Linux (GTK)**、**Web (WebAssembly)**、**GPUI** 与 **终端 (TUI)**。
-- **完整加密 DNS 协议栈** — 纯 Rust `rustls` 实现 **DoH (RFC 8484)**、**DoT (RFC 7858)**、**DoQ (RFC 9250)**、**DNSCrypt v2**、自定义 **`sdns://` DNS Stamp** 与 **SVCB/HTTPS 记录过滤**，内置 10 组双栈加密上游预设、TTL 缓存与全链路 **CNAME 反伪装检测**。
+- **完整加密 DNS 协议栈** — 纯 Rust `rustls` 实现 **DoH (RFC 8484，HTTP/2 + HTTP/1.1)**、**DoT (RFC 7858)**、**DNSCrypt v2**、自定义 **`sdns://` DNS Stamp** 与 **SVCB/HTTPS 记录过滤**，并在桌面端启用 **DoQ (RFC 9250)**（桌面端启用 `doh-h2` / `doq` / `dnscrypt`；移动端精简构建支持 `DoH / DoT / DNSCrypt` 且不拉入 `quinn` 以守住内存与 APK 体积预算），内置 10 组双栈加密上游预设、TTL 缓存与全链路 **CNAME 反伪装检测**。
 - **默认零根证书桌面防护 + macOS 原生伴随架构** — 通过统一的 `ControlPlaneBackend` 调度多层级运行时：
-  - **Layer 1（默认，零根证书）**：运行本地混合 **HTTP / HTTPS `CONNECT` / SOCKS5 过滤代理**（`127.0.0.1:17890`，由 `adshield-proxy` 驱动）与 **本地 UDP DNS 代理**（`127.0.0.1:5353`），无需安装系统根证书即可过滤追踪器主机名与明文 HTTP 路径；macOS 支持自动备份/还原 `networksetup` 并以 Fail-Closed 模式串联已有本地 HTTP 代理。
-  - **macOS Tier 1 与浏览器助手**：提供 Swift `NETransparentProxyProvider`（`adshield-netext-ffi`，含流量门控与 HTTP/3 支持）、零 setuid 的 `SMAppService.daemon` 后台助手（`adshield-macos-helper`）、隔离域 Browser / Safari Web 扩展通信宿主（`adshield-nm`），以及需用户经向导显式开启的 **可选 Layer 2 HTTPS 过滤**（`adshield-tls`，默认绝不静默启用）。
-- **严守移动端内存与隐私规范的本地防火墙**：
+  - **Layer 1（默认，零根证书）**：运行本地混合 **HTTP / HTTPS `CONNECT` / SOCKS5 过滤代理**（`127.0.0.1:17890`，由 `adshield-proxy` 驱动；直连目标通过已配置的加密 `DnsResolver` 解析，串联上游代理时保持域名透传）与 **本地 UDP/TCP DNS 代理**（优先监听 `127.0.0.1:5353`，若端口被占用则自动回退到系统分配的回环端口），无需安装系统根证书即可过滤追踪器主机名与明文 HTTP 路径；macOS 自动合并保留原有 `networksetup` 绕过域与本地私网绕过段，停用/退出/崩溃恢复时完整还原原始代理与绕过列表，并以 Fail-Closed 模式串联已有本地 HTTP 代理。
+  - **macOS Tier 1 与浏览器助手**：提供 Swift `NETransparentProxyProvider`（`adshield-netext-ffi`，含流量门控与 HTTP/3 支持，仅在已签名安装且资格探测通过时启用）、零 setuid 的 `SMAppService.daemon` 后台助手（`adshield-macos-helper`）、隔离域 Browser / Safari Web 扩展通信宿主（`adshield-nm`），以及需用户经向导显式开启的 **可选 Layer 2 HTTPS 过滤**（`adshield-tls`，持久化本机个人根证书且私钥严格 `0600`、实时通过 `/cert.cer` 导出，零特权代理模式下需用户手动信任，绝不静默修改系统根证书库）。
+- **严守移动端内存与隐私规范的本地防火墙（仅虚拟 DNS 路由）**：移动端本地 VPN 仅路由虚拟 DNS 报文，非 DNS 业务 TCP/UDP 流量不经隧道保持原生速度；支持 **DoH / DoT / DNSCrypt v2** 与自定义 `sdns://` 同步（为严控扩展内存与包体，移动端不包含 DoQ/`quinn`）：
   - **iOS / iPadOS**：`NEPacketTunnelProvider` 本地加密 DNS 隧道（轻松控制在 **15 MiB** 扩展内存上限内，无头隧道默认关闭内存查询日志），配合 WebKit 安全四层优先级 **Safari 内容拦截器**（`SFContentBlockerManager`）以及免占 VPN 槽位的 `.mobileconfig` 加密 DNS 描述文件导出。
-  - **Android**：将免 Root `AdShieldVpnService` 直接内嵌至分 ABI 优化包（`arm64-v8a`、`armeabi-v7a`），提供 IPv4/IPv6 双栈本地 TUN（`10.111.222.1/24`、`fd66::1/126`）、分应用绕过、`VISIBILITY_SECRET` 隐私前台通知、条件式预测性返回手势（Predictive Back）、软键盘安全区适配与 Panic 安全的进程内 JNI 桥接。
+  - **Android**：将免 Root `AdShieldVpnService` 直接内嵌至分 ABI 优化包（`arm64-v8a`、`armeabi-v7a`），提供 IPv4/IPv6 双栈虚拟 DNS 本地 TUN（`10.111.222.1/24` -> `10.111.222.2/32`、`fd66::1/126` -> `fd66::2/128`）、分应用绕过、`VISIBILITY_SECRET` 隐私前台通知、条件式预测性返回手势（Predictive Back）、软键盘安全区适配与 Panic 安全的进程内 JNI 桥接。
 - **高性能多语法规则引擎、零拷贝快照与差分管理器** — 采用反向标签域名前缀树编译标准 DNS 规则（`||domain^`、`@@` 例外规则）、**Hosts (`/etc/hosts`)**、**通配符**、**正则**与 **域名规则集**（`DOMAIN` / `DOMAIN-SUFFIX` / `DOMAIN-KEYWORD`），支持 `$important`、`$badfilter`、`$denyallow`、`$dnstype`、`$removeparam`、元素隐藏（`##`）、mmap 二进制快照（`snapshot.rs`）及差分订阅管理器（`adshield-flm`）。
 - **纯 BYOL 自定义规则源 + GitHub 智能镜像加速** — 二进制包内**零内置拦截规则**，所有规则均由用户自行添加的 `https://` 订阅（含 `abp:subscribe`）、本地规则文件（`local://<文件名>`）或自定义规则提供。公开 GitHub 链接默认启用多通道智能加速（`ghfast.top`、`gh-proxy.com`、`ghproxy.net`、`jsDelivr`、自定义 `https://` 镜像及直连回退）；含 `?`、`@` 或 `gist.github*` 的链接始终强制 **HTTPS 直连**。
 - **设计系统 SSOT 与编译期 5 语言国际化** — 以 `src/ui/theme.rs` 为全端视觉单一事实源，提供浅色/深色主题、5 组 Material You 种子色、实时流量波形折线、规则诊断器一键放行/拦截（含撤销同步）、尊重系统“减弱动态效果”的弹簧与徽章动效，以及模块化编译期多语言支持（`跟随系统`、**简体中文**、**繁體中文**、**English**、**日本語**、**한국어**）。
@@ -59,11 +59,11 @@
 
 | 平台 | NSH 原生宿主 | 系统级拦截机制与原生系统集成 |
 | :--- | :--- | :--- |
-| **iOS 与 iPadOS** | Native UIKit | `NEPacketTunnelProvider` 本地加密 DNS 防火墙（15 MiB 预算）· Safari 内容拦截 JSON（`SFContentBlockerManager`）· `.mobileconfig` 加密 DNS 描述文件 · `PrivacyInfo.xcprivacy` · 系统分享面板 · `adshield://` / `abp:` / `sdns://` 深链接 |
-| **Android** | Native Android Views | 内嵌免 Root `AdShieldVpnService` IPv4/IPv6 本地 DNS TUN（分 ABI `arm64-v8a` & `armeabi-v7a` APK）· 分应用绕过 · `VISIBILITY_SECRET` 隐私前台通知 · 预测性返回与键盘联动底栏 · Panic 安全 JNI 桥接 |
-| **macOS** | Native AppKit | 默认零证书系统代理（`127.0.0.1:17890`，支持 Fail-Closed 本地代理串联）· 本地 UDP DNS（`:5353`）· Tier 1 `NETransparentProxyProvider` + `SMAppService.daemon` 助手（`adshield-macos-helper`）· Browser / Safari 扩展助手（`adshield-nm`）· 菜单栏托盘、`⌘⇧A` 快捷键与脱敏 `os_log` |
-| **Windows** | Native Win32 | 本地 HTTP/HTTPS/SOCKS5 过滤代理（`127.0.0.1:17890`）· 本地 UDP DNS（`:5353`）· 原生安装程序（`setup.exe`）与便携 `.zip` · 系统托盘与原生菜单 · 全局快捷键（`Ctrl+Shift+A`）· 开机自启 · 原生文件对话框 |
-| **Linux** | Native GTK（`AppImage` / `Flatpak`） | 本地 HTTP/HTTPS/SOCKS5 过滤代理（`127.0.0.1:17890`）· 本地 UDP DNS（`:5353`）· 系统托盘与菜单栏 · 全局快捷键（`Ctrl+Shift+A`）· XDG 自启动 · `resolvectl` DNS 配置命令 |
+| **iOS 与 iPadOS** | Native UIKit | `NEPacketTunnelProvider` 虚拟 DNS 专用防火墙（15 MiB 预算；支持 DoH / DoT / DNSCrypt 与 `sdns://`）· Safari 内容拦截 JSON（`SFContentBlockerManager`）· `.mobileconfig` 加密 DNS 描述文件 · `PrivacyInfo.xcprivacy` · 系统分享面板 · `adshield://` / `abp:` / `sdns://` 深链接 |
+| **Android** | Native Android Views | 内嵌免 Root `AdShieldVpnService` IPv4/IPv6 虚拟 DNS 本地 TUN（支持 DoH / DoT / DNSCrypt 与 `sdns://`；分 ABI `arm64-v8a` & `armeabi-v7a` APK）· 分应用绕过 · `VISIBILITY_SECRET` 隐私前台通知 · 预测性返回与键盘联动底栏 · Panic 安全 JNI 桥接 |
+| **macOS** | Native AppKit | 默认零证书系统代理（`127.0.0.1:17890`，支持加密 DNS 拨号、局域网绕过合并还原与 Fail-Closed 本地代理串联）· 本地 UDP/TCP DNS（优先 `:5353`，冲突回退 `:0`）· DoH/DoT/DoQ/DNSCrypt · Tier 1 `NETransparentProxyProvider` + `SMAppService.daemon` 助手（`adshield-macos-helper`）· Browser / Safari 扩展助手（`adshield-nm`）· 菜单栏托盘、`⌘⇧A` 快捷键与脱敏 `os_log` |
+| **Windows** | Native Win32 | 本地 HTTP/HTTPS/SOCKS5 过滤代理（`127.0.0.1:17890`，支持加密 DNS）· 本地 UDP/TCP DNS（优先 `:5353`，冲突回退 `:0`）· DoH/DoT/DoQ/DNSCrypt · 一键复制 PowerShell `nslookup -port=...` 与 `HTTP_PROXY`/`NO_PROXY` 配置命令 · 原生安装程序（`setup.exe`）与便携 `.zip` · 系统托盘与原生菜单 · 全局快捷键（`Ctrl+Shift+A`）· 开机自启 · 原生文件对话框 |
+| **Linux** | Native GTK（`AppImage` / `Flatpak`） | 本地 HTTP/HTTPS/SOCKS5 过滤代理（`127.0.0.1:17890`，支持加密 DNS）· 本地 UDP/TCP DNS（优先 `:5353`，冲突回退 `:0`）· DoH/DoT/DoQ/DNSCrypt · 一键复制 `dig`/`resolvectl` DNS 与 `HTTP_PROXY`/`NO_PROXY` 配置命令 · 系统托盘与菜单栏 · 全局快捷键（`Ctrl+Shift+A`）· XDG 自启动 |
 | **Web (浏览器)** | WebAssembly (`wasm32-unknown-unknown`) | 浏览器内纯 Rust 规则前缀树编译 · 实时域名规则诊断器 · 远程 HTTPS 订阅同步 · Safari JSON / `.mobileconfig` 规则导出 |
 | **GPUI 与 TUI** | NSH GPUI / 终端宿主 | 同一套 Rust 业务逻辑与响应式状态可直接运行于 GPU 加速桌面渲染器与终端字符界面 |
 
@@ -135,7 +135,7 @@ AdShield **不内置任何拦截规则列表**。即使当前为 0 条过滤规�
 | `dnspod-doh` | **DNSPod DoH (CN)** *(可选)* | DNS-over-HTTPS | `https://doh.pub/dns-query` | `1.12.12.12` |
 | `alidns-dot` | **阿里公共 DNS DoT (CN)** *(可选)* | DNS-over-TLS | `tls://dns.alidns.com:853` | `223.5.5.5` / `2400:3200::1` |
 
-同时支持粘贴或通过深链接导入任意 **`sdns://`** DNS Stamp（覆盖 DoH、DoT、DoQ 与 DNSCrypt v2 自定义上游）。
+同时支持粘贴或通过深链接导入自定义 **`sdns://`** DNS Stamp 覆盖上游预设（桌面端支持 **DoH / DoT / DoQ / DNSCrypt v2**；iOS/Android 支持 **DoH / DoT / DNSCrypt v2**；Web/WASM 支持 **DoH / DoT**）。
 
 </details>
 
@@ -282,12 +282,15 @@ nsh test
 ./scripts/build-all.sh tui             # 终端 TUI 宿主
 ```
 
-### 平台部署说明
+### 平台部署说明与物理边界
 
-- **桌面端（macOS / Windows / Linux）**：经用户确认后默认运行零证书 Layer 1 过滤代理（`127.0.0.1:17890`）与本地 UDP DNS 代理（`127.0.0.1:5353`）。macOS 开启系统代理后将自动配置活跃网卡并以 Fail-Closed 模式串联已有本地 HTTP 代理；签名版 macOS 发布包可通过 [`scripts/package-macos-full.sh`](./scripts/package-macos-full.sh) 打包 Tier 1 `NETransparentProxyProvider` 与 `SMAppService.daemon` 助手。Windows 与 Linux 可在 **设置** 中一键复制系统 DNS/代理配置命令。
-- **iOS 真机签名与 Safari 内容拦截器**：编译真机 `NEPacketTunnelProvider` 隧道扩展需要具备 `Network Extensions` (`packet-tunnel-provider`) 权限的 Apple Developer 账号。主应用与扩展均包含 `PrivacyInfo.xcprivacy` 隐私清单，且 App Group 共享配置启用 `isExcludedFromBackup = true` 与 `NSFileProtectionCompleteUntilFirstUserAuthentication`。也可在 **过滤规则 -> 导出** 中生成 **iOS 加密 DNS 描述文件 (`.mobileconfig`)** 与 **Safari 内容拦截 JSON**。
-- **Android**：在分 ABI 优化包（`arm64-v8a`、`armeabi-v7a`）中直接内嵌免 Root `AdShieldVpnService`（`adshield-vpn.jar`），禁用云端自动备份（`android:allowBackup="false"`）并使用 `VISIBILITY_SECRET` 隐私前台通知；首次开启保护时系统会弹出一次性本地 VPN 授权提示。
-- **运行日志诊断**：正式发行版默认**不写入**持久化磁盘日志（仅在显式设置 `ADSHIELD_FILE_LOG=1` 时以 `0o600` 权限记录），且 macOS `os_log` 采用 `%{private}s` 隐私脱敏。用户可随时在 **设置** 中一键清空全部本地数据、缓存与日志。
+- **桌面端（macOS / Windows / Linux）**：经用户确认后默认运行零证书 Layer 1 过滤代理（`127.0.0.1:17890`，直连目标通过已配置的加密 DNS 解析器解析，串联上游代理时保持域名透传）与本地 UDP/TCP DNS 代理（优先绑定 `127.0.0.1:5353`，若 `5353` 已被占用则自动回退到系统分配的回环端口并在界面展示实际监听地址）。macOS 开启系统代理后将自动配置活跃网卡、合并局域网/本地绕过域与用户原有 `networksetup` 绕过列表（停用或退出时完整还原原设置），并以 Fail-Closed 模式串联已有本地 HTTP 代理；签名版 macOS 发布包可通过 [`scripts/package-macos-full.sh`](./scripts/package-macos-full.sh) 打包 Tier 1 `NETransparentProxyProvider` 与 `SMAppService.daemon` 助手。Windows 与 Linux 可在 **设置 -> 高级设置** 中一键复制 DNS 测试命令（Windows 使用 `nslookup -port=...`，因为 `Resolve-DnsName` 仅支持 53 端口；Linux 提供 `dig` / `resolvectl`）与 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` 代理环境变量命令。
+- **可选 Layer 2 HTTPS 过滤与 Anti-DPI 能力边界**：
+  - 开启可选 Layer 2 HTTPS 过滤后，AdShield 会在应用数据目录持久化生成本机专属根证书（私钥严格 `0600` 权限，重启复用，执行「清除所有本地数据」时同步销毁）并通过 `http://local.adshield.internal/cert.cer` 实时提供下载。在零特权系统代理模式下，AdShield **不会**静默修改系统受信任根证书库，用户须在操作系统或浏览器中手动安装并信任该证书。
+  - **Anti-DPI 物理边界**：桌面端 Anti-DPI 仅对出站 TCP TLS `ClientHello` SNI 分片与明文 HTTP 首包混淆生效，属于无状态浅层报文检测缓解手段，**无法**绕过 IP/端口封锁、具备有状态 TCP 流重组能力的深度检测（Stateful DPI）或 UDP/QUIC 阻断；在存在 DNS 污染的网络环境中须配合加密 DNS 上游（DoH/DoT/DoQ/DNSCrypt）共同使用。
+- **iOS 真机签名与 Safari 内容拦截器**：本地 `NEPacketTunnelProvider` 仅路由虚拟 DNS 流量（非 DNS 业务流量不经过隧道），支持 **DoH / DoT / DNSCrypt v2** 及自定义 `sdns://` 同步（为严控 15 MiB 扩展内存预算，移动端不包含 DoQ/`quinn`）。编译真机隧道扩展需要具备 `Network Extensions` (`packet-tunnel-provider`) 权限的 Apple Developer 账号。主应用与扩展均包含 `PrivacyInfo.xcprivacy` 隐私清单，且 App Group 共享配置启用 `isExcludedFromBackup = true` 与 `NSFileProtectionCompleteUntilFirstUserAuthentication`。也可在 **过滤规则 -> 导出** 中生成 **iOS 加密 DNS 描述文件 (`.mobileconfig`)** 与 **Safari 内容拦截 JSON**。
+- **Android**：在分 ABI 优化包（`arm64-v8a`、`armeabi-v7a`）中直接内嵌免 Root `AdShieldVpnService`（`adshield-vpn.jar`），仅对 IPv4/IPv6 虚拟 DNS 流量建立本地 TUN，支持 **DoH / DoT / DNSCrypt v2** 与自定义 `sdns://` 同步（不含 DoQ/`quinn`），禁用云端自动备份（`android:allowBackup="false"`）并使用 `VISIBILITY_SECRET` 隐私前台通知；首次开启保护时系统会弹出一次性本地 VPN 授权提示。
+- **运行日志诊断**：正式发行版默认**不写入**持久化磁盘日志（仅在显式设置 `ADSHIELD_FILE_LOG=1` 时以 `0o600` 权限记录），且 macOS `os_log` 采用 `%{private}s` 隐私脱敏。用户可随时在 **设置** 中一键清空全部本地数据、缓存、本地持久化的根证书与日志。
 
 ---
 

@@ -48,7 +48,9 @@ pub fn toast_overlay(ctrl: AppController) -> impl IntoElement {
         .inset_0()
         .z_index(40)
         .pointer_events(PointerEvents::BoxNone)
-        // Top-center Toast slot positioned strictly below `top_header` (parent already applies pt_safe_area).
+        // Top-center Toast slot positioned strictly below `top_header` + top safe area.
+        // Note: `.absolute().inset_0()` anchors to the parent's padding box (`y = 0`), while
+        // `header_bottom` records `top_header`'s height without `safe_area().top`.
         .child(
             view()
                 .absolute()
@@ -57,7 +59,10 @@ pub fn toast_overlay(ctrl: AppController) -> impl IntoElement {
                 .px_3()
                 .items_center()
                 .pointer_events(PointerEvents::BoxNone)
-                .style_with(move |s| s.top(px(header_bottom.get() + 8.0)))
+                .style_with(move |s| {
+                    let top_inset = safe_area().top.0;
+                    s.top(px(top_inset + header_bottom.get() + 8.0))
+                })
                 .child(toast_host(ctrl)),
         )
         // Escape / Android Back key dismisses active toast when no modal is open.

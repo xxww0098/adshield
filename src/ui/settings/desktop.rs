@@ -9,9 +9,9 @@ use crate::{
     ui::{
         icons::{ICON_DEVICE, ICON_GLOBE, ICON_LOCK, ICON_SHIELD},
         theme::{
-            Leading, PROSE_MAX_WIDTH, Palette, Radius, Type, action_button, badge, card,
+            FONT_MONO, Leading, PROSE_MAX_WIDTH, Palette, Radius, Type, action_button, badge, card,
             card_error_banner, card_header, chip_button, divider, inline_field_error,
-            input_action_row, text_input, toggle_row,
+            input_action_row, text_input, toggle_row, tone_tile,
         },
     },
 };
@@ -77,6 +77,7 @@ pub(super) fn desktop_advanced_protection_card(ctrl: AppController) -> impl Into
     let accent = ctrl.accent;
     let language = ctrl.language;
     let mitm_enabled = ctrl.https_mitm_enabled;
+    let ca_cert_path = ctrl.https_ca_cert_path;
     let filter_h3 = ctrl.https_filter_http3;
     let strip_ech = ctrl.https_strip_ech;
     let exclusions = ctrl.ssl_exclusions;
@@ -143,6 +144,38 @@ pub(super) fn desktop_advanced_protection_card(ctrl: AppController) -> impl Into
                 let ech_ctrl = toggle_ech.clone();
                 view()
                     .gap_2()
+                    .child(
+                        tone_tile()
+                            .test_id("https-ca-trust-guide")
+                            .gap_1()
+                            .child(
+                                text(move || language.get().resolve().desktop_https_ca_guide_title())
+                                    .text_size(px(Type::CAPTION))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Palette::AMBER),
+                            )
+                            .child(
+                                text(move || language.get().resolve().desktop_https_ca_guide_body())
+                                    .max_w(px(PROSE_MAX_WIDTH))
+                                    .text_size(px(Type::CAPTION))
+                                    .line_height(px(Leading::CAPTION))
+                                    .text_pretty()
+                                    .text_color(Palette::TEXT_SECONDARY),
+                            )
+                            .child(when(
+                                move || ca_cert_path.get().is_some(),
+                                move || {
+                                    text(move || {
+                                        let p = ca_cert_path.get().unwrap_or_default();
+                                        language.get().resolve().desktop_https_ca_file_label(&p)
+                                    })
+                                    .font_family(FONT_MONO)
+                                    .text_size(px(Type::CAPTION))
+                                    .line_height(px(Leading::MONO))
+                                    .text_color(Palette::TEXT_PRIMARY)
+                                },
+                            )),
+                    )
                     .child(divider())
                     .child(toggle_row(
                         move || {

@@ -3,10 +3,15 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashSet;
-#[cfg(any(test, target_os = "android", target_os = "ios"))]
-use std::path::Path;
-#[cfg(any(target_os = "android", target_os = "ios"))]
-use std::path::PathBuf;
+#[cfg(any(
+    test,
+    target_os = "android",
+    target_os = "ios",
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux"
+))]
+use std::path::{Path, PathBuf};
 
 use super::*;
 
@@ -231,6 +236,245 @@ pub(super) fn restore_desktop_flm_payloads(
         );
     }
     (bodies, channels)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+const ROOT_CA_PEM_FILE: &str = "root_ca.pem";
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+const ROOT_CA_DER_FILE: &str = "root_ca.cer";
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+const ROOT_CA_KEY_FILE: &str = "root_ca.key.pem";
+
+/// Persisted local personal Root CA bundle loaded from (or freshly saved to) the desktop app data directory.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(super) struct PersistedDesktopRootCa {
+    pub material: RootCaMaterial,
+    pub cert_der: Vec<u8>,
+    pub cert_path: Option<PathBuf>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn ensure_ca_path_not_symlink(path: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to access symlinked Root CA path",
+        )),
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn write_ca_file_atomic(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Root CA file path has no parent directory",
+        )
+    })?;
+    ensure_ca_path_not_symlink(parent)?;
+    std::fs::create_dir_all(parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+    }
+
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && (meta.file_type().is_symlink() || !meta.file_type().is_file())
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to overwrite symlinked or non-regular Root CA file",
+        ));
+    }
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("root_ca");
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{}.{nanos}", std::process::id()));
+
+    let mut open_opts = std::fs::OpenOptions::new();
+    open_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open_opts.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = open_opts.open(&tmp_path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        ensure_ca_path_not_symlink(path)?;
+        std::fs::rename(&tmp_path, path)?;
+        Ok(())
+    })();
+
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    write_res
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn read_regular_ca_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to read symlinked or non-regular Root CA file",
+        ));
+    }
+    std::fs::read(path)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(super) fn desktop_root_ca_dir() -> Option<PathBuf> {
+    if crate::system_proxy::is_headless_fake() {
+        return None;
+    }
+    adshield_flm::default_desktop_db_path()
+        .and_then(|db_path| db_path.parent().map(|dir| dir.join("ca")))
+}
+
+/// Loads an existing persisted Layer 2 Root CA from `ca_dir`, or generates and persists a new
+/// local personal Root CA (`0700` dir, `0600` private key PEM, `0644` cert PEM + DER).
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(super) fn load_or_create_root_ca_in_dir(
+    ca_dir: &Path,
+) -> Result<PersistedDesktopRootCa, String> {
+    ensure_ca_path_not_symlink(ca_dir).map_err(|e| e.to_string())?;
+    let pem_path = ca_dir.join(ROOT_CA_PEM_FILE);
+    let cer_path = ca_dir.join(ROOT_CA_DER_FILE);
+    let key_path = ca_dir.join(ROOT_CA_KEY_FILE);
+
+    if pem_path.exists() && key_path.exists() {
+        ensure_ca_path_not_symlink(&pem_path).map_err(|e| e.to_string())?;
+        ensure_ca_path_not_symlink(&key_path).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600));
+        }
+        let cert_pem = String::from_utf8(read_regular_ca_bytes(&pem_path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        let key_pem = String::from_utf8(read_regular_ca_bytes(&key_path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        if let Ok(material) = RootCaMaterial::from_pem(&cert_pem, &key_pem) {
+            let cert_der = match read_regular_ca_bytes(&cer_path) {
+                Ok(der) if !der.is_empty() => der,
+                _ => {
+                    let der = material.cert_der().to_vec();
+                    let _ = write_ca_file_atomic(&cer_path, &der, 0o644);
+                    der
+                }
+            };
+            return Ok(PersistedDesktopRootCa {
+                material,
+                cert_der,
+                cert_path: Some(cer_path),
+            });
+        }
+        tracing::warn!("Existing persisted Root CA could not be parsed; regenerating local personal CA");
+    }
+
+    let material = RootCaMaterial::generate_local_personal_ca().map_err(|e| e.to_string())?;
+    let cert_der = material.cert_der().to_vec();
+    let key_pem = material.key_pem_zeroizing();
+
+    write_ca_file_atomic(&key_path, key_pem.as_bytes(), 0o600).map_err(|e| e.to_string())?;
+    write_ca_file_atomic(&pem_path, material.cert_pem().as_bytes(), 0o644)
+        .map_err(|e| e.to_string())?;
+    write_ca_file_atomic(&cer_path, &cert_der, 0o644).map_err(|e| e.to_string())?;
+
+    Ok(PersistedDesktopRootCa {
+        material,
+        cert_der,
+        cert_path: Some(cer_path),
+    })
+}
+
+/// Securely removes persisted Root CA files from `ca_dir` (zero-filling `root_ca.key.pem` first).
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(super) fn remove_root_ca_in_dir(ca_dir: &Path) {
+    use std::io::Write as _;
+
+    if ensure_ca_path_not_symlink(ca_dir).is_err() {
+        return;
+    }
+    let key_path = ca_dir.join(ROOT_CA_KEY_FILE);
+    if let Ok(meta) = std::fs::symlink_metadata(&key_path)
+        && !meta.file_type().is_symlink()
+        && meta.file_type().is_file()
+    {
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(&key_path) {
+            let zeros = vec![0u8; usize::try_from(meta.len()).unwrap_or(0).min(64 * 1024)];
+            let _ = f.write_all(&zeros);
+            let _ = f.sync_all();
+        }
+        let _ = std::fs::remove_file(&key_path);
+    }
+    for name in [ROOT_CA_PEM_FILE, ROOT_CA_DER_FILE] {
+        let path = ca_dir.join(name);
+        if let Ok(meta) = std::fs::symlink_metadata(&path)
+            && !meta.file_type().is_symlink()
+            && meta.file_type().is_file()
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    let _ = std::fs::remove_dir(ca_dir);
+}
+
+/// Loads (or generates & persists) the desktop Layer 2 Root CA in the app data directory.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(super) fn load_or_create_desktop_root_ca() -> Option<PersistedDesktopRootCa> {
+    if crate::system_proxy::is_headless_fake() {
+        return None;
+    }
+    if let Some(ca_dir) = desktop_root_ca_dir() {
+        match load_or_create_root_ca_in_dir(&ca_dir) {
+            Ok(persisted) => return Some(persisted),
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "Failed persisting desktop Root CA to app data directory; falling back to ephemeral in-memory CA"
+                );
+            }
+        }
+    }
+    let material = RootCaMaterial::generate_local_personal_ca().ok()?;
+    let cert_der = material.cert_der().to_vec();
+    Some(PersistedDesktopRootCa {
+        material,
+        cert_der,
+        cert_path: None,
+    })
+}
+
+/// Removes any persisted desktop Layer 2 Root CA files from the app data directory.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(super) fn clear_desktop_root_ca() {
+    if let Some(ca_dir) = desktop_root_ca_dir() {
+        remove_root_ca_in_dir(&ca_dir);
+    }
 }
 
 impl AppController {
@@ -530,5 +774,78 @@ mod tests {
         clear_subscription_dir(&dir);
         assert!(!dir.join("sub-alpha.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn desktop_root_ca_persists_with_0600_reuses_across_restart_and_removes_cleanly() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let base_dir = std::env::temp_dir().join(format!(
+            "adshield-root-ca-test-{}-{nanos}",
+            std::process::id()
+        ));
+        let ca_dir = base_dir.join("ca");
+
+        let first = load_or_create_root_ca_in_dir(&ca_dir).expect("create initial Root CA");
+        let pem_path = ca_dir.join(ROOT_CA_PEM_FILE);
+        let cer_path = ca_dir.join(ROOT_CA_DER_FILE);
+        let key_path = ca_dir.join(ROOT_CA_KEY_FILE);
+        assert!(pem_path.is_file());
+        assert!(cer_path.is_file());
+        assert!(key_path.is_file());
+        assert_eq!(first.cert_path.as_deref(), Some(cer_path.as_path()));
+        assert!(!first.cert_der.is_empty());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let dir_mode = std::fs::symlink_metadata(&ca_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            let key_mode = std::fs::symlink_metadata(&key_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(key_mode, 0o600);
+        }
+
+        // Reloading simulates an app restart: exact key and DER bytes must be reused.
+        let reloaded = load_or_create_root_ca_in_dir(&ca_dir).expect("reload persisted Root CA");
+        assert_eq!(reloaded.cert_der, first.cert_der);
+        assert_eq!(reloaded.material.key_pkcs8_der(), first.material.key_pkcs8_der());
+        assert_eq!(reloaded.cert_path, first.cert_path);
+
+        // Reloaded Root CA must cleanly mint an ephemeral Intermediate CA and leaf cert.
+        let inter = reloaded
+            .material
+            .mint_intermediate_ca(DEFAULT_INTERMEDIATE_CA_TTL)
+            .expect("mint intermediate from reloaded Root CA");
+        let leaf = inter
+            .mint_leaf("example.test", &[], 30)
+            .expect("mint leaf from reloaded intermediate");
+        assert_eq!(leaf.chain_der.len(), 2);
+
+        // Removal wipes key, PEM, and DER cleanly (used on Clear All Local Data / Reset Defaults).
+        remove_root_ca_in_dir(&ca_dir);
+        assert!(!key_path.exists());
+        assert!(!pem_path.exists());
+        assert!(!cer_path.exists());
+
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(&ca_dir).unwrap();
+            let victim = base_dir.join("victim.pem");
+            std::fs::write(&victim, b"untouched").unwrap();
+            std::os::unix::fs::symlink(&victim, &key_path).unwrap();
+            assert!(load_or_create_root_ca_in_dir(&ca_dir).is_err());
+            assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+        }
+
+        let _ = std::fs::remove_dir_all(&base_dir);
     }
 }

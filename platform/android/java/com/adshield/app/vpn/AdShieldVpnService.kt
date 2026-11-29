@@ -190,6 +190,44 @@ class AdShieldVpnService : VpnService() {
         }
     }
 
+    private fun buildInitConfigJson(stateDir: File, hasManifest: Boolean): String {
+        val payload = JSONObject().apply {
+            put("preload_defaults", !hasManifest)
+            put("retain_export_metadata", false)
+            put("query_logging_enabled", false)
+        }
+        val cfgFile = File(stateDir, "resolver-config.json")
+        if (cfgFile.isFile) {
+            try {
+                val obj = JSONObject(cfgFile.readText(StandardCharsets.UTF_8))
+                if (obj.has("protection_enabled")) {
+                    payload.put("protection_enabled", obj.optBoolean("protection_enabled", true))
+                }
+                val blockMode = obj.optString("block_mode", "")
+                if (blockMode.isNotEmpty()) {
+                    payload.put("block_mode", blockMode)
+                }
+                if (obj.has("cname_uncloaking")) {
+                    payload.put("cname_uncloaking", obj.optBoolean("cname_uncloaking", true))
+                }
+                if (obj.has("cache_enabled")) {
+                    payload.put("cache_enabled", obj.optBoolean("cache_enabled", true))
+                }
+                val upstreamId = obj.optString("upstream_id", "").trim()
+                if (upstreamId.isNotEmpty()) {
+                    payload.put("upstream_id", upstreamId)
+                }
+                val customStamp = obj.optString("custom_sdns_stamp", "").trim()
+                if (customStamp.isNotEmpty()) {
+                    payload.put("custom_sdns_stamp", customStamp)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to pre-read resolver-config.json: ${e.javaClass.simpleName}")
+            }
+        }
+        return payload.toString()
+    }
+
     private fun loadPersistedBypassPackages(stateDir: File): List<String> {
         val file = File(stateDir, "bypass-packages.json")
         if (!file.isFile) return emptyList()
@@ -221,11 +259,7 @@ class AdShieldVpnService : VpnService() {
 
         val stateDir = resolveStateDir(stateDirPath)
         val hasManifest = File(stateDir, "active-lists.json").isFile
-        val initConfigJson = if (hasManifest) {
-            """{"preload_defaults":false,"retain_export_metadata":false,"query_logging_enabled":false}"""
-        } else {
-            """{"preload_defaults":true,"retain_export_metadata":false,"query_logging_enabled":false}"""
-        }
+        val initConfigJson = buildInitConfigJson(stateDir, hasManifest)
 
         val handle = AdShieldNative.nativeCreate(initConfigJson)
         if (handle == 0L) {

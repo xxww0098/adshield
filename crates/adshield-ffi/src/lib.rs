@@ -12,8 +12,8 @@ use std::{
 };
 
 use adshield_dns::{
-    BlockMode, DnsResolver, NetworkUpstream, ResolverConfig, UPSTREAM_PRESETS,
-    upstream_preset_by_id,
+    BlockMode, DnsResolver, DnsStamp, NetworkUpstream, ResolverConfig, UPSTREAM_PRESETS,
+    UpstreamProtocol, upstream_preset_by_id,
 };
 use adshield_filter::{
     DnsRecordType, FilterEngine, FilterEngineBuilder, export_safari_content_blocker_json,
@@ -60,6 +60,9 @@ pub struct FfiInitConfig {
     pub query_logging_enabled: Option<bool>,
     /// Built-in encrypted upstream preset identifier (e.g. `"cloudflare-doh"`).
     pub upstream_id: Option<String>,
+    /// Optional `sdns://` DNS Stamp overriding `upstream_id` when non-empty, valid, and supported
+    /// by this build (falling back cleanly to `upstream_id` otherwise).
+    pub custom_sdns_stamp: Option<String>,
     /// Legacy JSON option kept for ABI compatibility (no-op in pure BYOL mode where zero
     /// built-in blocklist rules are bundled; rules are loaded via `reload_from_dir` / `load_rules`).
     pub preload_defaults: Option<bool>,
@@ -122,6 +125,50 @@ fn sanitize_list_id(list_id: &str) -> Option<String> {
         })
         .collect();
     Some(sanitized)
+}
+
+fn format_sdns_label(stamp: &DnsStamp) -> String {
+    match stamp {
+        DnsStamp::Doh { hostname, path, .. } => {
+            if path.is_empty() || path == "/dns-query" {
+                format!("DoH · {hostname}")
+            } else {
+                format!("DoH · {hostname}{path}")
+            }
+        }
+        DnsStamp::Dot { hostname, .. } => format!("DoT · {hostname}"),
+        DnsStamp::Doq { hostname, .. } => format!("DoQ · {hostname}"),
+        DnsStamp::Dnscrypt {
+            provider_name,
+            addr,
+            ..
+        } => format!("DNSCrypt · {provider_name} ({addr})"),
+        DnsStamp::Plain { addr, .. } => format!("Plain DNS · {addr}"),
+        DnsStamp::OdohTarget { hostname, .. } => format!("ODoH · {hostname}"),
+        DnsStamp::DnscryptRelay { addr } => format!("DNSCrypt Relay · {addr}"),
+        DnsStamp::OdohRelay { hostname, .. } => format!("ODoH Relay · {hostname}"),
+    }
+}
+
+/// Resolves an optional `custom_sdns_stamp` (when non-empty, valid, and compiled into this build)
+/// or falls back cleanly to `upstream_id`.
+fn resolve_ffi_upstream(
+    custom_sdns_stamp: Option<&str>,
+    upstream_id: Option<&str>,
+) -> Option<(String, UpstreamProtocol)> {
+    if let Some(raw_stamp) = custom_sdns_stamp.map(str::trim).filter(|s| !s.is_empty())
+        && let Ok(parsed) = DnsStamp::parse(raw_stamp)
+        && let Ok(proto) = parsed.to_upstream_protocol(&[])
+        && proto.is_supported_in_this_build()
+    {
+        return Some((format_sdns_label(&parsed), proto));
+    }
+    if let Some(id) = upstream_id.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(preset) = upstream_preset_by_id(id)
+    {
+        return Some((preset.name.to_owned(), preset.to_protocol()));
+    }
+    None
 }
 
 /// Opaque engine handle owned by Swift/Obj-C or Android JNI callers.
@@ -246,13 +293,12 @@ impl AdShieldEngineHandle {
     }
 
     fn apply_config_update(&self, cfg_update: FfiInitConfig) {
-        if let Some(upstream_id) = cfg_update.upstream_id.as_deref()
-            && let Some(preset) = upstream_preset_by_id(upstream_id)
-        {
-            self.resolver.replace_upstream(
-                preset.name.to_owned(),
-                Arc::new(NetworkUpstream::new(preset.to_protocol())),
-            );
+        if let Some((label, proto)) = resolve_ffi_upstream(
+            cfg_update.custom_sdns_stamp.as_deref(),
+            cfg_update.upstream_id.as_deref(),
+        ) {
+            self.resolver
+                .replace_upstream(label, Arc::new(NetworkUpstream::new(proto)));
         }
         self.resolver.update_config(|cfg| {
             if let Some(enabled) = cfg_update.protection_enabled {
@@ -316,11 +362,14 @@ pub unsafe extern "C" fn adshield_engine_new(
         let sources = RuleSources::default();
         let engine = FilterEngine::empty();
 
-        let preset = init
-            .upstream_id
-            .as_deref()
-            .and_then(upstream_preset_by_id)
-            .unwrap_or(&UPSTREAM_PRESETS[0]);
+        let (upstream_label, upstream_proto) = resolve_ffi_upstream(
+            init.custom_sdns_stamp.as_deref(),
+            init.upstream_id.as_deref(),
+        )
+        .unwrap_or_else(|| {
+            let preset = &UPSTREAM_PRESETS[0];
+            (preset.name.to_owned(), preset.to_protocol())
+        });
 
         let cfg = ResolverConfig {
             protection_enabled: init.protection_enabled.unwrap_or(true),
@@ -328,11 +377,11 @@ pub unsafe extern "C" fn adshield_engine_new(
             cname_uncloaking: init.cname_uncloaking.unwrap_or(true),
             cache_enabled: init.cache_enabled.unwrap_or(true),
             query_logging_enabled,
-            upstream_label: preset.name.to_owned(),
+            upstream_label,
             ..ResolverConfig::default()
         };
 
-        let upstream = Arc::new(NetworkUpstream::new(preset.to_protocol()));
+        let upstream = Arc::new(NetworkUpstream::new(upstream_proto));
         let resolver = Arc::new(DnsResolver::new(Arc::new(engine), upstream, cfg));
         let (shutdown_tx, _) = watch::channel(false);
 

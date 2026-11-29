@@ -78,11 +78,12 @@ pub use self::filters::{
 use self::filters::{build_subscription_rows, compile_engine};
 pub use self::persistence::parse_persisted_state;
 use self::persistence::load_persisted_state;
-#[cfg(target_os = "android")]
+#[cfg(any(test, target_os = "android"))]
 pub(crate) use self::persistence::safe_subscription_cache_stem;
 pub use self::protection::percent_decode_simple;
 pub use self::settings::default_upstream_id_for_lang;
-use self::settings::{default_upstream_id_for_locale, parse_validated_sdns_stamp};
+use self::settings::default_upstream_id_for_locale;
+pub(crate) use self::settings::parse_validated_sdns_stamp;
 
 /// Semantic version compiled into this build (`Cargo.toml`).
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -808,6 +809,7 @@ pub struct AppController {
     pub https_mitm_enabled: Signal<bool>,
     pub https_mitm_consent_accepted: Signal<bool>,
     pub show_https_mitm_wizard_modal: Signal<bool>,
+    pub https_ca_cert_path: Signal<Option<String>>,
     pub https_filter_http3: Signal<bool>,
     pub https_strip_ech: Signal<bool>,
     pub ssl_exclusions: Signal<Vec<String>>,
@@ -957,21 +959,31 @@ impl AppController {
         }
 
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        let tls_mitm_engine = {
+        let (tls_mitm_engine, initial_root_ca_der, initial_ca_cert_path) = {
             let tls = Arc::new(TlsMitmEngine::new());
             tls.set_exclusion_policy(SslExclusionPolicy::from_rules(
                 persisted.ssl_exclusions.clone(),
                 std::iter::empty(),
             ));
+            let mut root_ca_der = None;
+            let mut cert_path = None;
             if initial_https_mitm_enabled
                 && !crate::system_proxy::is_headless_fake()
-                && let Ok(root_ca) = RootCaMaterial::generate_local_personal_ca()
-                && let Ok(inter) = root_ca.mint_intermediate_ca(DEFAULT_INTERMEDIATE_CA_TTL)
+                && let Some(persisted_ca) = persistence::load_or_create_desktop_root_ca()
+                && let Ok(inter) = persisted_ca
+                    .material
+                    .mint_intermediate_ca(DEFAULT_INTERMEDIATE_CA_TTL)
             {
                 tls.install_intermediate_ca(inter);
+                root_ca_der = Some(persisted_ca.cert_der);
+                cert_path = persisted_ca
+                    .cert_path
+                    .map(|p| p.display().to_string());
             }
-            tls
+            (tls, root_ca_der, cert_path)
         };
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        let initial_ca_cert_path: Option<String> = None;
 
         // Apply saved appearance immediately.
         set_color_scheme(persisted.appearance.to_nsh());
@@ -1000,6 +1012,12 @@ impl AppController {
             is_mobile,
             headless,
         )));
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if initial_root_ca_der.is_some() {
+            control_plane
+                .borrow_mut()
+                .set_root_ca_der(initial_root_ca_der);
+        }
 
         let controller = Self {
             active_tab: signal(AppTab::Protection),
@@ -1076,6 +1094,7 @@ impl AppController {
             https_mitm_enabled: signal(initial_https_mitm_enabled),
             https_mitm_consent_accepted: signal(persisted.https_mitm_consent_accepted),
             show_https_mitm_wizard_modal: signal(false),
+            https_ca_cert_path: signal(initial_ca_cert_path),
             https_filter_http3: signal(persisted.https_filter_http3),
             https_strip_ech: signal(persisted.https_strip_ech),
             ssl_exclusions: signal(persisted.ssl_exclusions),

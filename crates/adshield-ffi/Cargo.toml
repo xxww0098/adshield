@@ -16,7 +16,8 @@ default = []
 jni = ["dep:jni"]
 
 [dependencies]
-adshield-dns.workspace = true
+# `dnscrypt` reuses `ring` (already required by `rustls`) without pulling `quinn`/QUIC onto mobile.
+adshield-dns = { workspace = true, features = ["dnscrypt"] }
 adshield-filter.workspace = true
 jni = { version = "0.22", optional = true }
 parking_lot.workspace = true

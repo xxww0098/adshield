@@ -241,6 +241,9 @@ pub(super) fn memory_proxy_and_cache_card(ctrl: AppController) -> View {
     let cache_ctrl = ctrl.clone();
     let copy_ctrl = ctrl.clone();
     let cmd_ctrl = ctrl.clone();
+    let copy_proxy_cmd_ctrl = ctrl.clone();
+    let proxy_cmd_ctrl = ctrl.clone();
+    let has_proxy_cmd = ctrl.system_proxy_command().is_some();
     let is_desktop = ctrl.platform.is_desktop;
     let proxy_addr = ctrl.local_proxy_addr;
     let cache_stats = ctrl.cache_stats;
@@ -432,6 +435,46 @@ pub(super) fn memory_proxy_and_cache_card(ctrl: AppController) -> View {
                     .child(
                         text(move || {
                             cmd.system_dns_command()
+                                .map_or_else(String::new, |(_, c)| c)
+                        })
+                        .font_family(FONT_MONO)
+                        .text_size(px(Type::CAPTION))
+                        .line_height(px(Leading::MONO))
+                        .text_color(Palette::TEXT_PRIMARY),
+                    )
+            },
+        ))
+        .child(when(
+            move || has_proxy_cmd,
+            move || {
+                let copy = copy_proxy_cmd_ctrl.clone();
+                let cmd = proxy_cmd_ctrl.clone();
+                tone_tile()
+                    .gap_2()
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                text(move || language.get().resolve().system_proxy_cmd_label())
+                                    .text_size(px(Type::CAPTION))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Palette::TEXT_SECONDARY),
+                            )
+                            .child(copy_action_button(
+                                move || SharedString::from(language.get().resolve().btn_copy()),
+                                move || SharedString::from(language.get().resolve().btn_copied()),
+                                "Copy System Proxy Command",
+                                false,
+                                accent,
+                                move || copy.copy_system_proxy_command(),
+                            )),
+                    )
+                    .child(
+                        text(move || {
+                            cmd.system_proxy_command()
                                 .map_or_else(String::new, |(_, c)| c)
                         })
                         .font_family(FONT_MONO)
