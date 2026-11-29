@@ -55,13 +55,23 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(initial).toContain("AdShield");
     expect(initial).not.toContain("iOS");
     expect(initial).toContain("Protection Paused");
-    expect(initial).toContain("Auto protection");
-    expect(initial).toContain("Encrypted DNS & CNAME Engine");
-    expect(initial).toContain("HTTPS & Local Filter Sources");
+    expect(initial).toContain("Protection overview");
+    expect(initial).toContain("Encrypted DNS & CNAME Protection");
+    expect(initial).toContain("Filter Lists & Local Files");
     expect(initial).toContain("Custom Allow & Block Rules");
-    expect(initial).not.toContain("Rule inspector");
+    // Rule inspector header renders collapsed by default (inputs hidden until toggled open)
+    expect(initial).toContain("Rule inspector");
+    expect(app.layout("label:Test Domain Input")).toBeNull();
+    expect(app.layout("label:Check Domain")).toBeNull();
     expect(app.layout("id:privacy-consent-modal")).toBeNull();
-    // Fresh boot has 0 rules -> shows explicit BYOL CTA banner guiding user to add a rule URL
+    // Fresh boot shows Quick setup onboarding card first (before the empty-rules BYOL CTA banner)
+    expect(initial).toContain("Quick setup");
+    expect(app.layout("id:getting-started-card")).not.toBeNull();
+    expect(app.layout("id:no-rules-cta-banner")).toBeNull();
+
+    // Dismissing Quick setup reveals the explicit BYOL CTA banner when 0 rules are loaded
+    await app.press("label:Dismiss Quick Setup");
+    expect(app.layout("id:getting-started-card")).toBeNull();
     expect(app.layout("id:no-rules-cta-banner")).not.toBeNull();
 
     // Tapping the empty-rules CTA navigates straight to Filters -> Lists with elevated URL card
@@ -88,6 +98,8 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
 
     // With 0 built-in rules, every domain is ALLOWED until the user adds a URL source or custom rule
     await app.press("label:Toggle Rule Diagnostics");
+    expect(app.layout("label:Test Domain Input")).not.toBeNull();
+    expect(app.layout("label:Check Domain")).not.toBeNull();
     await app.press("label:Quick test tracker-test.example.invalid");
     expect(app.texts()).toContain("tracker-test.example.invalid");
     expect(app.texts()).toContain("ALLOWED");
@@ -192,7 +204,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
 
     // One-tap Allow on a `$important` rule creates `@@||...^$important`
     await app.press("label:Allow threat-test.example.invalid");
-    expect(app.texts().join("\n")).toContain("Allowlisted threat-test.example.invalid");
+    expect(app.texts().join("\n")).toContain("Allowed threat-test.example.invalid");
     expect(app.texts()).toContain("Undo");
 
     await app.press("label:Filters");
@@ -232,7 +244,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
 
     await app.press("label:Activity");
     expect(app.layout("id:logging-paused-banner")).not.toBeNull();
-    expect(app.texts()).toContain("In-Memory Activity Log is paused");
+    expect(app.texts()).toContain("Activity Log is paused");
     expect(app.texts()).not.toContain("threat-test.example.invalid");
 
     await app.press("label:Protection");
@@ -280,7 +292,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     // Refreshing with 0 remote URLs shows helpful guidance toast with zero network calls
     await app.press("label:Refresh Filter Lists");
     await app.waitUntil(() =>
-      app.texts().some((t) => t.includes("No HTTPS filter source URLs added yet"))
+      app.texts().some((t) => t.includes("No HTTPS filter list URLs added yet"))
     );
 
     // Reject plaintext http:// immediately
@@ -509,7 +521,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     // Clear All Local Data & Logs triggers AlertDialog and posts `vpn.clearData` to native host
     await app.press("label:Settings");
     app.onDialog(
-      (d) => d.buttons.find((b) => b.includes("清空")) ?? d.buttons[d.buttons.length - 1]
+      (d) => d.buttons.find((b) => b.includes("清除")) ?? d.buttons[d.buttons.length - 1]
     );
     const postsBeforeClear = app.host.posts().length;
     await app.press("label:Clear All Local Data & Logs");
@@ -647,7 +659,9 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     const callsBeforeLogClear = iosApp.host.calls().length;
     const postsBeforeLogClear = iosApp.host.posts().length;
     await iosApp.press("label:Activity");
-    iosApp.onDialog((d) => (d.buttons.includes("Clear") ? "Clear" : null));
+    iosApp.onDialog((d) =>
+      d.buttons.includes("Clear Log & Stats") ? "Clear Log & Stats" : null
+    );
     await iosApp.press("label:Clear Query Log");
     await iosApp.waitUntil(() =>
       iosApp.texts().some((t) => t.includes("Cleared query log and counters"))
@@ -662,6 +676,9 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
 
     // 5c. Clear All Local Data stops active tunnel (`vpn.setEnabled(false)`) BEFORE posting `vpn.clearData`
     await iosApp.press("label:Settings");
+    iosApp.onDialog((d) =>
+      d.buttons.includes("Clear Local Data") ? "Clear Local Data" : null
+    );
     const callsBeforeWipe = iosApp.host.calls().length;
     const postsBeforeWipe = iosApp.host.posts().length;
     await iosApp.press("label:Clear All Local Data & Logs");
@@ -678,7 +695,9 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
 
     // 6. Reset Defaults stops tunnel (`vpn.setEnabled(false)`), clears data via `vpn.clearData`,
     //    and NEVER re-creates mobile config/Safari/bypass files afterward!
-    iosApp.onDialog((d) => (d.buttons.includes("Reset") ? "Reset" : null));
+    iosApp.onDialog((d) =>
+      d.buttons.includes("Reset All Settings") ? "Reset All Settings" : null
+    );
     const callsBeforeReset = iosApp.host.calls().length;
     const postsBeforeReset = iosApp.host.posts().length;
     await iosApp.press("label:Reset All Settings");
@@ -881,7 +900,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     });
     expect(zhApp.texts()).toContain("仪表盘");
     expect(zhApp.texts()).toContain("隐私防护已暂停");
-    expect(zhApp.texts()).toContain("域名检测与规则诊断");
+    expect(zhApp.texts()).toContain("规则检测器");
 
     await acceptConsentAndEnable(zhApp);
     expect(zhApp.texts()).toContain("隐私防护已开启");
@@ -956,16 +975,16 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(desktop.texts()).toContain("BLOCKED");
     await desktop.press("label:Activity");
     await desktop.press("label:Allow tracker-test.example.invalid");
-    expect(desktop.texts()).toContain("Allowlisted tracker-test.example.invalid");
+    expect(desktop.texts()).toContain("Allowed tracker-test.example.invalid");
     await desktop.press("Undo");
     expect(desktop.texts()).toContain("Rule change undone");
 
     // Clear Log requires AlertDialog confirmation
-    let dialogAction: "Cancel" | "Clear" = "Cancel";
+    let dialogAction: "Cancel" | "Clear Log & Stats" = "Cancel";
     desktop.onDialog(() => dialogAction);
     await desktop.press("Clear Log & Stats");
     expect(desktop.texts()).toContain("tracker-test.example.invalid");
-    dialogAction = "Clear";
+    dialogAction = "Clear Log & Stats";
     await desktop.press("Clear Log & Stats");
     await desktop.waitUntil(() =>
       desktop.texts().some((t) => t.includes("Cleared query log and counters"))

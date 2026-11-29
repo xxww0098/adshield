@@ -8,6 +8,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Route both root Cargo and NSH's `.nsh/rust` workspace into the same target dir
+  # so Swatinem/rust-cache preserves compiled NSH test runner deps across runs.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
 jobs:
   rust-check:
@@ -47,3 +50,66 @@ jobs:
         run: |
           chmod +x ./scripts/build-android-vpn-jar.sh
           ./scripts/build-android-vpn-jar.sh
+
+  e2e-ui-test:
+    name: Headless E2E UI Tests (nsh test)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "e2e-nsh-test"
+
+      - name: Install NSH CLI
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Run headless E2E UI tests
+        run: nsh test
+
+  macos-sysext-check:
+    name: macOS Tier 1 SysExt & Bridge Check
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "macos-sysext"
+
+      - name: Build & test macOS Tier 1 crates and AppBridge
+        run: |
+          cargo check -p adshield --lib
+          cargo test -p adshield-netext-ffi -p adshield-macos-helper -p adshield-nm --all-features
+          cargo build --release --target aarch64-apple-darwin -p adshield-netext-ffi --features ech-aws-lc
+          cargo build --release --target aarch64-apple-darwin -p adshield-macos-helper
+          cargo build --release --target aarch64-apple-darwin -p adshield-nm
+
+      - name: Verify Swift NetworkExtension SysExt compile & link
+        run: |
+          OUT_BIN="${RUNNER_TEMP:-/tmp}/com.adshield.app.network-extension"
+          swiftc -O -target arm64-apple-macosx13.0 \
+            -module-name AdShieldNetworkExtension \
+            -import-objc-header crates/adshield-netext-ffi/include/adshield_netext.h \
+            platform/macos/NetworkExtension/main.swift \
+            platform/macos/NetworkExtension/AdShieldTransparentProxyProvider.swift \
+            "${CARGO_TARGET_DIR}/aarch64-apple-darwin/release/libadshield_netext_ffi.a" \
+            -lbsm \
+            -framework NetworkExtension \
+            -framework Network \
+            -framework Security \
+            -framework SystemConfiguration \
+            -o "$OUT_BIN"
+          test -x "$OUT_BIN"
+          file "$OUT_BIN"

@@ -68,18 +68,32 @@ jobs:
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
 
       - name: Package macOS (${{ matrix.arch }})
+        env:
+          ADSHIELD_TEAM_ID: ${{ secrets.ADSHIELD_TEAM_ID }}
+          ADSHIELD_SIGN_IDENTITY: ${{ secrets.ADSHIELD_SIGN_IDENTITY }}
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
-          nsh package --target macos --arch "${{ matrix.arch }}" --app-version "$VERSION" --out dist/macos
+          chmod +x ./scripts/package-macos-full.sh
+          ./scripts/package-macos-full.sh \
+            --arch "${{ matrix.arch }}" \
+            --app-version "$VERSION" \
+            --out dist/macos
           ls -la dist/macos
+          APP_BUNDLE="dist/macos/AdShield.app"
+          for required in \
+            "$APP_BUNDLE/Contents/MacOS/adshield-helper" \
+            "$APP_BUNDLE/Contents/MacOS/adshield-nm" \
+            "$APP_BUNDLE/Contents/Library/LaunchDaemons/com.adshield.app.helper.plist" \
+            "$APP_BUNDLE/Contents/Library/SystemExtensions/com.adshield.app.network-extension.systemextension/Contents/Info.plist" \
+            "$APP_BUNDLE/Contents/Library/SystemExtensions/com.adshield.app.network-extension.systemextension/Contents/MacOS/com.adshield.app.network-extension"; do
+            if [ ! -e "$required" ]; then
+              echo "ERROR: Missing expected Tier 1 macOS bundle artifact: $required" >&2
+              exit 1
+            fi
+          done
           mkdir -p artifacts
-          TAR_FILE="$(find dist/macos -maxdepth 2 -name '*.tar.gz' | head -n 1 || true)"
-          if [ -n "$TAR_FILE" ]; then
-            cp "$TAR_FILE" "artifacts/AdShield-${VERSION}-macos-${{ matrix.updater_arch }}.tar.gz"
-          fi
-          if [ -d dist/macos/AdShield.app ]; then
-            ditto -c -k --sequesterRsrc --keepParent dist/macos/AdShield.app "artifacts/AdShield-${VERSION}-macos-${{ matrix.updater_arch }}.zip"
-          fi
+          COPYFILE_DISABLE=1 tar -C dist/macos -czf "artifacts/AdShield-${VERSION}-macos-${{ matrix.updater_arch }}.tar.gz" AdShield.app
+          ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "artifacts/AdShield-${VERSION}-macos-${{ matrix.updater_arch }}.zip"
           ls -lh artifacts/
 
       - uses: actions/upload-artifact@v4
