@@ -251,6 +251,67 @@ async fn two_stage_verifier_and_lazy_acceptor_work_end_to_end_offline() {
     srv.abort();
 }
 
+#[test]
+fn parse_client_hello_preview_extracts_sni_and_alpn_from_pq_client_hello_over_1600_bytes() {
+    let mut ch_body = Vec::new();
+    ch_body.extend_from_slice(&[0x03, 0x03]); // legacy_version
+    ch_body.extend_from_slice(&[0x33; 32]); // random
+    ch_body.push(32); // 32-byte legacy session id
+    ch_body.extend_from_slice(&[0x44; 32]);
+    ch_body.extend_from_slice(&[0x00, 0x06, 0x13, 0x01, 0x13, 0x02, 0x13, 0x03]); // ciphers
+    ch_body.extend_from_slice(&[0x01, 0x00]); // compression
+
+    // Build extensions with a 1,500-byte PQ `key_share` (0x0033) BEFORE SNI & ALPN.
+    let mut exts = Vec::new();
+    exts.extend_from_slice(&[0x00, 0x33]);
+    exts.extend_from_slice(&1500u16.to_be_bytes());
+    exts.resize(exts.len() + 1500, 0x5A);
+
+    let host = b"pq-mlkem768.example.test";
+    exts.extend_from_slice(&[0x00, 0x00]); // SNI
+    exts.extend_from_slice(&((5 + host.len()) as u16).to_be_bytes());
+    exts.extend_from_slice(&((3 + host.len()) as u16).to_be_bytes());
+    exts.push(0x00);
+    exts.extend_from_slice(&(host.len() as u16).to_be_bytes());
+    exts.extend_from_slice(host);
+
+    // ALPN: ["h2", "http/1.1"]
+    let alpn_list: &[u8] = &[2, b'h', b'2', 8, b'h', b't', b't', b'p', b'/', b'1', b'.', b'1'];
+    exts.extend_from_slice(&[0x00, 0x10]);
+    exts.extend_from_slice(&((2 + alpn_list.len()) as u16).to_be_bytes());
+    exts.extend_from_slice(&(alpn_list.len() as u16).to_be_bytes());
+    exts.extend_from_slice(alpn_list);
+
+    ch_body.extend_from_slice(&(exts.len() as u16).to_be_bytes());
+    ch_body.extend_from_slice(&exts);
+
+    let mut hs = vec![
+        0x01,
+        ((ch_body.len() >> 16) & 0xFF) as u8,
+        ((ch_body.len() >> 8) & 0xFF) as u8,
+        (ch_body.len() & 0xFF) as u8,
+    ];
+    hs.extend_from_slice(&ch_body);
+
+    let mut record = vec![
+        0x16,
+        0x03,
+        0x01,
+        ((hs.len() >> 8) & 0xFF) as u8,
+        (hs.len() & 0xFF) as u8,
+    ];
+    record.extend_from_slice(&hs);
+    assert!(record.len() > 1600, "PQ ClientHello should exceed 1.6 KiB");
+
+    let preview = parse_client_hello_preview(&record).expect("PQ ClientHello preview");
+    assert_eq!(preview.sni.as_deref(), Some("pq-mlkem768.example.test"));
+    assert_eq!(preview.alpns, vec!["h2".to_owned(), "http/1.1".to_owned()]);
+    let (s, e) = preview.sni_hostname_range.expect("SNI byte range");
+    assert_eq!(&record[s..e], host);
+    let ext_off = preview.sni_extension_offset.expect("SNI ext offset");
+    assert_eq!(&record[ext_off..ext_off + 2], &[0x00, 0x00]);
+}
+
 #[derive(Debug)]
 struct StaticResolver(Arc<rustls::sign::CertifiedKey>);
 

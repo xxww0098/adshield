@@ -1,14 +1,17 @@
-//! Plain HTTP/1.1 Keep-Alive connection reuse and core 10-stage per-request filtering handler.
+//! Plain HTTP/1.1 Keep-Alive connection reuse (with dead-socket eviction & single safe retry)
+//! and core 10-stage per-request filtering handler with zero-truncation response streaming.
 
 use std::{
     sync::{Arc, atomic::AtomicBool},
     time::Instant,
 };
 
-use adshield_proto::{EventAction, EventProtocol, FilteringEvent, ResourceTypeFlags, ServiceConfig};
+use adshield_proto::{
+    EventAction, EventProtocol, FilteringEvent, ResourceTypeFlags, ServiceConfig,
+};
 use bytes::Bytes;
-use http::{HeaderValue, Request, Response, StatusCode, header};
-use http_body_util::Full;
+use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, Uri, Version, header};
+use http_body_util::BodyExt;
 use hyper::{body::Incoming, service::service_fn};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo},
@@ -20,26 +23,43 @@ use tokio::{
 };
 
 use super::{
-    MAX_BUFFERED_HTTP_BODY_BYTES, PipelineContext, build_hyper_response, check_target_blocked,
-    collect_body_bounded, extract_request_host_port, normalize_origin_form_uri, now_ms,
+    CollectedBody, MAX_BUFFERED_HTTP_BODY_BYTES, PipelineContext, ProxyBody,
+    build_hyper_response, check_target_blocked, collect_body_or_stream,
+    extract_request_host_port, full_proxy_body, normalize_origin_form_uri, now_ms,
     strip_proxy_hop_headers, tls_mitm::UpstreamHttpSender,
 };
 use crate::{
+    ProxyError,
     antidpi::AntiDpiWriter,
     doh_intercept::{extract_doh_wire_query, is_doh_http_request, resolve_intercepted_doh},
     filters::{ImmediateHttpResponse, RequestFilterAction, VIRTUAL_LOCAL_API_HOST},
     peel::OutboundDialer,
 };
 
-struct CachedUpstreamConn {
+pub(super) struct CachedUpstreamConn {
     host: String,
     port: u16,
     sender: Arc<UpstreamHttpSender>,
     used_proxy: bool,
 }
 
+/// Upstream HTTP transport mode passed into [`handle_filtered_http_request`].
+pub(super) enum UpstreamTransport {
+    /// Local-only virtual endpoint (e.g. `local.adshield.internal`).
+    None,
+    /// Fixed persistent upstream connection (used inside a two-leg TLS MITM session).
+    Fixed(Arc<UpstreamHttpSender>),
+    /// Plain HTTP/1.1 Keep-Alive cached upstream connection with dead-socket eviction and
+    /// single fresh-dial retry.
+    PlainHttpCached {
+        cached_up: Arc<AsyncMutex<Option<CachedUpstreamConn>>>,
+        dialer: OutboundDialer,
+    },
+}
+
 /// Serves a plain HTTP/1.1 Keep-Alive connection (zero-CA or Tier 3 system proxy) through the
-/// full 10-stage `FilterPipeline`, reusing persistent upstream connections across requests!
+/// full 10-stage `FilterPipeline`, reusing persistent upstream connections across requests
+/// while automatically evicting dead/closed upstream sockets.
 pub(super) async fn serve_plain_http_connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     session_id: u64,
     client_stream: S,
@@ -50,7 +70,6 @@ pub(super) async fn serve_plain_http_connection<S: AsyncRead + AsyncWrite + Unpi
     app_name: Option<String>,
 ) {
     let io = TokioIo::new(client_stream);
-    let exempt = Arc::new(AtomicBool::new(false));
     let cached_up: Arc<AsyncMutex<Option<CachedUpstreamConn>>> = Arc::new(AsyncMutex::new(None));
 
     let service = service_fn(move |req: Request<Incoming>| {
@@ -58,7 +77,6 @@ pub(super) async fn serve_plain_http_connection<S: AsyncRead + AsyncWrite + Unpi
         let def_host = default_host.clone();
         let dialer = dialer.clone();
         let app = app_name.clone();
-        let exempt = Arc::clone(&exempt);
         let cached_up = Arc::clone(&cached_up);
 
         async move {
@@ -72,10 +90,10 @@ pub(super) async fn serve_plain_http_connection<S: AsyncRead + AsyncWrite + Unpi
                     EventProtocol::Http1,
                     false,
                     req,
-                    None,
+                    UpstreamTransport::None,
                     ctx,
                     app,
-                    exempt,
+                    Arc::new(AtomicBool::new(true)),
                 )
                 .await;
             }
@@ -90,62 +108,10 @@ pub(super) async fn serve_plain_http_connection<S: AsyncRead + AsyncWrite + Unpi
                 }));
             }
 
-            // Reuse upstream HTTP/1.1 Keep-Alive connection when targeting the same host:port.
-            let sender_pair: Option<(Arc<UpstreamHttpSender>, bool)> = {
-                let mut guard = cached_up.lock().await;
-                if let Some(ref c) = *guard
-                    && c.host.eq_ignore_ascii_case(&req_host)
-                    && c.port == req_port
-                {
-                    Some((Arc::clone(&c.sender), c.used_proxy))
-                } else {
-                    *guard = None;
-                    None
-                }
-            };
-
-            let (sender, used_proxy) = match sender_pair {
-                Some(pair) => pair,
-                None => {
-                    let cfg = ctx.filters.config();
-                    let (raw_up, used_p) = match dialer.dial(&req_host, req_port).await {
-                        Ok(r) => r,
-                        Err(_) => {
-                            return Ok(build_hyper_response(ImmediateHttpResponse {
-                                status: StatusCode::BAD_GATEWAY,
-                                content_type: "text/plain; charset=utf-8".to_owned(),
-                                body: b"Bad Gateway".to_vec(),
-                                extra_headers: Vec::new(),
-                            }));
-                        }
-                    };
-                    let wrapped = AntiDpiWriter::new(
-                        raw_up,
-                        cfg.stealth.anti_dpi,
-                        Arc::clone(&exempt),
-                    );
-                    match UpstreamHttpSender::connect(wrapped, false).await {
-                        Ok(s) => {
-                            let arc_s = Arc::new(s);
-                            *cached_up.lock().await = Some(CachedUpstreamConn {
-                                host: req_host.clone(),
-                                port: req_port,
-                                sender: Arc::clone(&arc_s),
-                                used_proxy: used_p,
-                            });
-                            (arc_s, used_p)
-                        }
-                        Err(_) => {
-                            return Ok(build_hyper_response(ImmediateHttpResponse {
-                                status: StatusCode::BAD_GATEWAY,
-                                content_type: "text/plain; charset=utf-8".to_owned(),
-                                body: b"Upstream HTTP handshake failed".to_vec(),
-                                extra_headers: Vec::new(),
-                            }));
-                        }
-                    }
-                }
-            };
+            let req_exempt = Arc::new(AtomicBool::new(
+                ctx.filters.is_anti_dpi_exempt(&req_host, app.as_deref()),
+            ));
+            let uses_proxy = dialer.uses_outbound_proxy();
 
             handle_filtered_http_request(
                 session_id,
@@ -153,12 +119,12 @@ pub(super) async fn serve_plain_http_connection<S: AsyncRead + AsyncWrite + Unpi
                 req_host,
                 req_port,
                 EventProtocol::Http1,
-                used_proxy,
+                uses_proxy,
                 req,
-                Some(sender),
+                UpstreamTransport::PlainHttpCached { cached_up, dialer },
                 ctx,
                 app,
-                exempt,
+                req_exempt,
             )
             .await
         }
@@ -176,31 +142,45 @@ pub(super) async fn handle_filtered_http_request(
     host: String,
     target_port: u16,
     protocol: EventProtocol,
-    used_proxy: bool,
+    used_proxy_hint: bool,
     req: Request<Incoming>,
-    upstream_sender: Option<Arc<UpstreamHttpSender>>,
+    upstream_transport: UpstreamTransport,
     ctx: Arc<PipelineContext>,
     app_name: Option<String>,
     anti_dpi_exempt: Arc<AtomicBool>,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
+) -> Result<Response<ProxyBody>, hyper::Error> {
     let started = Instant::now();
     let request_id = ctx.alloc_request_id();
     let cfg: ServiceConfig = ctx.filters.config();
 
     let (mut parts, incoming_body) = req.into_parts();
+    let req_method = parts.method.clone();
     normalize_origin_form_uri(&mut parts.uri, &host, &mut parts.headers);
     strip_proxy_hop_headers(&mut parts.headers);
 
-    let req_body = collect_body_bounded(incoming_body, MAX_BUFFERED_HTTP_BODY_BYTES).await;
-    let bytes_sent = req_body.len() as u64;
+    let declared_req_len = parts
+        .headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok());
+
+    let (req_body_bytes, req_stream_body, bytes_sent) =
+        match collect_body_or_stream(incoming_body, MAX_BUFFERED_HTTP_BODY_BYTES).await {
+            CollectedBody::Complete(buf) => {
+                let len = buf.len() as u64;
+                (Some(Bytes::from(buf)), None, len)
+            }
+            CollectedBody::Stream(stream) => (None, Some(stream), declared_req_len.unwrap_or(0)),
+        };
 
     // 1. In-process RFC 8484 DoH Interception (`DohInterceptUnit`)
     if cfg.protection_enabled
         && cfg.dns.enabled
         && cfg.dns.filter_browser_doh
+        && let Some(ref body_bytes) = req_body_bytes
         && is_doh_http_request(&parts.method, &parts.uri, &parts.headers)
         && let Some(doh_query) =
-            extract_doh_wire_query(&parts.method, &parts.uri, &parts.headers, &req_body)
+            extract_doh_wire_query(&parts.method, &parts.uri, &parts.headers, body_bytes)
     {
         let doh_resp = resolve_intercepted_doh(&ctx.resolver, &doh_query).await;
         let resp_len = doh_resp.wire_response.len() as u64;
@@ -234,13 +214,14 @@ pub(super) async fn handle_filtered_http_request(
     }
 
     // 2. Request-side 10-stage FilterPipeline (`#9`, `#1`, `#6`, `#2`, `#3`, `#7`)
+    let local_api_slice: &[u8] = req_body_bytes.as_deref().unwrap_or(&[]);
     let action = ctx.filters.process_request(
         scheme,
         &host,
         &parts.method,
         &mut parts.uri,
         &mut parts.headers,
-        &req_body,
+        local_api_slice,
         app_name.as_deref(),
         &anti_dpi_exempt,
     );
@@ -255,7 +236,7 @@ pub(super) async fn handle_filtered_http_request(
         } => {
             if cfg.diagnostics.har_recording_enabled {
                 ctx.filters.har().record_entry(
-                    &parts.method,
+                    &req_method,
                     &format!("{scheme}://{host}{}", parts.uri),
                     response.status,
                     started.elapsed().as_secs_f64() * 1000.0,
@@ -295,55 +276,108 @@ pub(super) async fn handle_filtered_http_request(
         RequestFilterAction::Continue { state } => state,
     };
 
-    // 3. Forward modified request upstream
-    let Some(sender) = upstream_sender else {
-        return Ok(build_hyper_response(ImmediateHttpResponse {
-            status: StatusCode::BAD_GATEWAY,
-            content_type: "text/plain; charset=utf-8".to_owned(),
-            body: b"No upstream transport".to_vec(),
-            extra_headers: Vec::new(),
-        }));
-    };
-
-    let mut up_req = Request::from_parts(parts, Full::new(Bytes::from(req_body)));
-    if up_req.headers().get(header::HOST).is_none()
+    if parts.headers.get(header::HOST).is_none()
         && let Ok(hv) = HeaderValue::from_str(&host)
     {
-        up_req.headers_mut().insert(header::HOST, hv);
+        parts.headers.insert(header::HOST, hv);
     }
 
-    let up_resp = match sender.send_request(up_req).await {
-        Ok(r) => r,
-        Err(err) => {
-            tracing::debug!(host = %host, error = %err, "Upstream HTTP send_request failed");
+    // 3. Forward modified request upstream (evicting & retrying once on dead Keep-Alive sockets)
+    let (up_resp, used_proxy) = match send_upstream_request(
+        upstream_transport,
+        &host,
+        target_port,
+        used_proxy_hint,
+        &parts.method,
+        &parts.uri,
+        parts.version,
+        &parts.headers,
+        req_body_bytes,
+        req_stream_body,
+        &cfg,
+        &anti_dpi_exempt,
+    )
+    .await
+    {
+        Ok(pair) => pair,
+        Err(UpstreamFailure::Blocked) => {
+            return Ok(build_hyper_response(ImmediateHttpResponse {
+                status: StatusCode::FORBIDDEN,
+                content_type: "text/plain; charset=utf-8".to_owned(),
+                body: b"Blocked by AdShield".to_vec(),
+                extra_headers: vec![("X-AdShield-Blocked".to_owned(), "dns".to_owned())],
+            }));
+        }
+        Err(UpstreamFailure::BadGateway(msg)) => {
             return Ok(build_hyper_response(ImmediateHttpResponse {
                 status: StatusCode::BAD_GATEWAY,
                 content_type: "text/plain; charset=utf-8".to_owned(),
-                body: b"Upstream request failed".to_vec(),
+                body: msg.into_bytes(),
                 extra_headers: Vec::new(),
             }));
         }
     };
 
     let (mut resp_parts, resp_incoming) = up_resp.into_parts();
-    let raw_resp_body = collect_body_bounded(resp_incoming, MAX_BUFFERED_HTTP_BODY_BYTES).await;
 
-    // 4. Response-side 10-stage FilterPipeline (`#7`, `$csp`/`$cookie`, `#4 ContentFilter`, `#5 HtmlFilter`)
-    let resp_res = ctx
+    // 4. Response-side header filtering (`#7`, `$csp`/`$cookie`) + streaming decision!
+    let plan = ctx
         .filters
-        .process_response(&state, &mut resp_parts.headers, raw_resp_body);
+        .process_response_headers(&state, &mut resp_parts.headers);
+    let skip_body_rewrite = !plan.needs_body_rewrite
+        || req_method == Method::HEAD
+        || resp_parts.status == StatusCode::NO_CONTENT
+        || resp_parts.status == StatusCode::NOT_MODIFIED
+        || resp_parts.status.is_informational();
+
+    let declared_resp_len = resp_parts
+        .headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<usize>().ok());
+
+    let (out_body, resp_bytes, resp_modified) = if skip_body_rewrite {
+        // Stream binary, unrewritten, or declared >16 MiB responses directly with ZERO buffering!
+        (
+            resp_incoming.boxed(),
+            declared_resp_len.unwrap_or(0),
+            plan.headers_modified,
+        )
+    } else {
+        match collect_body_or_stream(resp_incoming, MAX_BUFFERED_HTTP_BODY_BYTES).await {
+            CollectedBody::Complete(raw_resp_body) => {
+                let resp_res = ctx.filters.process_response_body(
+                    &state,
+                    &plan,
+                    &mut resp_parts.headers,
+                    raw_resp_body,
+                );
+                let len = resp_res.body.len();
+                (full_proxy_body(resp_res.body), len, resp_res.modified)
+            }
+            CollectedBody::Stream(stream_body) => {
+                // Chunked response exceeded 16 MiB during collection: replay prefix + remaining
+                // stream untouched so we NEVER truncate or desynchronize `Content-Length`!
+                (
+                    stream_body,
+                    declared_resp_len.unwrap_or(0),
+                    plan.headers_modified,
+                )
+            }
+        }
+    };
 
     if cfg.diagnostics.har_recording_enabled {
         ctx.filters.har().record_entry(
-            &http::Method::GET,
+            &req_method,
             &state.full_url,
             resp_parts.status,
             started.elapsed().as_secs_f64() * 1000.0,
-            resp_res.body.len(),
+            resp_bytes,
         );
     }
 
-    let event_action = if state.modified_request || resp_res.modified {
+    let event_action = if state.modified_request || resp_modified {
         EventAction::Modified
     } else {
         EventAction::Allowed
@@ -367,11 +401,210 @@ pub(super) async fn handle_filtered_http_request(
         outbound_proxy_used: used_proxy,
         elapsed_us: started.elapsed().as_micros() as u64,
         bytes_sent,
-        bytes_received: resp_res.body.len() as u64,
+        bytes_received: resp_bytes as u64,
     });
 
-    Ok(Response::from_parts(
-        resp_parts,
-        Full::new(Bytes::from(resp_res.body)),
-    ))
+    Ok(Response::from_parts(resp_parts, out_body))
+}
+
+enum UpstreamFailure {
+    Blocked,
+    BadGateway(String),
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_upstream_request(
+    transport: UpstreamTransport,
+    host: &str,
+    port: u16,
+    used_proxy_hint: bool,
+    method: &Method,
+    uri: &Uri,
+    version: Version,
+    headers: &HeaderMap,
+    req_body_bytes: Option<Bytes>,
+    mut req_stream_body: Option<ProxyBody>,
+    cfg: &ServiceConfig,
+    anti_dpi_exempt: &Arc<AtomicBool>,
+) -> Result<(Response<Incoming>, bool), UpstreamFailure> {
+    match transport {
+        UpstreamTransport::None => Err(UpstreamFailure::BadGateway("No upstream transport".into())),
+        UpstreamTransport::Fixed(sender) => {
+            let body = req_stream_body
+                .take()
+                .unwrap_or_else(|| full_proxy_body(req_body_bytes.unwrap_or_default()));
+            let up_req = build_request_from_meta(method, uri, version, headers, body);
+            match sender.send_request_checked(up_req).await {
+                Ok(resp) => Ok((resp, used_proxy_hint)),
+                Err((err, _)) => {
+                    tracing::debug!(host = %host, error = %err, "Upstream HTTP send_request failed");
+                    Err(UpstreamFailure::BadGateway("Upstream request failed".into()))
+                }
+            }
+        }
+        UpstreamTransport::PlainHttpCached { cached_up, dialer } => {
+            // 1. Check cached Keep-Alive sender for the same host:port, evicting if closed/mismatched.
+            let cached_sender = {
+                let mut guard = cached_up.lock().await;
+                if let Some(ref c) = *guard {
+                    if c.host.eq_ignore_ascii_case(host) && c.port == port {
+                        if c.sender.is_closed().await {
+                            *guard = None;
+                            None
+                        } else {
+                            Some((Arc::clone(&c.sender), c.used_proxy))
+                        }
+                    } else {
+                        *guard = None;
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+
+            // 2. Try cached sender first; on ANY error evict immediately and retry once if safe!
+            if let Some((sender, used_p)) = cached_sender {
+                let can_replay_body = req_stream_body.is_none();
+                let first_body = req_stream_body
+                    .take()
+                    .unwrap_or_else(|| full_proxy_body(req_body_bytes.clone().unwrap_or_default()));
+                let up_req = build_request_from_meta(method, uri, version, headers, first_body);
+                match sender.send_request_checked(up_req).await {
+                    Ok(resp) => {
+                        if response_requests_close(resp.version(), resp.headers()) {
+                            evict_cached_if_same(&cached_up, &sender).await;
+                        }
+                        return Ok((resp, used_p));
+                    }
+                    Err((err, failed_before_send)) => {
+                        tracing::debug!(
+                            host = %host,
+                            port,
+                            failed_before_send,
+                            error = %err,
+                            "Cached upstream Keep-Alive connection failed; evicting"
+                        );
+                        evict_cached_if_same(&cached_up, &sender).await;
+                        if !(can_replay_body
+                            && (failed_before_send || is_idempotent_method(method)))
+                        {
+                            return Err(UpstreamFailure::BadGateway(
+                                "Upstream request failed".into(),
+                            ));
+                        }
+                        // Fall through to single fresh dial + retry!
+                    }
+                }
+            }
+
+            // 3. Fresh upstream dial + HTTP/1.1 handshake + send (evicting if send fails).
+            let (raw_up, used_p) = match dialer.dial(host, port).await {
+                Ok(pair) => pair,
+                Err(ProxyError::Blocked(_)) => return Err(UpstreamFailure::Blocked),
+                Err(_) => return Err(UpstreamFailure::BadGateway("Bad Gateway".into())),
+            };
+            let wrapped = AntiDpiWriter::new(
+                raw_up,
+                cfg.stealth.anti_dpi.clone(),
+                Arc::clone(anti_dpi_exempt),
+            );
+            let sender = match UpstreamHttpSender::connect(wrapped, false).await {
+                Ok(s) => Arc::new(s),
+                Err(_) => {
+                    return Err(UpstreamFailure::BadGateway(
+                        "Upstream HTTP handshake failed".into(),
+                    ));
+                }
+            };
+
+            *cached_up.lock().await = Some(CachedUpstreamConn {
+                host: host.to_owned(),
+                port,
+                sender: Arc::clone(&sender),
+                used_proxy: used_p,
+            });
+
+            let body = req_stream_body
+                .take()
+                .unwrap_or_else(|| full_proxy_body(req_body_bytes.unwrap_or_default()));
+            let up_req = build_request_from_meta(method, uri, version, headers, body);
+            match sender.send_request_checked(up_req).await {
+                Ok(resp) => {
+                    if response_requests_close(resp.version(), resp.headers()) {
+                        evict_cached_if_same(&cached_up, &sender).await;
+                    }
+                    Ok((resp, used_p))
+                }
+                Err((err, _)) => {
+                    tracing::debug!(host = %host, error = %err, "Fresh upstream HTTP send_request failed");
+                    evict_cached_if_same(&cached_up, &sender).await;
+                    Err(UpstreamFailure::BadGateway(
+                        "Upstream request failed".into(),
+                    ))
+                }
+            }
+        }
+    }
+}
+
+fn build_request_from_meta(
+    method: &Method,
+    uri: &Uri,
+    version: Version,
+    headers: &HeaderMap,
+    body: ProxyBody,
+) -> Request<ProxyBody> {
+    let mut req = Request::new(body);
+    *req.method_mut() = method.clone();
+    *req.uri_mut() = uri.clone();
+    *req.version_mut() = version;
+    *req.headers_mut() = headers.clone();
+    req
+}
+
+async fn evict_cached_if_same(
+    cached_up: &AsyncMutex<Option<CachedUpstreamConn>>,
+    failed: &Arc<UpstreamHttpSender>,
+) {
+    let mut guard = cached_up.lock().await;
+    if let Some(ref c) = *guard
+        && Arc::ptr_eq(&c.sender, failed)
+    {
+        *guard = None;
+    }
+}
+
+fn is_idempotent_method(method: &Method) -> bool {
+    matches!(
+        *method,
+        Method::GET
+            | Method::HEAD
+            | Method::OPTIONS
+            | Method::PUT
+            | Method::DELETE
+            | Method::TRACE
+    )
+}
+
+fn response_requests_close(version: Version, headers: &HeaderMap) -> bool {
+    let has_close = headers.get_all(header::CONNECTION).iter().any(|v| {
+        v.to_str().is_ok_and(|s| {
+            s.split(',')
+                .any(|tok| tok.trim().eq_ignore_ascii_case("close"))
+        })
+    });
+    if has_close {
+        return true;
+    }
+    if version == Version::HTTP_10 {
+        let has_keep_alive = headers.get_all(header::CONNECTION).iter().any(|v| {
+            v.to_str().is_ok_and(|s| {
+                s.split(',')
+                    .any(|tok| tok.trim().eq_ignore_ascii_case("keep-alive"))
+            })
+        });
+        return !has_keep_alive;
+    }
+    false
 }

@@ -5,9 +5,7 @@ use std::sync::{Arc, atomic::AtomicBool};
 
 use adshield_proto::EventProtocol;
 use adshield_tls::{Stage2PolicyConfig, Stage2Verdict, TlsMitmEngine, verify_peer_async};
-use bytes::Bytes;
 use http::{Request, Response, Uri, header};
-use http_body_util::Full;
 use hyper::{body::Incoming, service::service_fn};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo},
@@ -20,7 +18,10 @@ use tokio::{
 };
 use tokio_rustls::TlsConnector;
 
-use super::{PipelineContext, http_session::handle_filtered_http_request};
+use super::{
+    PipelineContext, ProxyBody,
+    http_session::{UpstreamTransport, handle_filtered_http_request},
+};
 use crate::{
     ProxyError,
     antidpi::AntiDpiWriter,
@@ -82,8 +83,17 @@ pub(super) async fn run_two_leg_tls_mitm<S: AsyncRead + AsyncWrite + Unpin + Sen
         }
     };
 
-    let anti_dpi_exempt = Arc::new(AtomicBool::new(false));
-    let wrapped_up = AntiDpiWriter::new(raw_up, cfg.stealth.anti_dpi.clone(), Arc::clone(&anti_dpi_exempt));
+    // Evaluate `$stealth` / `$document` exemption BEFORE upstream TLS handshake starts!
+    let is_exempt = ctx
+        .filters
+        .is_anti_dpi_exempt(&effective_host, app_name.as_deref())
+        || (!effective_host.eq_ignore_ascii_case(&connect_host)
+            && ctx
+                .filters
+                .is_anti_dpi_exempt(&connect_host, app_name.as_deref()));
+    let anti_dpi_exempt = Arc::new(AtomicBool::new(is_exempt));
+    let wrapped_up =
+        AntiDpiWriter::new(raw_up, cfg.stealth.anti_dpi.clone(), Arc::clone(&anti_dpi_exempt));
 
     let desired_alpns: Vec<Vec<u8>> = if ch_summary.alpns.iter().any(|a| a == "h2") {
         vec![b"h2".to_vec(), b"http/1.1".to_vec()]
@@ -213,7 +223,7 @@ pub(super) async fn run_two_leg_tls_mitm<S: AsyncRead + AsyncWrite + Unpin + Sen
                 proto,
                 used_proxy,
                 req,
-                Some(sender),
+                UpstreamTransport::Fixed(sender),
                 ctx,
                 app,
                 exempt,
@@ -250,7 +260,7 @@ async fn serve_local_api_https_connection<S: AsyncRead + AsyncWrite + Unpin + Se
                 EventProtocol::Http1,
                 false,
                 req,
-                None,
+                UpstreamTransport::None,
                 ctx,
                 app,
                 exempt,
@@ -264,8 +274,8 @@ async fn serve_local_api_https_connection<S: AsyncRead + AsyncWrite + Unpin + Se
 
 /// Unified upstream HTTP/1.1 or HTTP/2 `hyper` client sender.
 pub(super) enum UpstreamHttpSender {
-    Http1(AsyncMutex<hyper::client::conn::http1::SendRequest<Full<Bytes>>>),
-    Http2(hyper::client::conn::http2::SendRequest<Full<Bytes>>),
+    Http1(AsyncMutex<hyper::client::conn::http1::SendRequest<ProxyBody>>),
+    Http2(hyper::client::conn::http2::SendRequest<ProxyBody>),
 }
 
 impl UpstreamHttpSender {
@@ -293,15 +303,24 @@ impl UpstreamHttpSender {
         }
     }
 
-    pub(super) async fn send_request(
+    pub(super) async fn is_closed(&self) -> bool {
+        match self {
+            Self::Http1(lock) => lock.lock().await.is_closed(),
+            Self::Http2(sender) => sender.is_closed(),
+        }
+    }
+
+    /// Sends `req` upstream, returning `Err((err, failed_before_send))` where `failed_before_send`
+    /// is `true` when `ready()` failed before any request bytes were written to the transport.
+    pub(super) async fn send_request_checked(
         &self,
-        mut req: Request<Full<Bytes>>,
-    ) -> Result<Response<Incoming>, hyper::Error> {
+        mut req: Request<ProxyBody>,
+    ) -> Result<Response<Incoming>, (hyper::Error, bool)> {
         match self {
             Self::Http1(lock) => {
                 let mut guard = lock.lock().await;
-                guard.ready().await?;
-                guard.send_request(req).await
+                guard.ready().await.map_err(|e| (e, true))?;
+                guard.send_request(req).await.map_err(|e| (e, false))
             }
             Self::Http2(sender) => {
                 // HTTP/2 requires `:scheme` + `:authority` (no `Host` conflict / absolute-URI needed).
@@ -319,8 +338,8 @@ impl UpstreamHttpSender {
                     req.headers_mut().remove(header::HOST);
                 }
                 let mut cloned = sender.clone();
-                cloned.ready().await?;
-                cloned.send_request(req).await
+                cloned.ready().await.map_err(|e| (e, true))?;
+                cloned.send_request(req).await.map_err(|e| (e, false))
             }
         }
     }

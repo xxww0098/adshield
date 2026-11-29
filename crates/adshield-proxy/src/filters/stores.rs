@@ -71,6 +71,12 @@ impl HarRecorder {
         guard.push(entry);
     }
 
+    /// Returns a cloned snapshot of all in-memory recorded HAR 1.2 entries.
+    #[must_use]
+    pub fn entries_snapshot(&self) -> Vec<serde_json::Value> {
+        self.entries.lock().clone()
+    }
+
     /// Flushes recorded HAR 1.2 JSON to disk with strict `0600` owner-only permissions on Unix.
     ///
     /// # Errors

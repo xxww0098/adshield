@@ -40,10 +40,11 @@ pub use crate::{
     filters::{
         FilterPipeline, HarRecorder, ImmediateHttpResponse, LocalApiTokenStore,
         LocalParentalStore, LocalSafebrowsingStore, RequestFilterAction, RequestFilterState,
-        ResponseFilterResult, VIRTUAL_LOCAL_API_HOST, stealth_bits,
+        ResponseBodyPlan, ResponseFilterResult, VIRTUAL_LOCAL_API_HOST, stealth_bits,
     },
     ne_rules::{
         ComputedNeRuleSet, HostNetworkContext, NeNetworkRuleSpec, NeRuleProtocol, compute_ne_rules,
+        subtract_cidrs,
     },
     peel::{
         InboundProxyKind, OutboundDialPolicy, OutboundDialer, PeeledConnection, PrefixedStream,
@@ -72,6 +73,8 @@ pub enum ProxyError {
     Timeout(&'static str),
     #[error("SSRF protection blocked target: {0}")]
     SsrfBlocked(String),
+    #[error("blocked by filtering policy: {0}")]
+    Blocked(String),
     #[error("upstream error: {0}")]
     Upstream(String),
     #[error("content transform error: {0}")]
@@ -135,9 +138,6 @@ impl DesktopProxyServer {
         let chained_upstream = Arc::new(RwLock::new(sanitized_upstream));
 
         let filters = Arc::new(FilterPipeline::new(config, rules));
-        if let Some(root_der) = tls.root_ca_cert_der() {
-            filters.set_root_ca_der(Some(root_der));
-        }
         let ctx = Arc::new(PipelineContext::new(resolver, tls, filters));
 
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
@@ -179,6 +179,7 @@ impl DesktopProxyServer {
                         let dialer = build_dialer_for_conn(
                             &conn_ctx.filters.config(),
                             loop_up.read().clone(),
+                            Arc::clone(&conn_ctx.resolver),
                             local_addr.port(),
                             allow_loopback_targets,
                         );
@@ -285,6 +286,7 @@ impl Drop for DesktopProxyServer {
 fn build_dialer_for_conn(
     cfg: &ServiceConfig,
     chained: Option<UpstreamProxy>,
+    resolver: Arc<DnsResolver>,
     self_port: u16,
     allow_loopback_for_tests: bool,
 ) -> OutboundDialer {
@@ -303,4 +305,5 @@ fn build_dialer_for_conn(
         allow_loopback_targets: cfg.network.filter_loopback_connections || allow_loopback_for_tests,
         self_listen_port: Some(self_port),
     })
+    .with_resolver(resolver)
 }
