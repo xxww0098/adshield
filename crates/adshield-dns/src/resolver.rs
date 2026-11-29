@@ -4,7 +4,7 @@
 //! Relay workaround, editable fallback domains, and [`UpstreamTransport`].
 
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -44,22 +44,28 @@ impl Stopwatch {
 use adshield_filter::{
     BlockReason, Decision, DnsRecordType, FilterEngine, domain_matches_suffix, normalize_domain,
 };
-use adshield_proto::{ServiceConfig, is_local_or_private_host, wildcard_star_matches};
+use adshield_proto::{
+    ServiceConfig, is_local_or_private_host, is_loopback_host, wildcard_star_matches,
+};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 use tokio::sync::watch;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::upstream::{MultiUpstream, UpstreamStrategy};
 use crate::{
     cache::{CacheLookup, CacheStats, DnsCache, EchConfigCache},
     error::DnsError,
     log_store::{DomainHitCount, QueryLogEntry, QueryLogStore, QueryOutcome, TrafficStats},
     packet::{DNS_PORT, build_tun_udp_reply, parse_tun_udp_packet},
     svcb::rewrite_svcb_https_response,
-    upstream::{NetworkUpstream, UPSTREAM_PRESETS, UpstreamTransport},
+    upstream::{NetworkUpstream, UPSTREAM_PRESETS, UpstreamTransport, resolve_upstream_from_spec},
     wire::{
         BlockMode, DEFAULT_BLOCKED_ANSWER_TTL_SECS, DNS_HEADER_LEN, DnsRewriteAction,
-        ensure_edns0_do_bit, parse_message, rewrite_transaction_id,
-        synthesize_blocked_response_with_ttl, synthesize_dnsrewrite_response,
+        build_query_packet, ensure_edns0_do_bit, extract_answer_ips, parse_message,
+        rewrite_transaction_id, synthesize_blocked_response_with_ttl,
+        synthesize_dnsrewrite_response,
     },
 };
 
@@ -216,6 +222,51 @@ pub struct ProxyVerdict {
     pub list_id: Option<String>,
 }
 
+/// Errors returned by [`DnsResolver::resolve_host_ips`].
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum HostResolveError {
+    /// Hostname (or its CNAME/HTTPS alias chain) was blocked by active DNS filtering rules.
+    #[error(
+        "host `{domain}` blocked by DNS rule{}",
+        matched_rule.as_deref().map(|r| format!(" ({r})")).unwrap_or_default()
+    )]
+    Blocked {
+        /// Normalized blocked domain name.
+        domain: String,
+        /// Matched filter rule text, if available.
+        matched_rule: Option<String>,
+        /// Originating list ID, if available.
+        list_id: Option<String>,
+        /// Cloaked CNAME/HTTPS target domain when blocked via CNAME uncloaking.
+        cname_target: Option<String>,
+    },
+    /// Input host string was empty or failed RFC 1035 domain/IP validation.
+    #[error("invalid host `{0}`")]
+    InvalidHost(String),
+    /// Upstream DNS exchange failed (timeout, transport error, or malformed wire response).
+    #[error("DNS lookup failed for `{domain}`: {reason}")]
+    LookupFailed {
+        /// Normalized domain name.
+        domain: String,
+        /// Human-readable error summary.
+        reason: String,
+    },
+    /// Upstream DNS returned `NXDOMAIN` or `NODATA` with zero usable `A`/`AAAA` records.
+    #[error("no A/AAAA records found for `{domain}`")]
+    NoAddresses {
+        /// Normalized domain name.
+        domain: String,
+    },
+}
+
+impl HostResolveError {
+    /// Returns `true` when resolution was denied by active filtering or CNAME-uncloaking rules.
+    #[must_use]
+    pub const fn is_blocked(&self) -> bool {
+        matches!(self, Self::Blocked { .. })
+    }
+}
+
 /// Central thread-safe DNS filtering resolver shared by the NSH UI, desktop proxies,
 /// macOS NetworkExtension SysExt, Android `VpnService`, and iOS `NEPacketTunnelProvider`.
 #[derive(Debug)]
@@ -365,6 +416,118 @@ impl DnsResolver {
         *self.upstream.write() = new_upstream;
         self.config.write().upstream_label = label;
         self.cache.clear();
+    }
+
+    /// Rebuilds and atomically replaces the live primary and fallback upstream transports
+    /// from [`ServiceConfig::dns`] (supporting built-in preset IDs, `system`, `sdns://` stamps,
+    /// and `https://` / `tls://` / `quic://` / `tcp://` / `udp://` / IP URIs).
+    ///
+    /// Returns the applied primary display label on success. If no valid primary upstream can
+    /// be constructed, the existing active upstream is left unchanged and an error is returned.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DnsError::Upstream`] if `cfg.dns.upstreams` contains no valid supported upstream.
+    pub fn apply_upstream_from_service_config(
+        &self,
+        cfg: &ServiceConfig,
+    ) -> Result<String, DnsError> {
+        let bootstrap_ips: Vec<IpAddr> = cfg
+            .dns
+            .bootstrap_ips
+            .iter()
+            .filter_map(|raw| {
+                raw.trim()
+                    .trim_matches(|c| c == '[' || c == ']')
+                    .parse::<IpAddr>()
+                    .ok()
+            })
+            .collect();
+
+        let mut primary_transports: Vec<Arc<dyn UpstreamTransport>> = Vec::new();
+        let mut primary_labels: Vec<String> = Vec::new();
+        let mut first_err: Option<DnsError> = None;
+
+        for spec in &cfg.dns.upstreams {
+            let trimmed = spec.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            match resolve_upstream_from_spec(trimmed, &bootstrap_ips) {
+                Ok((label, proto)) => {
+                    primary_labels.push(label);
+                    primary_transports.push(Arc::new(NetworkUpstream::new(proto)));
+                }
+                Err(err) => {
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                }
+            }
+        }
+
+        if primary_transports.is_empty() {
+            return Err(first_err.unwrap_or_else(|| {
+                DnsError::Upstream("no valid DNS upstreams configured in ServiceConfig".into())
+            }));
+        }
+
+        let mut fallback_transports: Vec<Arc<dyn UpstreamTransport>> = Vec::new();
+        for spec in &cfg.dns.fallback_upstreams {
+            let trimmed = spec.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok((_, proto)) = resolve_upstream_from_spec(trimmed, &bootstrap_ips) {
+                fallback_transports.push(Arc::new(NetworkUpstream::new(proto)));
+            }
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let domain_fallback: Option<Arc<dyn UpstreamTransport>> = match fallback_transports.len() {
+            0 => None,
+            1 => Some(Arc::clone(&fallback_transports[0])),
+            _ => Some(Arc::new(MultiUpstream::new(
+                fallback_transports.clone(),
+                Vec::new(),
+                UpstreamStrategy::Sequential,
+                false,
+            ))),
+        };
+        #[cfg(target_arch = "wasm32")]
+        let domain_fallback: Option<Arc<dyn UpstreamTransport>> =
+            fallback_transports.first().cloned();
+        self.set_fallback_upstream(domain_fallback);
+
+        let label = if primary_labels.len() == 1 {
+            primary_labels.remove(0)
+        } else {
+            format!("{} (+{})", primary_labels[0], primary_labels.len() - 1)
+        };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let active_transport: Arc<dyn UpstreamTransport> = if primary_transports.len() == 1
+            && (!cfg.dns.fallback_on_upstream_failure || fallback_transports.is_empty())
+        {
+            primary_transports.remove(0)
+        } else {
+            let strategy = if cfg.dns.parallel_upstream_queries {
+                UpstreamStrategy::ParallelRace
+            } else {
+                UpstreamStrategy::Sequential
+            };
+            Arc::new(MultiUpstream::new(
+                primary_transports,
+                fallback_transports,
+                strategy,
+                cfg.dns.fallback_on_upstream_failure,
+            ))
+        };
+        #[cfg(target_arch = "wasm32")]
+        let active_transport: Arc<dyn UpstreamTransport> = primary_transports.remove(0);
+
+        self.replace_upstream(label.clone(), active_transport);
+        Ok(label)
     }
 
     /// Updates resolver configuration in place, flushing stale cached entries whenever
@@ -632,6 +795,191 @@ impl DnsResolver {
             matched_rule,
             list_id,
         }
+    }
+
+    /// Resolves a hostname (or IP literal) to unique IP addresses through the full [`DnsResolver`]
+    /// pipeline: block/allow filtering, positive & RFC 2308 negative caching, CNAME uncloaking,
+    /// `$dnsrewrite`, fallback domains, and the configured encrypted upstream (DoH/DoT/DoQ/DNSCrypt)
+    /// without leaking lookups to OS DNS.
+    ///
+    /// Queries `A` and `AAAA` concurrently (omitting `AAAA` when `protection_enabled && block_ipv6`),
+    /// returning unique IPv4-first addresses. Returns [`HostResolveError::Blocked`] when denied by
+    /// filter or CNAME-uncloaking rules, distinguishing blocks from upstream lookup failures.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostResolveError::Blocked`], [`HostResolveError::InvalidHost`],
+    /// [`HostResolveError::LookupFailed`], or [`HostResolveError::NoAddresses`].
+    pub async fn resolve_host_ips(&self, host: &str) -> Result<Vec<IpAddr>, HostResolveError> {
+        let trimmed = host
+            .trim()
+            .trim_matches(|c| c == '[' || c == ']')
+            .trim_end_matches('.');
+        if trimmed.is_empty() {
+            return Err(HostResolveError::InvalidHost(host.to_owned()));
+        }
+
+        let cfg = self.config();
+
+        // Direct IP literal: honor active public-IP `$network` / domain rules without sending DNS queries.
+        if let Ok(ip) = trimmed.parse::<IpAddr>() {
+            if cfg.protection_enabled && !is_local_or_private_host(trimmed) {
+                let domain_key = trimmed.to_ascii_lowercase();
+                #[cfg(feature = "full-http")]
+                {
+                    let net_verdict = self
+                        .network_rules
+                        .read()
+                        .as_ref()
+                        .map(|nr| nr.evaluate(ip, 0, None));
+                    if let Some(adshield_filter::NetworkDecision::Blocked { raw, list_id, .. }) =
+                        net_verdict
+                    {
+                        return Err(HostResolveError::Blocked {
+                            domain: domain_key,
+                            matched_rule: Some(raw),
+                            list_id: Some(list_id),
+                            cname_target: None,
+                        });
+                    }
+                    if let Some(adshield_filter::NetworkDecision::Allowed { .. }) = net_verdict {
+                        return Ok(vec![ip]);
+                    }
+                }
+                let engine = self.engine();
+                if let Decision::Blocked { matched_rule } =
+                    engine.evaluate(&domain_key, DnsRecordType::A)
+                {
+                    return Err(HostResolveError::Blocked {
+                        domain: domain_key,
+                        matched_rule: Some(matched_rule.raw),
+                        list_id: Some(matched_rule.list_id),
+                        cname_target: None,
+                    });
+                }
+            }
+            return Ok(vec![ip]);
+        }
+
+        // RFC 6761 §6.3: resolve `localhost` and `*.localhost` locally rather than leaking to upstream DNS.
+        if is_loopback_host(trimmed) {
+            if cfg.protection_enabled && cfg.block_ipv6 {
+                return Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+            }
+            return Ok(vec![
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                IpAddr::V6(Ipv6Addr::LOCALHOST),
+            ]);
+        }
+
+        let normalized = normalize_domain(trimmed)
+            .ok_or_else(|| HostResolveError::InvalidHost(host.to_owned()))?;
+        let query_aaaa = !(cfg.protection_enabled && cfg.block_ipv6);
+
+        let seq = self.query_seq.fetch_add(2, Ordering::Relaxed);
+        let txid_a = ((seq & 0xffff) as u16).max(1);
+        let txid_aaaa = txid_a.wrapping_add(1).max(1);
+
+        let a_query = build_query_packet(txid_a, &normalized, DnsRecordType::A)
+            .map_err(|_| HostResolveError::InvalidHost(host.to_owned()))?;
+
+        let (a_res, aaaa_res) = if query_aaaa {
+            let aaaa_query = build_query_packet(txid_aaaa, &normalized, DnsRecordType::Aaaa)
+                .map_err(|_| HostResolveError::InvalidHost(host.to_owned()))?;
+            #[cfg(not(target_arch = "wasm32"))]
+            let (a_r, aaaa_r) =
+                tokio::join!(self.resolve_wire(&a_query), self.resolve_wire(&aaaa_query));
+            #[cfg(target_arch = "wasm32")]
+            let (a_r, aaaa_r) = (
+                self.resolve_wire(&a_query).await,
+                self.resolve_wire(&aaaa_query).await,
+            );
+            (a_r, Some(aaaa_r))
+        } else {
+            (self.resolve_wire(&a_query).await, None)
+        };
+
+        let mut ips: Vec<IpAddr> = Vec::new();
+        let mut cname_blocked: Option<HostResolveError> = None;
+        let mut blocked_err: Option<HostResolveError> = None;
+        let mut lookup_err: Option<String> = None;
+
+        for res in [Some(a_res), aaaa_res].into_iter().flatten() {
+            match res {
+                Ok(resolved) => match resolved.entry.outcome {
+                    QueryOutcome::CnameBlocked => {
+                        if cname_blocked.is_none() {
+                            cname_blocked = Some(HostResolveError::Blocked {
+                                domain: normalized.clone(),
+                                matched_rule: resolved.entry.matched_rule,
+                                list_id: resolved.entry.list_id,
+                                cname_target: resolved.entry.cname_target,
+                            });
+                        }
+                    }
+                    QueryOutcome::Blocked => {
+                        // `$dnsrewrite` IP rules synthesize a target IP while recording
+                        // `upstream_label == "DNS Rewrite"`. Honor rewritten IP answers,
+                        // while treating all normal/RCODE blocks as blocked.
+                        if resolved.entry.upstream_label == "DNS Rewrite"
+                            && let Ok(rewritten) = extract_answer_ips(&resolved.wire)
+                            && !rewritten.is_empty()
+                        {
+                            for ip in rewritten {
+                                if !ips.contains(&ip) {
+                                    ips.push(ip);
+                                }
+                            }
+                        } else if blocked_err.is_none() {
+                            blocked_err = Some(HostResolveError::Blocked {
+                                domain: normalized.clone(),
+                                matched_rule: resolved.entry.matched_rule,
+                                list_id: resolved.entry.list_id,
+                                cname_target: resolved.entry.cname_target,
+                            });
+                        }
+                    }
+                    QueryOutcome::Allowed | QueryOutcome::Error => {
+                        match extract_answer_ips(&resolved.wire) {
+                            Ok(answer_ips) => {
+                                for ip in answer_ips {
+                                    if !ips.contains(&ip) {
+                                        ips.push(ip);
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                if lookup_err.is_none() {
+                                    lookup_err = Some(err.to_string());
+                                }
+                            }
+                        }
+                    }
+                },
+                Err(err) => {
+                    if lookup_err.is_none() {
+                        lookup_err = Some(err.to_string());
+                    }
+                }
+            }
+        }
+
+        if let Some(err) = cname_blocked {
+            return Err(err);
+        }
+        if !ips.is_empty() {
+            return Ok(ips);
+        }
+        if let Some(err) = blocked_err {
+            return Err(err);
+        }
+        if let Some(reason) = lookup_err {
+            return Err(HostResolveError::LookupFailed {
+                domain: normalized,
+                reason,
+            });
+        }
+        Err(HostResolveError::NoAddresses { domain: normalized })
     }
 
     /// Resolves a wire-format DNS query through filtering, caching, upstream forwarding,

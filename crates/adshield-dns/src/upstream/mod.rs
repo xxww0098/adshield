@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use adshield_filter::normalize_domain;
 use adshield_proto::{parse_authority_host_port, parse_socket_with_default_port};
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +53,10 @@ const MAX_POOLED_TLS_CONNECTIONS: usize = 4;
 #[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_TLS_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
+const fn default_dot_port() -> u16 {
+    853
+}
+
 /// Transport protocol used to reach an upstream recursive DNS server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UpstreamProtocol {
@@ -77,35 +82,62 @@ pub enum UpstreamProtocol {
         url: String,
         /// TLS SNI / HTTP `Host` header.
         server_name: String,
-        /// Primary bootstrap IP address so queries do not trigger circular DNS lookups.
-        bootstrap_ip: IpAddr,
-        /// Fallback bootstrap IP addresses (e.g. IPv6 for IPv6-only cellular networks).
+        /// Optional pinned server IP address (avoids bootstrap lookup when known).
+        /// When `None`, `server_name` is resolved dynamically via `bootstrap_resolvers` or OS DNS.
+        bootstrap_ip: Option<IpAddr>,
+        /// Fallback server IP addresses (e.g. IPv6 for IPv6-only cellular networks).
         #[serde(default)]
         fallback_ips: Vec<IpAddr>,
+        /// Optional bootstrap DNS servers (UDP/53) used to resolve `server_name` when `bootstrap_ip` is `None`.
+        #[serde(default)]
+        bootstrap_resolvers: Vec<SocketAddr>,
         /// HTTPS port (usually `443`).
         port: u16,
         /// Request path (usually `"/dns-query"`).
         path: String,
+        /// Optional SHA-256 `TBSCertificate` pins from an `sdns://` stamp.
+        #[serde(default)]
+        cert_hashes: Vec<[u8; 32]>,
     },
     /// DNS-over-TLS (RFC 7858 2-byte length-prefixed frames over TLS port 853).
     Dot {
         /// TLS SNI / certificate hostname.
         server_name: String,
-        /// Primary remote socket address (e.g. `1.1.1.1:853`).
-        addr: SocketAddr,
+        /// Optional pinned primary remote socket address (e.g. `1.1.1.1:853`).
+        /// When `None`, `server_name:port` is resolved dynamically via `bootstrap_resolvers` or OS DNS.
+        addr: Option<SocketAddr>,
+        /// TCP port (usually `853`).
+        #[serde(default = "default_dot_port")]
+        port: u16,
         /// Optional fallback socket addresses (e.g. IPv6 `[2606:4700:4700::1111]:853`).
         #[serde(default)]
         fallback_addrs: Vec<SocketAddr>,
+        /// Optional bootstrap DNS servers (UDP/53) used to resolve `server_name` when `addr` is `None`.
+        #[serde(default)]
+        bootstrap_resolvers: Vec<SocketAddr>,
+        /// Optional SHA-256 `TBSCertificate` pins from an `sdns://` stamp.
+        #[serde(default)]
+        cert_hashes: Vec<[u8; 32]>,
     },
     /// DNS-over-QUIC (RFC 9250 over UDP port 853, enabled with the `doq` feature).
     Doq {
         /// TLS SNI / certificate hostname.
         server_name: String,
-        /// Primary remote socket address (e.g. `94.140.14.14:853`).
-        addr: SocketAddr,
+        /// Optional pinned primary remote socket address (e.g. `94.140.14.14:853`).
+        /// When `None`, `server_name:port` is resolved dynamically via `bootstrap_resolvers` or OS DNS.
+        addr: Option<SocketAddr>,
+        /// UDP port (usually `853`).
+        #[serde(default = "default_dot_port")]
+        port: u16,
         /// Optional fallback socket addresses.
         #[serde(default)]
         fallback_addrs: Vec<SocketAddr>,
+        /// Optional bootstrap DNS servers (UDP/53) used to resolve `server_name` when `addr` is `None`.
+        #[serde(default)]
+        bootstrap_resolvers: Vec<SocketAddr>,
+        /// Optional SHA-256 `TBSCertificate` pins from an `sdns://` stamp.
+        #[serde(default)]
+        cert_hashes: Vec<[u8; 32]>,
     },
     /// DNSCrypt v2 (X25519 + Ed25519 + XChaCha20/XSalsa20-Poly1305, enabled with `dnscrypt` feature).
     Dnscrypt {
@@ -154,7 +186,66 @@ impl UpstreamProtocol {
         }
     }
 
-    /// Returns all configured socket addresses (primary followed by dual-stack fallbacks).
+    /// Returns any SHA-256 `TBSCertificate` pins associated with this upstream protocol.
+    #[must_use]
+    pub fn cert_hashes(&self) -> &[[u8; 32]] {
+        match self {
+            Self::Doh { cert_hashes, .. }
+            | Self::Dot { cert_hashes, .. }
+            | Self::Doq { cert_hashes, .. } => cert_hashes.as_slice(),
+            Self::Udp { .. }
+            | Self::Tcp { .. }
+            | Self::Dnscrypt { .. }
+            | Self::SystemDefault { .. } => &[],
+        }
+    }
+
+    /// Returns the configured remote port when applicable.
+    #[must_use]
+    pub const fn port(&self) -> Option<u16> {
+        match self {
+            Self::Udp { addr, .. } | Self::Tcp { addr, .. } | Self::Dnscrypt { addr, .. } => {
+                Some(addr.port())
+            }
+            Self::Doh { port, .. } | Self::Dot { port, .. } | Self::Doq { port, .. } => Some(*port),
+            Self::SystemDefault { .. } => None,
+        }
+    }
+
+    /// Returns `(server_name, port, bootstrap_resolvers)` for encrypted hostname-capable protocols.
+    #[must_use]
+    pub fn hostname_target(&self) -> Option<(&str, u16, &[SocketAddr])> {
+        match self {
+            Self::Doh {
+                server_name,
+                port,
+                bootstrap_resolvers,
+                ..
+            }
+            | Self::Dot {
+                server_name,
+                port,
+                bootstrap_resolvers,
+                ..
+            }
+            | Self::Doq {
+                server_name,
+                port,
+                bootstrap_resolvers,
+                ..
+            } => Some((server_name.as_str(), *port, bootstrap_resolvers.as_slice())),
+            Self::Udp { .. }
+            | Self::Tcp { .. }
+            | Self::Dnscrypt { .. }
+            | Self::SystemDefault { .. } => None,
+        }
+    }
+
+    /// Returns all statically configured socket addresses (primary followed by dual-stack fallbacks).
+    ///
+    /// For hostname-only `Doh`/`Dot`/`Doq` configurations where no static server IP is pinned,
+    /// this returns an empty `Vec`; [`NetworkUpstream`] resolves `server_name` dynamically via
+    /// `bootstrap_resolvers` or the system resolver.
     #[must_use]
     pub fn socket_addrs(&self) -> Vec<SocketAddr> {
         match self {
@@ -165,8 +256,13 @@ impl UpstreamProtocol {
             | Self::Tcp {
                 addr,
                 fallback_addrs,
+            } => {
+                let mut out = Vec::with_capacity(1 + fallback_addrs.len());
+                out.push(*addr);
+                out.extend(fallback_addrs.iter().copied());
+                out
             }
-            | Self::Dot {
+            Self::Dot {
                 addr,
                 fallback_addrs,
                 ..
@@ -176,8 +272,10 @@ impl UpstreamProtocol {
                 fallback_addrs,
                 ..
             } => {
-                let mut out = Vec::with_capacity(1 + fallback_addrs.len());
-                out.push(*addr);
+                let mut out = Vec::with_capacity(usize::from(addr.is_some()) + fallback_addrs.len());
+                if let Some(primary) = addr {
+                    out.push(*primary);
+                }
                 out.extend(fallback_addrs.iter().copied());
                 out
             }
@@ -187,8 +285,11 @@ impl UpstreamProtocol {
                 port,
                 ..
             } => {
-                let mut out = Vec::with_capacity(1 + fallback_ips.len());
-                out.push(SocketAddr::new(*bootstrap_ip, *port));
+                let mut out =
+                    Vec::with_capacity(usize::from(bootstrap_ip.is_some()) + fallback_ips.len());
+                if let Some(ip) = bootstrap_ip {
+                    out.push(SocketAddr::new(*ip, *port));
+                }
                 out.extend(fallback_ips.iter().map(|ip| SocketAddr::new(*ip, *port)));
                 out
             }
@@ -210,13 +311,73 @@ impl UpstreamProtocol {
     }
 }
 
+/// Resolves an upstream specification — built-in preset ID (e.g. `"quad9-doh"`),
+/// `"system"`, `sdns://...` stamp, or URI (`https://`, `tls://`, `quic://`, `tcp://`,
+/// `udp://`, bare IP) — into `(display_label, UpstreamProtocol)`, verifying that the
+/// protocol is supported in the active Cargo build.
+///
+/// # Errors
+///
+/// Returns [`DnsError::Upstream`] if the specification is invalid or requires an
+/// uncompiled protocol feature.
+pub fn resolve_upstream_from_spec(
+    spec: &str,
+    bootstrap_ips: &[IpAddr],
+) -> Result<(String, UpstreamProtocol), DnsError> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return Err(DnsError::Upstream("empty upstream specification".into()));
+    }
+    if let Some(preset) = upstream_preset_by_id(trimmed) {
+        let proto = preset.to_protocol();
+        if !proto.is_supported_in_this_build() {
+            return Err(DnsError::Upstream(format!(
+                "upstream preset `{trimmed}` ({}) is not enabled in this build",
+                proto.badge()
+            )));
+        }
+        return Ok((preset.name.to_owned(), proto));
+    }
+    if trimmed.starts_with("sdns://") || trimmed.starts_with("SDNS://") {
+        let stamp = DnsStamp::parse(trimmed)
+            .map_err(|e| DnsError::Upstream(format!("invalid sdns stamp: {e}")))?;
+        let proto = stamp
+            .to_upstream_protocol(bootstrap_ips)
+            .map_err(|e| DnsError::Upstream(format!("unsupported sdns stamp: {e}")))?;
+        if !proto.is_supported_in_this_build() {
+            return Err(DnsError::Upstream(format!(
+                "upstream protocol {} is not enabled in this build",
+                proto.badge()
+            )));
+        }
+        return Ok((stamp.summary_label(), proto));
+    }
+
+    let proto = parse_upstream_uri(trimmed, bootstrap_ips)?;
+    if !proto.is_supported_in_this_build() {
+        return Err(DnsError::Upstream(format!(
+            "upstream protocol {} is not enabled in this build",
+            proto.badge()
+        )));
+    }
+    let label = match &proto {
+        UpstreamProtocol::SystemDefault { .. } => "System DNS".to_owned(),
+        _ => format!("{} · {trimmed}", proto.badge()),
+    };
+    Ok((label, proto))
+}
+
 /// Parses a user-supplied upstream specification (`system`, `sdns://...`, `https://...`,
 /// `tls://...`, `quic://...`, `tcp://...`, `udp://...`, or bare `ip[:port]`) into an
 /// [`UpstreamProtocol`].
 ///
+/// When a hostname URI (`https://dns.quad9.net/dns-query`, `tls://dns.quad9.net`, etc.)
+/// is supplied, `bootstrap_ips` are recorded as bootstrap DNS resolvers (UDP/53) rather
+/// than hijacking the TLS dial IP to `bootstrap_ips[0]`.
+///
 /// # Errors
 ///
-/// Returns [`DnsError::Upstream`] if the URI or stamp is invalid or lacks bootstrap IPs when needed.
+/// Returns [`DnsError::Upstream`] if the URI or stamp is invalid.
 pub fn parse_upstream_uri(
     raw: &str,
     bootstrap_ips: &[IpAddr],
@@ -247,38 +408,43 @@ pub fn parse_upstream_uri(
             None => (rest, "/dns-query"),
         };
         let (host, port) = split_authority(authority, 443)?;
-        let (primary_ip, fallback_ips) = resolve_bootstrap(&host, bootstrap_ips)?;
+        let (norm_host, server_ip, bootstrap_resolvers) =
+            resolve_uri_host_target(&host, bootstrap_ips)?;
         return Ok(UpstreamProtocol::Doh {
             url: trimmed.to_owned(),
-            server_name: host,
-            bootstrap_ip: primary_ip,
-            fallback_ips,
+            server_name: norm_host,
+            bootstrap_ip: server_ip,
+            fallback_ips: Vec::new(),
+            bootstrap_resolvers,
             port,
             path: path.to_owned(),
+            cert_hashes: Vec::new(),
         });
     }
     if let Some(rest) = trimmed.strip_prefix("tls://") {
         let (host, port) = split_authority(rest.trim_end_matches('/'), 853)?;
-        let (primary_ip, fallback_ips) = resolve_bootstrap(&host, bootstrap_ips)?;
+        let (norm_host, server_ip, bootstrap_resolvers) =
+            resolve_uri_host_target(&host, bootstrap_ips)?;
         return Ok(UpstreamProtocol::Dot {
-            server_name: host,
-            addr: SocketAddr::new(primary_ip, port),
-            fallback_addrs: fallback_ips
-                .into_iter()
-                .map(|ip| SocketAddr::new(ip, port))
-                .collect(),
+            server_name: norm_host,
+            addr: server_ip.map(|ip| SocketAddr::new(ip, port)),
+            port,
+            fallback_addrs: Vec::new(),
+            bootstrap_resolvers,
+            cert_hashes: Vec::new(),
         });
     }
     if let Some(rest) = trimmed.strip_prefix("quic://") {
         let (host, port) = split_authority(rest.trim_end_matches('/'), 853)?;
-        let (primary_ip, fallback_ips) = resolve_bootstrap(&host, bootstrap_ips)?;
+        let (norm_host, server_ip, bootstrap_resolvers) =
+            resolve_uri_host_target(&host, bootstrap_ips)?;
         return Ok(UpstreamProtocol::Doq {
-            server_name: host,
-            addr: SocketAddr::new(primary_ip, port),
-            fallback_addrs: fallback_ips
-                .into_iter()
-                .map(|ip| SocketAddr::new(ip, port))
-                .collect(),
+            server_name: norm_host,
+            addr: server_ip.map(|ip| SocketAddr::new(ip, port)),
+            port,
+            fallback_addrs: Vec::new(),
+            bootstrap_resolvers,
+            cert_hashes: Vec::new(),
         });
     }
     if let Some(rest) = trimmed.strip_prefix("tcp://") {
@@ -305,16 +471,23 @@ fn parse_socket_with_default(raw: &str, default_port: u16) -> Result<SocketAddr,
         .ok_or_else(|| DnsError::Upstream(format!("invalid IP address `{raw}`")))
 }
 
-fn resolve_bootstrap(host: &str, bootstrap_ips: &[IpAddr]) -> Result<(IpAddr, Vec<IpAddr>), DnsError> {
+fn resolve_uri_host_target(
+    host: &str,
+    bootstrap_ips: &[IpAddr],
+) -> Result<(String, Option<IpAddr>, Vec<SocketAddr>), DnsError> {
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return Ok((ip, Vec::new()));
+        return Ok((ip.to_string(), Some(ip), Vec::new()));
     }
-    if let Some((&first, rest)) = bootstrap_ips.split_first() {
-        return Ok((first, rest.to_vec()));
+    let normalized = normalize_domain(host)
+        .ok_or_else(|| DnsError::Upstream(format!("invalid upstream hostname `{host}`")))?;
+    let mut resolvers = Vec::with_capacity(bootstrap_ips.len());
+    for &ip in bootstrap_ips {
+        let sock = SocketAddr::new(ip, 53);
+        if !resolvers.contains(&sock) {
+            resolvers.push(sock);
+        }
     }
-    Err(DnsError::Upstream(format!(
-        "hostname upstream `{host}` requires at least one bootstrap IP"
-    )))
+    Ok((normalized, None, resolvers))
 }
 
 /// Discovers non-loopback OS system DNS servers (reads `/etc/resolv.conf` on Unix/macOS).

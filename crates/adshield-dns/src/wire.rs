@@ -171,6 +171,8 @@ pub struct ParsedDnsMessage {
     pub question: Option<DnsQuestion>,
     /// All CNAME / HTTPS / SVCB target domains extracted from the answer section (for CNAME uncloaking).
     pub cname_targets: Vec<String>,
+    /// All `A` (IPv4) and `AAAA` (IPv6) IP addresses extracted from class-`IN` answer records.
+    pub answer_ips: Vec<IpAddr>,
     /// Minimum TTL across answer resource records, if any exist.
     pub min_ttl: Option<u32>,
     /// RFC 2308 negative-caching TTL extracted from an Authority SOA record (`min(rr_ttl, soa_minimum)`).
@@ -178,7 +180,8 @@ pub struct ParsedDnsMessage {
 }
 
 /// Parses a DNS wire-format message (query or response), including safe decompression
-/// of the first question, answer CNAME/SVCB targets, minimum answer TTL, and Authority SOA negative TTL.
+/// of the first question, answer `A`/`AAAA` IP addresses, CNAME/SVCB targets,
+/// minimum answer TTL, and Authority SOA negative TTL.
 ///
 /// # Errors
 ///
@@ -222,6 +225,7 @@ pub fn parse_message(packet: &[u8]) -> Result<ParsedDnsMessage, DnsError> {
     }
 
     let mut cname_targets = Vec::new();
+    let mut answer_ips = Vec::new();
     let mut min_ttl: Option<u32> = None;
 
     for _ in 0..header.ancount {
@@ -233,9 +237,13 @@ pub fn parse_message(packet: &[u8]) -> Result<ParsedDnsMessage, DnsError> {
         }
         let (_, after_name) = read_name(packet, offset)?;
         if after_name + 10 > packet.len() {
+            if header.is_truncated() {
+                break;
+            }
             return Err(DnsError::MalformedPacket("truncated answer RR header"));
         }
         let rtype = u16::from_be_bytes([packet[after_name], packet[after_name + 1]]);
+        let rclass = u16::from_be_bytes([packet[after_name + 2], packet[after_name + 3]]);
         let ttl = u32::from_be_bytes([
             packet[after_name + 4],
             packet[after_name + 5],
@@ -251,12 +259,35 @@ pub fn parse_message(packet: &[u8]) -> Result<ParsedDnsMessage, DnsError> {
             .checked_add(rdlength)
             .ok_or(DnsError::MalformedPacket("answer RR length overflow"))?;
         if rdata_end > packet.len() {
+            if header.is_truncated() {
+                break;
+            }
             return Err(DnsError::MalformedPacket("truncated answer RDATA"));
         }
 
         min_ttl = Some(min_ttl.map_or(ttl, |cur| cur.min(ttl)));
 
         match DnsRecordType::from_wire_u16(rtype) {
+            DnsRecordType::A if rclass == CLASS_IN => {
+                if rdlength != 4 {
+                    return Err(DnsError::MalformedPacket("invalid A record RDATA length"));
+                }
+                let octets: [u8; 4] = packet[rdata_start..rdata_end]
+                    .try_into()
+                    .map_err(|_| DnsError::MalformedPacket("invalid A record RDATA length"))?;
+                answer_ips.push(IpAddr::V4(Ipv4Addr::from(octets)));
+            }
+            DnsRecordType::Aaaa if rclass == CLASS_IN => {
+                if rdlength != 16 {
+                    return Err(DnsError::MalformedPacket(
+                        "invalid AAAA record RDATA length",
+                    ));
+                }
+                let octets: [u8; 16] = packet[rdata_start..rdata_end]
+                    .try_into()
+                    .map_err(|_| DnsError::MalformedPacket("invalid AAAA record RDATA length"))?;
+                answer_ips.push(IpAddr::V6(Ipv6Addr::from(octets)));
+            }
             DnsRecordType::Cname => {
                 let (target, name_end) = read_name(packet, rdata_start)?;
                 if name_end > rdata_end {
@@ -342,9 +373,33 @@ pub fn parse_message(packet: &[u8]) -> Result<ParsedDnsMessage, DnsError> {
         header,
         question: first_question,
         cname_targets,
+        answer_ips,
         min_ttl,
         negative_ttl,
     })
+}
+
+/// Extracts unique `A` (IPv4) and `AAAA` (IPv6) answer IP addresses from a DNS wire response.
+///
+/// Returns an empty `Vec` when the message is not a DNS response (`QR = 0`), carries a
+/// non-zero `RCODE` (such as `NXDOMAIN`, `SERVFAIL`, or `REFUSED`), or contains no
+/// class-`IN` `A`/`AAAA` records in the answer section.
+///
+/// # Errors
+///
+/// Returns [`DnsError::MalformedPacket`] or [`DnsError::CompressionLoop`] on invalid wire bytes.
+pub fn extract_answer_ips(packet: &[u8]) -> Result<Vec<IpAddr>, DnsError> {
+    let parsed = parse_message(packet)?;
+    if !parsed.header.is_response() || parsed.header.rcode() != 0 {
+        return Ok(Vec::new());
+    }
+    let mut unique = Vec::with_capacity(parsed.answer_ips.len());
+    for ip in parsed.answer_ips {
+        if !unique.contains(&ip) {
+            unique.push(ip);
+        }
+    }
+    Ok(unique)
 }
 
 /// Builds a standard recursive RFC 1035 DNS wire query packet (`RD=1`).

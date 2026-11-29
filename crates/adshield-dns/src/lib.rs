@@ -30,20 +30,21 @@ pub use crate::{
         udp_checksum_v6,
     },
     resolver::{
-        DnsResolver, DnsRewriteRule, DomainInspection, ProxyVerdict, ResolvedPacket, ResolverConfig,
+        DnsResolver, DnsRewriteRule, DomainInspection, HostResolveError, ProxyVerdict,
+        ResolvedPacket, ResolverConfig,
     },
-    stamp::{DnsStamp, StampError, StampProps},
+    stamp::{DnsStamp, StampError, StampProps, cert_tbs_sha256},
     svcb::{SVCPARAM_ALPN, SVCPARAM_ECH, SvcbRewriteOutcome, rewrite_svcb_https_response},
     upstream::{
         DEFAULT_UPSTREAM_TIMEOUT, ExchangeFuture, NetworkUpstream, UPSTREAM_PRESETS,
         UpstreamPreset, UpstreamPresetKind, UpstreamProtocol, UpstreamStrategy, UpstreamTransport,
         discover_system_dns_servers, parse_resolv_conf_nameservers, parse_upstream_uri,
-        upstream_preset_by_id,
+        resolve_upstream_from_spec, upstream_preset_by_id,
     },
     wire::{
         BlockMode, DEFAULT_BLOCKED_ANSWER_TTL_SECS, DNS_HEADER_LEN, DnsHeader, DnsQuestion,
         DnsRewriteAction, ParsedDnsMessage, build_query_packet, ensure_edns0_do_bit,
-        parse_message, rewrite_transaction_id, synthesize_blocked_response,
+        extract_answer_ips, parse_message, rewrite_transaction_id, synthesize_blocked_response,
         synthesize_blocked_response_with_ttl, synthesize_dnsrewrite_response,
     },
 };

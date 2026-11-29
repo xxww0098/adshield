@@ -814,10 +814,12 @@ async fn loopback_tls_doh_keep_alive_chunked_error_and_unclean_eof() {
         UpstreamProtocol::Doh {
             url: format!("https://dns.test:{port}/dns-query"),
             server_name: "dns.test".to_owned(),
-            bootstrap_ip: std::net::IpAddr::V4(Ipv4Addr::LOCALHOST),
+            bootstrap_ip: Some(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST)),
             fallback_ips: Vec::new(),
+            bootstrap_resolvers: Vec::new(),
             port,
             path: "/dns-query".to_owned(),
+            cert_hashes: Vec::new(),
         },
         Duration::from_secs(3),
         roots,
@@ -941,8 +943,11 @@ async fn loopback_tls_dot_pool_reuse_reconnect_idle_expiry_and_fallback() {
     let upstream = NetworkUpstream::with_custom_root_store(
         UpstreamProtocol::Dot {
             server_name: "dns.test".to_owned(),
-            addr: closed_addr,
+            addr: Some(closed_addr),
+            port: live_addr.port(),
             fallback_addrs: vec![live_addr],
+            bootstrap_resolvers: Vec::new(),
+            cert_hashes: Vec::new(),
         },
         Duration::from_secs(3),
         roots,
@@ -1192,8 +1197,11 @@ async fn loopback_tls_dual_stack_ipv6_fallback_and_concurrent_pool_contention() 
     let upstream = Arc::new(NetworkUpstream::with_custom_root_store(
         UpstreamProtocol::Dot {
             server_name: "dns.test".to_owned(),
-            addr: closed1_addr,
+            addr: Some(closed1_addr),
+            port: v6_addr.port(),
             fallback_addrs: vec![closed2_addr, v6_addr],
+            bootstrap_resolvers: Vec::new(),
+            cert_hashes: Vec::new(),
         },
         Duration::from_secs(3),
         roots,
@@ -1362,10 +1370,12 @@ async fn loopback_tls_doh_http2_multiplexed_exchange() {
         UpstreamProtocol::Doh {
             url: format!("https://dns.test:{port}/dns-query"),
             server_name: "dns.test".to_owned(),
-            bootstrap_ip: std::net::IpAddr::V4(Ipv4Addr::LOCALHOST),
+            bootstrap_ip: Some(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST)),
             fallback_ips: Vec::new(),
+            bootstrap_resolvers: Vec::new(),
             port,
             path: "/dns-query".to_owned(),
+            cert_hashes: Vec::new(),
         },
         Duration::from_secs(3),
         roots,
@@ -1444,8 +1454,11 @@ async fn loopback_doq_rfc9250_zeroes_txid_and_restores_caller_txid() {
     let upstream = NetworkUpstream::with_custom_root_store(
         UpstreamProtocol::Doq {
             server_name: "dns.test".to_owned(),
-            addr: srv_addr,
+            addr: Some(srv_addr),
+            port: srv_addr.port(),
             fallback_addrs: Vec::new(),
+            bootstrap_resolvers: Vec::new(),
+            cert_hashes: Vec::new(),
         },
         Duration::from_secs(3),
         roots,
@@ -1456,4 +1469,779 @@ async fn loopback_doq_rfc9250_zeroes_txid_and_restores_caller_txid() {
     let reply = upstream.exchange(&q).await.expect("DoQ RFC 9250 exchange");
     assert_eq!(&reply[..2], &0x9a9bu16.to_be_bytes());
     let _ = srv.await;
+}
+
+#[test]
+fn wire_extracts_a_and_aaaa_answers_with_compression_and_handles_edge_cases() {
+    use std::net::IpAddr;
+
+    let q = build_query_packet(0x4242, "www.example.test", DnsRecordType::A).unwrap();
+    let q_end = q.len();
+
+    // Build a realistic response containing:
+    // 1. CNAME www.example.test -> alias.example.test (with compression pointer into QNAME suffix!)
+    // 2. A (IN) 93.184.216.34 (owner points to CNAME RDATA offset)
+    // 3. A (IN) 93.184.216.34 (duplicate to verify deduplication in extract_answer_ips)
+    // 4. A (CH class=3) 10.0.0.1 (non-IN class must be ignored)
+    // 5. AAAA (IN) 2606:2800:220:1:248:1893:25c8:1946
+    let mut resp = Vec::new();
+    resp.extend_from_slice(&0x4242u16.to_be_bytes());
+    resp.extend_from_slice(&0x8180u16.to_be_bytes()); // QR=1, RD=1, RA=1, NOERROR
+    resp.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT=1
+    resp.extend_from_slice(&5u16.to_be_bytes()); // ANCOUNT=5
+    resp.extend_from_slice(&0u16.to_be_bytes());
+    resp.extend_from_slice(&0u16.to_be_bytes());
+    resp.extend_from_slice(&q[DNS_HEADER_LEN..q_end]);
+
+    // Offset of "example.test" inside question: 12 + 4 ("www" = 1+3) = 16
+    let suffix_ptr = 0xc000u16 | 16u16;
+
+    // RR 1: CNAME -> alias.<ptr to example.test>
+    resp.extend_from_slice(&[0xc0, 0x0c]);
+    resp.extend_from_slice(&5u16.to_be_bytes()); // CNAME
+    resp.extend_from_slice(&1u16.to_be_bytes()); // IN
+    resp.extend_from_slice(&300u32.to_be_bytes());
+    let cname_rdata_len = 1 + 5 + 2; // "\x05alias" + 2-byte ptr
+    resp.extend_from_slice(&(cname_rdata_len as u16).to_be_bytes());
+    let cname_target_offset = resp.len() as u16;
+    resp.push(5);
+    resp.extend_from_slice(b"alias");
+    resp.extend_from_slice(&suffix_ptr.to_be_bytes());
+
+    let cname_owner_ptr = (0xc000u16 | cname_target_offset).to_be_bytes();
+    let v4 = Ipv4Addr::new(93, 184, 216, 34);
+    let v6: Ipv6Addr = "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap();
+
+    // RR 2: A (IN)
+    resp.extend_from_slice(&cname_owner_ptr);
+    resp.extend_from_slice(&1u16.to_be_bytes());
+    resp.extend_from_slice(&1u16.to_be_bytes());
+    resp.extend_from_slice(&120u32.to_be_bytes());
+    resp.extend_from_slice(&4u16.to_be_bytes());
+    resp.extend_from_slice(&v4.octets());
+
+    // RR 3: duplicate A (IN)
+    resp.extend_from_slice(&cname_owner_ptr);
+    resp.extend_from_slice(&1u16.to_be_bytes());
+    resp.extend_from_slice(&1u16.to_be_bytes());
+    resp.extend_from_slice(&60u32.to_be_bytes());
+    resp.extend_from_slice(&4u16.to_be_bytes());
+    resp.extend_from_slice(&v4.octets());
+
+    // RR 4: non-IN class A (CH = 3) -> ignored
+    resp.extend_from_slice(&cname_owner_ptr);
+    resp.extend_from_slice(&1u16.to_be_bytes());
+    resp.extend_from_slice(&3u16.to_be_bytes());
+    resp.extend_from_slice(&60u32.to_be_bytes());
+    resp.extend_from_slice(&4u16.to_be_bytes());
+    resp.extend_from_slice(&[10, 0, 0, 1]);
+
+    // RR 5: AAAA (IN)
+    resp.extend_from_slice(&cname_owner_ptr);
+    resp.extend_from_slice(&28u16.to_be_bytes());
+    resp.extend_from_slice(&1u16.to_be_bytes());
+    resp.extend_from_slice(&90u32.to_be_bytes());
+    resp.extend_from_slice(&16u16.to_be_bytes());
+    resp.extend_from_slice(&v6.octets());
+
+    let parsed = parse_message(&resp).expect("parse mixed CNAME/A/AAAA response");
+    assert_eq!(parsed.cname_targets, vec!["alias.example.test"]);
+    assert_eq!(
+        parsed.answer_ips,
+        vec![IpAddr::V4(v4), IpAddr::V4(v4), IpAddr::V6(v6)]
+    );
+    assert_eq!(parsed.min_ttl, Some(60));
+
+    let unique = extract_answer_ips(&resp).expect("extract unique answer IPs");
+    assert_eq!(unique, vec![IpAddr::V4(v4), IpAddr::V6(v6)]);
+
+    // Query (QR=0), NXDOMAIN (RCODE=3), REFUSED (RCODE=5), and NODATA return empty vec.
+    assert!(extract_answer_ips(&q).unwrap().is_empty());
+    let nx = synthesize_blocked_response(&q, BlockMode::NxDomain).unwrap();
+    assert!(extract_answer_ips(&nx).unwrap().is_empty());
+    let refused = synthesize_blocked_response(&q, BlockMode::Refused).unwrap();
+    assert!(extract_answer_ips(&refused).unwrap().is_empty());
+    let nodata = synthesize_dnsrewrite_response(&q, &DnsRewriteAction::Rcode(0), 60).unwrap();
+    assert!(extract_answer_ips(&nodata).unwrap().is_empty());
+
+    // Malformed A RDATA length (3 bytes instead of 4) must be rejected.
+    let mut bad_a = Vec::new();
+    bad_a.extend_from_slice(&0x1111u16.to_be_bytes());
+    bad_a.extend_from_slice(&0x8180u16.to_be_bytes());
+    bad_a.extend_from_slice(&1u16.to_be_bytes());
+    bad_a.extend_from_slice(&1u16.to_be_bytes());
+    bad_a.extend_from_slice(&0u16.to_be_bytes());
+    bad_a.extend_from_slice(&0u16.to_be_bytes());
+    bad_a.extend_from_slice(&q[DNS_HEADER_LEN..q_end]);
+    bad_a.extend_from_slice(&[0xc0, 0x0c]);
+    bad_a.extend_from_slice(&1u16.to_be_bytes());
+    bad_a.extend_from_slice(&1u16.to_be_bytes());
+    bad_a.extend_from_slice(&60u32.to_be_bytes());
+    bad_a.extend_from_slice(&3u16.to_be_bytes());
+    bad_a.extend_from_slice(&[1, 2, 3]);
+    assert!(matches!(
+        parse_message(&bad_a),
+        Err(DnsError::MalformedPacket(_))
+    ));
+
+    // Malformed AAAA RDATA length (12 bytes instead of 16) must be rejected.
+    let mut bad_aaaa = Vec::new();
+    bad_aaaa.extend_from_slice(&0x1112u16.to_be_bytes());
+    bad_aaaa.extend_from_slice(&0x8180u16.to_be_bytes());
+    bad_aaaa.extend_from_slice(&1u16.to_be_bytes());
+    bad_aaaa.extend_from_slice(&1u16.to_be_bytes());
+    bad_aaaa.extend_from_slice(&0u16.to_be_bytes());
+    bad_aaaa.extend_from_slice(&0u16.to_be_bytes());
+    bad_aaaa.extend_from_slice(&q[DNS_HEADER_LEN..q_end]);
+    bad_aaaa.extend_from_slice(&[0xc0, 0x0c]);
+    bad_aaaa.extend_from_slice(&28u16.to_be_bytes());
+    bad_aaaa.extend_from_slice(&1u16.to_be_bytes());
+    bad_aaaa.extend_from_slice(&60u32.to_be_bytes());
+    bad_aaaa.extend_from_slice(&12u16.to_be_bytes());
+    bad_aaaa.extend_from_slice(&[0u8; 12]);
+    assert!(matches!(
+        parse_message(&bad_aaaa),
+        Err(DnsError::MalformedPacket(_))
+    ));
+}
+
+#[derive(Debug)]
+struct DualStackMockUpstream {
+    calls: AtomicUsize,
+}
+
+impl DualStackMockUpstream {
+    fn new() -> Self {
+        Self {
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+impl UpstreamTransport for DualStackMockUpstream {
+    fn exchange<'a>(&'a self, query_wire: &'a [u8]) -> ExchangeFuture<'a> {
+        Box::pin(async move {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let parsed = parse_message(query_wire)?;
+            let q = parsed
+                .question
+                .ok_or(DnsError::MalformedPacket("missing question"))?;
+            let qbytes = &query_wire[DNS_HEADER_LEN..q.question_end_offset];
+
+            if q.name == "fail.example.test" {
+                return Err(DnsError::Upstream("simulated upstream failure".into()));
+            }
+            if q.name == "nx.example.test" {
+                return synthesize_blocked_response_with_ttl(query_wire, BlockMode::NxDomain, 120);
+            }
+
+            let mut out = Vec::new();
+            out.extend_from_slice(&parsed.header.id.to_be_bytes());
+            out.extend_from_slice(&0x8180u16.to_be_bytes());
+            out.extend_from_slice(&1u16.to_be_bytes());
+
+            if q.name == "v4only.example.test" {
+                if q.record_type == DnsRecordType::A {
+                    out.extend_from_slice(&1u16.to_be_bytes()); // ANCOUNT=1
+                    out.extend_from_slice(&0u16.to_be_bytes());
+                    out.extend_from_slice(&0u16.to_be_bytes());
+                    out.extend_from_slice(qbytes);
+                    out.extend_from_slice(&[0xc0, 0x0c]);
+                    out.extend_from_slice(&1u16.to_be_bytes());
+                    out.extend_from_slice(&1u16.to_be_bytes());
+                    out.extend_from_slice(&120u32.to_be_bytes());
+                    out.extend_from_slice(&4u16.to_be_bytes());
+                    out.extend_from_slice(&[198, 51, 100, 10]);
+                    return Ok(out);
+                }
+                // NODATA for AAAA (triggers negative cache)
+                return synthesize_dnsrewrite_response(query_wire, &DnsRewriteAction::Rcode(0), 120);
+            }
+
+            if q.name == "cloaked.shop.test" {
+                match q.record_type {
+                    DnsRecordType::A => {
+                        out.extend_from_slice(&2u16.to_be_bytes()); // CNAME + A
+                        out.extend_from_slice(&0u16.to_be_bytes());
+                        out.extend_from_slice(&0u16.to_be_bytes());
+                        out.extend_from_slice(qbytes);
+                        let mut cname_rdata = Vec::new();
+                        encode_labels(&mut cname_rdata, "tracker.evil.test");
+                        out.extend_from_slice(&[0xc0, 0x0c]);
+                        out.extend_from_slice(&5u16.to_be_bytes());
+                        out.extend_from_slice(&1u16.to_be_bytes());
+                        out.extend_from_slice(&120u32.to_be_bytes());
+                        out.extend_from_slice(&(cname_rdata.len() as u16).to_be_bytes());
+                        out.extend_from_slice(&cname_rdata);
+
+                        out.extend_from_slice(&[0xc0, 0x0c]);
+                        out.extend_from_slice(&1u16.to_be_bytes());
+                        out.extend_from_slice(&1u16.to_be_bytes());
+                        out.extend_from_slice(&120u32.to_be_bytes());
+                        out.extend_from_slice(&4u16.to_be_bytes());
+                        out.extend_from_slice(&[203, 0, 113, 99]);
+                        return Ok(out);
+                    }
+                    DnsRecordType::Aaaa => {
+                        // Even if AAAA returns a real IPv6, A CNAME-block MUST block the host!
+                        let v6: Ipv6Addr = "2001:db8::99".parse().unwrap();
+                        out.extend_from_slice(&1u16.to_be_bytes());
+                        out.extend_from_slice(&0u16.to_be_bytes());
+                        out.extend_from_slice(&0u16.to_be_bytes());
+                        out.extend_from_slice(qbytes);
+                        out.extend_from_slice(&[0xc0, 0x0c]);
+                        out.extend_from_slice(&28u16.to_be_bytes());
+                        out.extend_from_slice(&1u16.to_be_bytes());
+                        out.extend_from_slice(&120u32.to_be_bytes());
+                        out.extend_from_slice(&16u16.to_be_bytes());
+                        out.extend_from_slice(&v6.octets());
+                        return Ok(out);
+                    }
+                    _ => {}
+                }
+            }
+
+            // Default dual-stack host
+            match q.record_type {
+                DnsRecordType::A => {
+                    out.extend_from_slice(&1u16.to_be_bytes());
+                    out.extend_from_slice(&0u16.to_be_bytes());
+                    out.extend_from_slice(&0u16.to_be_bytes());
+                    out.extend_from_slice(qbytes);
+                    out.extend_from_slice(&[0xc0, 0x0c]);
+                    out.extend_from_slice(&1u16.to_be_bytes());
+                    out.extend_from_slice(&1u16.to_be_bytes());
+                    out.extend_from_slice(&180u32.to_be_bytes());
+                    out.extend_from_slice(&4u16.to_be_bytes());
+                    out.extend_from_slice(&[93, 184, 216, 34]);
+                }
+                DnsRecordType::Aaaa => {
+                    let v6: Ipv6Addr = "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap();
+                    out.extend_from_slice(&1u16.to_be_bytes());
+                    out.extend_from_slice(&0u16.to_be_bytes());
+                    out.extend_from_slice(&0u16.to_be_bytes());
+                    out.extend_from_slice(qbytes);
+                    out.extend_from_slice(&[0xc0, 0x0c]);
+                    out.extend_from_slice(&28u16.to_be_bytes());
+                    out.extend_from_slice(&1u16.to_be_bytes());
+                    out.extend_from_slice(&180u32.to_be_bytes());
+                    out.extend_from_slice(&16u16.to_be_bytes());
+                    out.extend_from_slice(&v6.octets());
+                }
+                _ => {
+                    out.extend_from_slice(&0u16.to_be_bytes());
+                    out.extend_from_slice(&0u16.to_be_bytes());
+                    out.extend_from_slice(&0u16.to_be_bytes());
+                    out.extend_from_slice(qbytes);
+                }
+            }
+            Ok(out)
+        })
+    }
+}
+
+#[tokio::test]
+async fn resolve_host_ips_enforces_rules_cname_uncloaking_cache_and_ipv6_policy() {
+    use std::net::IpAddr;
+
+    let mut builder = FilterEngineBuilder::new();
+    builder.add_subscription_list(
+        "test-rules",
+        "||ads.example.test^\n||tracker.evil.test^\n||198.51.100.77^\n",
+    );
+    let engine = Arc::new(builder.build().unwrap());
+    let mock = Arc::new(DualStackMockUpstream::new());
+    let resolver = DnsResolver::new(engine, Arc::clone(&mock) as Arc<dyn UpstreamTransport>, ResolverConfig::default());
+
+    // 1. Allowed dual-stack host returns merged unique IPv4 + IPv6.
+    let ips = resolver
+        .resolve_host_ips("Allowed.Example.TEST.")
+        .await
+        .expect("allowed host resolves");
+    assert_eq!(
+        ips,
+        vec![
+            IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+            IpAddr::V6("2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()),
+        ]
+    );
+    let calls_after_first = mock.calls();
+    assert_eq!(calls_after_first, 2, "must issue one A and one AAAA query");
+
+    // 2. Second lookup hits positive cache (0 additional upstream calls!).
+    let cached_ips = resolver
+        .resolve_host_ips("allowed.example.test")
+        .await
+        .expect("cached host resolves");
+    assert_eq!(cached_ips, ips);
+    assert_eq!(mock.calls(), calls_after_first, "second resolve_host_ips must hit cache");
+
+    // 3. IPv4-only host caches A positively and AAAA NODATA negatively.
+    let v4_only = resolver
+        .resolve_host_ips("v4only.example.test")
+        .await
+        .expect("v4-only host resolves");
+    assert_eq!(v4_only, vec![IpAddr::V4(Ipv4Addr::new(198, 51, 100, 10))]);
+    let calls_after_v4 = mock.calls();
+    let v4_only_again = resolver
+        .resolve_host_ips("v4only.example.test")
+        .await
+        .expect("v4-only cache hit");
+    assert_eq!(v4_only_again, v4_only);
+    assert_eq!(
+        mock.calls(),
+        calls_after_v4,
+        "positive A + negative AAAA cache must avoid upstream hits"
+    );
+
+    // 4. Blocked domain rule returns HostResolveError::Blocked even under NullIp mode (never 0.0.0.0!).
+    let blocked_err = resolver
+        .resolve_host_ips("sub.ads.example.test")
+        .await
+        .expect_err("blocked domain must error");
+    assert!(blocked_err.is_blocked());
+    assert!(matches!(
+        blocked_err,
+        HostResolveError::Blocked {
+            ref domain,
+            matched_rule: Some(_),
+            list_id: Some(_),
+            cname_target: None,
+        } if domain == "sub.ads.example.test"
+    ));
+    assert_eq!(
+        mock.calls(),
+        calls_after_v4,
+        "blocked domain must never reach upstream"
+    );
+
+    // 5. Blocked via CNAME uncloaking returns HostResolveError::Blocked with cname_target
+    //    even when AAAA returned a real IPv6 address!
+    let cname_err = resolver
+        .resolve_host_ips("cloaked.shop.test")
+        .await
+        .expect_err("CNAME-cloaked domain must be blocked");
+    assert!(cname_err.is_blocked());
+    assert!(matches!(
+        cname_err,
+        HostResolveError::Blocked {
+            ref domain,
+            cname_target: Some(ref target),
+            ..
+        } if domain == "cloaked.shop.test" && target == "tracker.evil.test"
+    ));
+
+    // 6. Upstream failure vs NXDOMAIN vs invalid host produce distinct non-blocked errors.
+    let fail_err = resolver
+        .resolve_host_ips("fail.example.test")
+        .await
+        .expect_err("upstream failure must return LookupFailed");
+    assert!(!fail_err.is_blocked());
+    assert!(matches!(fail_err, HostResolveError::LookupFailed { .. }));
+
+    let nx_err = resolver
+        .resolve_host_ips("nx.example.test")
+        .await
+        .expect_err("NXDOMAIN must return NoAddresses");
+    assert!(!nx_err.is_blocked());
+    assert!(matches!(nx_err, HostResolveError::NoAddresses { .. }));
+
+    assert!(matches!(
+        resolver.resolve_host_ips("   ").await,
+        Err(HostResolveError::InvalidHost(_))
+    ));
+
+    // 7. `block_ipv6 = true` skips AAAA and still resolves IPv4 without false blocking.
+    resolver.update_config(|c| c.block_ipv6 = true);
+    let calls_before_v6_block = mock.calls();
+    let v4_res = resolver
+        .resolve_host_ips("allowed.example.test")
+        .await
+        .expect("block_ipv6 must not falsely block A resolution");
+    assert_eq!(v4_res, vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))]);
+    assert_eq!(
+        mock.calls(),
+        calls_before_v6_block + 1,
+        "block_ipv6 must issue only the A query"
+    );
+
+    // 8. IP literals & RFC 6761 localhost: blocked public IP errors; localhost returns IPv4 only when block_ipv6=true.
+    let blocked_ip = resolver
+        .resolve_host_ips("198.51.100.77")
+        .await
+        .expect_err("blocked public IP literal must return Blocked");
+    assert!(blocked_ip.is_blocked());
+    assert_eq!(
+        resolver.resolve_host_ips("localhost").await.unwrap(),
+        vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]
+    );
+    resolver.update_config(|c| c.block_ipv6 = false);
+    assert_eq!(
+        resolver.resolve_host_ips("localhost").await.unwrap(),
+        vec![
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ]
+    );
+
+    // 9. `$dnsrewrite` IP rule returns rewritten IP while RCODE(3) rewrite returns Blocked.
+    resolver.set_dns_rewrites(vec![
+        DnsRewriteRule {
+            domain_suffix: "rewritten.example.test".to_owned(),
+            record_type: None,
+            action: DnsRewriteAction::Ip(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 55))),
+            list_id: "rw".to_owned(),
+            raw: "||rewritten.example.test^$dnsrewrite=203.0.113.55".to_owned(),
+        },
+        DnsRewriteRule {
+            domain_suffix: "nxrewrite.example.test".to_owned(),
+            record_type: None,
+            action: DnsRewriteAction::Rcode(3),
+            list_id: "rw".to_owned(),
+            raw: "||nxrewrite.example.test^$dnsrewrite=NXDOMAIN".to_owned(),
+        },
+    ]);
+    assert_eq!(
+        resolver
+            .resolve_host_ips("rewritten.example.test")
+            .await
+            .expect("IP dnsrewrite resolves to rewritten IP"),
+        vec![IpAddr::V4(Ipv4Addr::new(203, 0, 113, 55))]
+    );
+    assert!(
+        resolver
+            .resolve_host_ips("nxrewrite.example.test")
+            .await
+            .expect_err("NXDOMAIN dnsrewrite blocks host")
+            .is_blocked()
+    );
+}
+
+#[tokio::test]
+async fn loopback_sdns_hostname_only_non_default_port_and_cert_pinning() {
+    use rustls::{
+        RootCertStore, ServerConfig,
+        pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+    use tokio_rustls::TlsAcceptor;
+
+    // 1. Start a loopback UDP bootstrap DNS server that resolves "dns.test" -> 127.0.0.1.
+    let bootstrap_sock = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .unwrap();
+    let bootstrap_addr = bootstrap_sock.local_addr().unwrap();
+    let bootstrap_task = tokio::spawn(async move {
+        let mut buf = [0u8; 512];
+        while let Ok((n, peer)) = bootstrap_sock.recv_from(&mut buf).await {
+            if let Ok(parsed) = parse_message(&buf[..n])
+                && let Some(q) = parsed.question
+            {
+                let qbytes = &buf[DNS_HEADER_LEN..q.question_end_offset];
+                if q.name == "dns.test" && q.record_type == DnsRecordType::A {
+                    let mut reply = Vec::new();
+                    reply.extend_from_slice(&parsed.header.id.to_be_bytes());
+                    reply.extend_from_slice(&0x8180u16.to_be_bytes());
+                    reply.extend_from_slice(&1u16.to_be_bytes());
+                    reply.extend_from_slice(&1u16.to_be_bytes());
+                    reply.extend_from_slice(&0u16.to_be_bytes());
+                    reply.extend_from_slice(&0u16.to_be_bytes());
+                    reply.extend_from_slice(qbytes);
+                    reply.extend_from_slice(&[0xc0, 0x0c]);
+                    reply.extend_from_slice(&1u16.to_be_bytes());
+                    reply.extend_from_slice(&1u16.to_be_bytes());
+                    reply.extend_from_slice(&60u32.to_be_bytes());
+                    reply.extend_from_slice(&4u16.to_be_bytes());
+                    reply.extend_from_slice(&[127, 0, 0, 1]);
+                    let _ = bootstrap_sock.send_to(&reply, peer).await;
+                } else if let Ok(nodata) =
+                    synthesize_dnsrewrite_response(&buf[..n], &DnsRewriteAction::Rcode(0), 60)
+                {
+                    let _ = bootstrap_sock.send_to(&nodata, peer).await;
+                }
+            }
+        }
+    });
+
+    // 2. Start a loopback DoT server on a non-default ephemeral port with TEST_LEAF_CERT_DER.
+    let ca_cert = CertificateDer::from(TEST_CA_CERT_DER.to_vec());
+    let leaf_cert = CertificateDer::from(TEST_LEAF_CERT_DER.to_vec());
+    let leaf_key =
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(TEST_LEAF_KEY_PKCS8_DER.to_vec()));
+    let mut roots = RootCertStore::empty();
+    roots.add(ca_cert).unwrap();
+
+    let mut tls_srv = ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![leaf_cert], leaf_key)
+    .unwrap();
+    tls_srv.alpn_protocols = vec![b"dot".to_vec()];
+    let acceptor = TlsAcceptor::from(Arc::new(tls_srv));
+
+    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .unwrap();
+    let dot_port = listener.local_addr().unwrap().port();
+    let dot_task = tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let acc = acceptor.clone();
+            tokio::spawn(async move {
+                let Ok(mut tls) = acc.accept(tcp).await else {
+                    return;
+                };
+                let mut len_buf = [0u8; 2];
+                if tls.read_exact(&mut len_buf).await.is_err() {
+                    return;
+                }
+                let qlen = usize::from(u16::from_be_bytes(len_buf));
+                let mut q = vec![0u8; qlen];
+                if tls.read_exact(&mut q).await.is_err() {
+                    return;
+                }
+                let mut reply = q;
+                reply[2] = 0x81;
+                reply[3] = 0x80;
+                let _ = tls.write_all(&(reply.len() as u16).to_be_bytes()).await;
+                let _ = tls.write_all(&reply).await;
+                let _ = tls.flush().await;
+            });
+        }
+    });
+
+    let leaf_tbs_pin = cert_tbs_sha256(TEST_LEAF_CERT_DER).expect("extract leaf TBS SHA-256");
+
+    let build_dot_stamp = |pin: [u8; 32]| -> String {
+        let mut raw = vec![0x03u8]; // DoT
+        raw.extend_from_slice(&0x07u64.to_le_bytes());
+        let addr_str = format!(":{dot_port}"); // hostname-only + non-default port!
+        raw.push(addr_str.len() as u8);
+        raw.extend_from_slice(addr_str.as_bytes());
+        raw.push(32); // 1 hash of 32 bytes
+        raw.extend_from_slice(&pin);
+        let host = b"dns.test";
+        raw.push(host.len() as u8);
+        raw.extend_from_slice(host);
+        let boot = bootstrap_addr.to_string();
+        raw.push(boot.len() as u8);
+        raw.extend_from_slice(boot.as_bytes());
+        format!("sdns://{}", crate::stamp::tests::encode_base64url_nopad(&raw))
+    };
+
+    // 3. Valid hostname-only + non-default port + matching TBS SHA-256 pin succeeds end-to-end!
+    let valid_proto = DnsStamp::parse(&build_dot_stamp(leaf_tbs_pin))
+        .expect("parse pinned hostname-only DoT stamp")
+        .to_upstream_protocol(&[])
+        .expect("convert pinned hostname-only DoT stamp");
+    assert!(valid_proto.socket_addrs().is_empty());
+    assert_eq!(valid_proto.port(), Some(dot_port));
+    assert_eq!(valid_proto.cert_hashes(), &[leaf_tbs_pin]);
+
+    let pinned_up = NetworkUpstream::with_custom_root_store(
+        valid_proto,
+        Duration::from_secs(3),
+        roots.clone(),
+        Duration::from_secs(30),
+    );
+    let q = build_query_packet(0x5a5b, "pinned.example.test", DnsRecordType::A).unwrap();
+    let reply = pinned_up
+        .exchange(&q)
+        .await
+        .expect("hostname-only pinned DoT stamp must resolve via bootstrap and pass pin check");
+    assert_eq!(&reply[..2], &0x5a5bu16.to_be_bytes());
+
+    // 4. Mismatched TBS SHA-256 pin MUST be rejected during TLS handshake!
+    let bad_pin = [0xaau8; 32];
+    let bad_proto = DnsStamp::parse(&build_dot_stamp(bad_pin))
+        .unwrap()
+        .to_upstream_protocol(&[])
+        .unwrap();
+    let bad_up = NetworkUpstream::with_custom_root_store(
+        bad_proto,
+        Duration::from_secs(3),
+        roots,
+        Duration::from_secs(30),
+    );
+    let err = bad_up
+        .exchange(&q)
+        .await
+        .expect_err("mismatched sdns:// certificate pin must fail TLS handshake");
+    assert!(
+        err.to_string().contains("TLS handshake failed"),
+        "expected TLS handshake pin failure, got: {err}"
+    );
+
+    dot_task.abort();
+    bootstrap_task.abort();
+}
+
+#[cfg(feature = "doq")]
+#[tokio::test]
+async fn loopback_doq_connection_pool_reuse_stale_recovery_and_cert_pinning() {
+    use rustls::{
+        RootCertStore, ServerConfig,
+        pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
+    };
+
+    let ca_cert = CertificateDer::from(TEST_CA_CERT_DER.to_vec());
+    let leaf_cert = CertificateDer::from(TEST_LEAF_CERT_DER.to_vec());
+    let leaf_key =
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(TEST_LEAF_KEY_PKCS8_DER.to_vec()));
+    let mut roots = RootCertStore::empty();
+    roots.add(ca_cert).unwrap();
+
+    let mut tls_srv = ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![leaf_cert], leaf_key)
+    .unwrap();
+    tls_srv.alpn_protocols = vec![b"doq".to_vec()];
+    let quic_srv = quinn::crypto::rustls::QuicServerConfig::try_from(tls_srv).unwrap();
+    let server_cfg = quinn::ServerConfig::with_crypto(Arc::new(quic_srv));
+
+    let endpoint =
+        quinn::Endpoint::server(server_cfg, SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let srv_addr = endpoint.local_addr().unwrap();
+    let accepted_conns = Arc::new(AtomicUsize::new(0));
+    let accepted_clone = Arc::clone(&accepted_conns);
+
+    let srv = tokio::spawn(async move {
+        while let Some(incoming) = endpoint.accept().await {
+            let conn_num = accepted_clone.fetch_add(1, Ordering::SeqCst) + 1;
+            tokio::spawn(async move {
+                let Ok(conn) = incoming.await else {
+                    return;
+                };
+                let mut served = 0usize;
+                while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+                    served += 1;
+                    let close_after = conn_num == 1 && served == 6;
+                    let conn_for_close = conn.clone();
+                    tokio::spawn(async move {
+                        let mut len_buf = [0u8; 2];
+                        if recv.read_exact(&mut len_buf).await.is_err() {
+                            return;
+                        }
+                        let qlen = usize::from(u16::from_be_bytes(len_buf));
+                        let mut q = vec![0u8; qlen];
+                        if recv.read_exact(&mut q).await.is_err() {
+                            return;
+                        }
+                        assert_eq!(&q[..2], &[0, 0], "DoQ must zero DNS Message ID on wire");
+                        let mut reply = q;
+                        reply[2] = 0x81;
+                        reply[3] = 0x80;
+                        let _ = send.write_all(&(reply.len() as u16).to_be_bytes()).await;
+                        let _ = send.write_all(&reply).await;
+                        let _ = send.finish();
+                        let _ = send.stopped().await;
+                        if close_after {
+                            conn_for_close.close(0u32.into(), b"server-reset");
+                        }
+                    });
+                }
+            });
+        }
+    });
+
+    let leaf_pin = cert_tbs_sha256(TEST_LEAF_CERT_DER).expect("leaf TBS SHA-256");
+    let upstream = Arc::new(NetworkUpstream::with_custom_root_store(
+        UpstreamProtocol::Doq {
+            server_name: "dns.test".to_owned(),
+            addr: Some(srv_addr),
+            port: srv_addr.port(),
+            fallback_addrs: Vec::new(),
+            bootstrap_resolvers: Vec::new(),
+            cert_hashes: vec![leaf_pin],
+        },
+        Duration::from_secs(3),
+        roots.clone(),
+        Duration::from_millis(80),
+    ));
+
+    // 1. Two sequential queries reuse a single QUIC connection (conn #1).
+    for txid in [0xa101u16, 0xa102u16] {
+        let q = build_query_packet(txid, "doq-seq.example.test", DnsRecordType::A).unwrap();
+        let reply = upstream.exchange(&q).await.expect("sequential DoQ query");
+        assert_eq!(&reply[..2], &txid.to_be_bytes());
+    }
+    assert_eq!(
+        accepted_conns.load(Ordering::SeqCst),
+        1,
+        "sequential DoQ queries must reuse the pooled QUIC connection"
+    );
+
+    // 2. Four concurrent queries multiplex on that same QUIC connection (still conn #1!).
+    let mut tasks = Vec::new();
+    for txid in 0xa201u16..=0xa204u16 {
+        let up = Arc::clone(&upstream);
+        tasks.push(tokio::spawn(async move {
+            let q = build_query_packet(txid, "doq-conc.example.test", DnsRecordType::A).unwrap();
+            let reply = up.exchange(&q).await.expect("concurrent DoQ query");
+            assert_eq!(&reply[..2], &txid.to_be_bytes());
+        }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+    assert_eq!(
+        accepted_conns.load(Ordering::SeqCst),
+        1,
+        "concurrent DoQ queries must multiplex over the single pooled QUIC connection"
+    );
+
+    // 3. Server closed conn #1 right after stream #6 -> next query transparently reconnects (conn #2).
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    let q7 = build_query_packet(0xa301, "doq-reconnect.example.test", DnsRecordType::A).unwrap();
+    let r7 = upstream
+        .exchange(&q7)
+        .await
+        .expect("DoQ must recover cleanly from closed pooled connection");
+    assert_eq!(&r7[..2], &0xa301u16.to_be_bytes());
+    assert_eq!(accepted_conns.load(Ordering::SeqCst), 2);
+
+    // 4. Wait past pool idle timeout (80ms) -> evicts stale session and opens conn #3.
+    tokio::time::sleep(Duration::from_millis(110)).await;
+    let q8 = build_query_packet(0xa401, "doq-idle.example.test", DnsRecordType::A).unwrap();
+    let r8 = upstream
+        .exchange(&q8)
+        .await
+        .expect("DoQ must reconnect cleanly after pool idle expiry");
+    assert_eq!(&r8[..2], &0xa401u16.to_be_bytes());
+    assert_eq!(accepted_conns.load(Ordering::SeqCst), 3);
+
+    // 5. DoQ certificate pin mismatch fails handshake.
+    let wrong_pin_up = NetworkUpstream::with_custom_root_store(
+        UpstreamProtocol::Doq {
+            server_name: "dns.test".to_owned(),
+            addr: Some(srv_addr),
+            port: srv_addr.port(),
+            fallback_addrs: Vec::new(),
+            bootstrap_resolvers: Vec::new(),
+            cert_hashes: vec![[0x55u8; 32]],
+        },
+        Duration::from_secs(3),
+        roots,
+        Duration::from_secs(30),
+    );
+    let q_bad = build_query_packet(0xa501, "doq-badpin.example.test", DnsRecordType::A).unwrap();
+    assert!(
+        wrong_pin_up.exchange(&q_bad).await.is_err(),
+        "DoQ must reject server when sdns:// TBS SHA-256 pin does not match"
+    );
+
+    srv.abort();
 }

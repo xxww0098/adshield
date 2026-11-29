@@ -56,28 +56,36 @@ impl UpstreamPreset {
             UpstreamPresetKind::Doh { host, path } => UpstreamProtocol::Doh {
                 url: self.endpoint.to_owned(),
                 server_name: host.to_owned(),
-                bootstrap_ip: IpAddr::V4(self.bootstrap_ipv4),
+                bootstrap_ip: Some(IpAddr::V4(self.bootstrap_ipv4)),
                 fallback_ips: self.bootstrap_ipv6.into_iter().map(IpAddr::V6).collect(),
+                bootstrap_resolvers: Vec::new(),
                 port: 443,
                 path: path.to_owned(),
+                cert_hashes: Vec::new(),
             },
             UpstreamPresetKind::Dot { host } => UpstreamProtocol::Dot {
                 server_name: host.to_owned(),
-                addr: SocketAddr::new(IpAddr::V4(self.bootstrap_ipv4), 853),
+                addr: Some(SocketAddr::new(IpAddr::V4(self.bootstrap_ipv4), 853)),
+                port: 853,
                 fallback_addrs: self
                     .bootstrap_ipv6
                     .into_iter()
                     .map(|v6| SocketAddr::new(IpAddr::V6(v6), 853))
                     .collect(),
+                bootstrap_resolvers: Vec::new(),
+                cert_hashes: Vec::new(),
             },
             UpstreamPresetKind::Doq { host } => UpstreamProtocol::Doq {
                 server_name: host.to_owned(),
-                addr: SocketAddr::new(IpAddr::V4(self.bootstrap_ipv4), 853),
+                addr: Some(SocketAddr::new(IpAddr::V4(self.bootstrap_ipv4), 853)),
+                port: 853,
                 fallback_addrs: self
                     .bootstrap_ipv6
                     .into_iter()
                     .map(|v6| SocketAddr::new(IpAddr::V6(v6), 853))
                     .collect(),
+                bootstrap_resolvers: Vec::new(),
+                cert_hashes: Vec::new(),
             },
             UpstreamPresetKind::Udp => UpstreamProtocol::Udp {
                 addr: SocketAddr::new(IpAddr::V4(self.bootstrap_ipv4), 53),

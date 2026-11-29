@@ -419,3 +419,108 @@ nameserver fe80::1%en0
     assert_eq!(servers.len(), 3);
     assert!(servers.iter().all(|s| !s.ip().is_loopback()));
 }
+
+#[tokio::test]
+async fn apply_upstream_from_service_config_switches_live_upstream_and_preserves_on_error() {
+    use std::net::Ipv6Addr;
+
+    // Start a loopback UDP DNS server returning deterministic A + AAAA records.
+    let udp_sock = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .unwrap();
+    let mock_addr = udp_sock.local_addr().unwrap();
+    let v4 = Ipv4Addr::new(203, 0, 113, 42);
+    let v6: Ipv6Addr = "2001:db8::42".parse().unwrap();
+
+    let server_task = tokio::spawn(async move {
+        let mut buf = [0u8; 512];
+        while let Ok((n, peer)) = udp_sock.recv_from(&mut buf).await {
+            if let Ok(parsed) = parse_message(&buf[..n])
+                && let Some(q) = parsed.question
+            {
+                let qbytes = &buf[DNS_HEADER_LEN..q.question_end_offset];
+                let mut reply = Vec::new();
+                reply.extend_from_slice(&parsed.header.id.to_be_bytes());
+                reply.extend_from_slice(&0x8180u16.to_be_bytes());
+                reply.extend_from_slice(&1u16.to_be_bytes());
+                reply.extend_from_slice(&1u16.to_be_bytes());
+                reply.extend_from_slice(&0u16.to_be_bytes());
+                reply.extend_from_slice(&0u16.to_be_bytes());
+                reply.extend_from_slice(qbytes);
+                reply.extend_from_slice(&[0xc0, 0x0c]);
+                match q.record_type {
+                    DnsRecordType::A => {
+                        reply.extend_from_slice(&1u16.to_be_bytes());
+                        reply.extend_from_slice(&1u16.to_be_bytes());
+                        reply.extend_from_slice(&120u32.to_be_bytes());
+                        reply.extend_from_slice(&4u16.to_be_bytes());
+                        reply.extend_from_slice(&v4.octets());
+                    }
+                    DnsRecordType::Aaaa => {
+                        reply.extend_from_slice(&28u16.to_be_bytes());
+                        reply.extend_from_slice(&1u16.to_be_bytes());
+                        reply.extend_from_slice(&120u32.to_be_bytes());
+                        reply.extend_from_slice(&16u16.to_be_bytes());
+                        reply.extend_from_slice(&v6.octets());
+                    }
+                    _ => continue,
+                }
+                let _ = udp_sock.send_to(&reply, peer).await;
+            }
+        }
+    });
+
+    // Starts on default Cloudflare DoH.
+    let resolver =
+        DnsResolver::with_default_upstream(Arc::new(FilterEngine::empty()), ResolverConfig::default());
+    assert_eq!(resolver.config().upstream_label, "Cloudflare DoH");
+
+    // 1. Switch to a built-in preset ID via ServiceConfig.
+    let mut cfg = adshield_proto::ServiceConfig::default();
+    cfg.dns.upstreams = vec!["quad9-doh".to_owned()];
+    cfg.dns.fallback_on_upstream_failure = false;
+    let label = resolver
+        .apply_upstream_from_service_config(&cfg)
+        .expect("switch to quad9-doh preset");
+    assert_eq!(label, "Quad9 Security DoH");
+    assert_eq!(resolver.config().upstream_label, "Quad9 Security DoH");
+
+    // 2. Switch to live loopback UDP upstream and resolve host IPs end-to-end.
+    cfg.dns.upstreams = vec![format!("udp://{mock_addr}")];
+    cfg.dns.fallback_upstreams.clear();
+    let udp_label = resolver
+        .apply_upstream_from_service_config(&cfg)
+        .expect("switch to loopback UDP upstream");
+    assert!(udp_label.contains(&mock_addr.to_string()));
+    let ips = resolver
+        .resolve_host_ips("switched.example.test")
+        .await
+        .expect("resolve_host_ips must hit live switched upstream");
+    assert_eq!(ips, vec![IpAddr::V4(v4), IpAddr::V6(v6)]);
+
+    // 3. Invalid ServiceConfig upstream returns error and preserves previous working upstream!
+    let mut bad_cfg = adshield_proto::ServiceConfig::default();
+    bad_cfg.dns.upstreams = vec!["not-a-valid-upstream".to_owned()];
+    assert!(matches!(
+        resolver.apply_upstream_from_service_config(&bad_cfg),
+        Err(DnsError::Upstream(_))
+    ));
+    assert_eq!(resolver.config().upstream_label, udp_label);
+    let still_ok = resolver
+        .resolve_host_ips("still-working.example.test")
+        .await
+        .expect("failed upstream switch must leave prior upstream intact");
+    assert_eq!(still_ok, vec![IpAddr::V4(v4), IpAddr::V6(v6)]);
+
+    // 4. Switch to a hostname-only sdns:// DoH stamp without hijacking to 1.1.1.1.
+    let cf_doh_stamp =
+        "sdns://AgcAAAAAAAAABzEuMS4xLjEAEmNsb3VkZmxhcmUtZG5zLmNvbQovZG5zLXF1ZXJ5";
+    cfg.dns.upstreams = vec![cf_doh_stamp.to_owned()];
+    let sdns_label = resolver
+        .apply_upstream_from_service_config(&cfg)
+        .expect("switch to sdns:// stamp via ServiceConfig");
+    assert_eq!(sdns_label, "DoH · cloudflare-dns.com");
+    assert_eq!(resolver.config().upstream_label, "DoH · cloudflare-dns.com");
+
+    server_task.abort();
+}
