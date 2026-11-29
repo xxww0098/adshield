@@ -522,3 +522,983 @@ fn netext_apply_config_propagates_dns_block_modes_and_ttl() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn active_tcp_flow_concurrent_read_and_write_never_deadlocks() {
+    use std::io::{Read as _, Write as _};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback http");
+    let srv_addr = listener.local_addr().unwrap();
+    let srv_thread = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut req_buf = [0u8; 1024];
+            let _ = stream.read(&mut req_buf);
+            let body = b"hello-from-split-duplex";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.write_all(body);
+            let _ = stream.flush();
+        }
+    });
+
+    let tmp = std::env::temp_dir().join(format!("adshield-tcp-split-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let engine = Arc::new(NetExtEngine::boot(&tmp).expect("boot"));
+    let mut cfg = ServiceConfig {
+        protection_enabled: true,
+        ..ServiceConfig::default()
+    };
+    cfg.network.filter_loopback_connections = true;
+    engine
+        .apply_config(cfg, &HostNetworkContext::default())
+        .expect("apply_config");
+
+    let host_c = CString::new("127.0.0.1").unwrap();
+    let app_c = CString::new("com.apple.Safari").unwrap();
+    let engine_ptr = Arc::as_ptr(&engine);
+
+    // SAFETY: `engine` stays alive across the entire test; C strings are NUL-terminated.
+    let flow_id = unsafe {
+        c_abi::adshield_netext_open_tcp_flow(
+            engine_ptr,
+            host_c.as_ptr(),
+            srv_addr.port(),
+            app_c.as_ptr(),
+        )
+    };
+    assert!(flow_id > 0);
+
+    // First verify bounded timeout returns ADSHIELD_IO_TIMEOUT (-2) while no bytes arrive yet.
+    let mut probe_buf = [0u8; 256];
+    // SAFETY: Valid engine pointer and writable buffer.
+    let probe_rc = unsafe {
+        c_abi::adshield_netext_read_tcp_server_bytes(
+            engine_ptr,
+            flow_id,
+            probe_buf.as_mut_ptr(),
+            probe_buf.len(),
+            40,
+        )
+    };
+    assert_eq!(probe_rc, c_abi::ADSHIELD_IO_TIMEOUT);
+
+    // Now park a reader thread on `timeout_ms = 0` (holding `read_half.lock().await`) BEFORE
+    // pushing any client request bytes. With an un-split `DuplexStream` mutex this deadlocks!
+    let reader_engine = Arc::clone(&engine);
+    let reader_thread = std::thread::spawn(move || {
+        let mut collected = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            // SAFETY: `reader_engine` owns the valid `NetExtEngine`; `chunk` is writable.
+            let n = unsafe {
+                c_abi::adshield_netext_read_tcp_server_bytes(
+                    Arc::as_ptr(&reader_engine),
+                    flow_id,
+                    chunk.as_mut_ptr(),
+                    chunk.len(),
+                    0,
+                )
+            };
+            if n <= 0 {
+                break;
+            }
+            collected.extend_from_slice(&chunk[..usize::try_from(n).unwrap()]);
+        }
+        collected
+    });
+
+    // Give the reader thread time to acquire `read_half` and block on `read()`.
+    std::thread::sleep(Duration::from_millis(60));
+
+    let req = format!(
+        "GET /hello HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+        srv_addr.port()
+    );
+    // SAFETY: Valid engine pointer and readable request byte slice.
+    let push_rc = unsafe {
+        c_abi::adshield_netext_push_tcp_client_bytes(
+            engine_ptr,
+            flow_id,
+            req.as_ptr(),
+            req.len(),
+        )
+    };
+    assert_eq!(push_rc, 0, "concurrent write while reader is parked must NOT deadlock");
+
+    let response_bytes = reader_thread.join().expect("reader thread completes cleanly");
+    let response_text = String::from_utf8_lossy(&response_bytes);
+    assert!(
+        response_text.contains("200 OK") && response_text.contains("hello-from-split-duplex"),
+        "expected full HTTP response through split duplex bridge, got: {response_text}"
+    );
+
+    // Verify clean client write half-close (FIN) succeeds without error.
+    // SAFETY: Valid engine pointer.
+    let fin_rc = unsafe { c_abi::adshield_netext_finish_tcp_client_write(engine_ptr, flow_id) };
+    assert_eq!(fin_rc, 0);
+
+    // SAFETY: Valid engine pointer.
+    unsafe { c_abi::adshield_netext_close_tcp_flow(engine_ptr, flow_id) };
+    let _ = srv_thread.join();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn snapshot_reload_and_reboot_update_live_dns_resolver_and_filter_pipeline() {
+    use std::sync::atomic::AtomicBool;
+
+    let tmp = std::env::temp_dir().join(format!("adshield-snap-live-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let container_dir = tmp.join("container");
+    let stage_file = tmp.join("rules.stage.bin");
+
+    let mut sb = SnapshotBuilder::new(21);
+    sb.add_rules_text(
+        r#"
+||snap-dns-blocked.example.test^
+0.0.0.0 snap-hosts-blocked.example.test
+198.51.100.0/24$network
+||snap-http.example.test/ad.js$redirect=noopjs
+||snap-http.example.test^$removeparam=fbclid
+snap-http.example.test##.snap-ad-banner
+"#,
+        false,
+    );
+    let snap_bytes = sb.build_bytes();
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::write(&stage_file, &snap_bytes).unwrap();
+
+    let engine = NetExtEngine::boot(&container_dir).expect("boot");
+    let mut cfg = ServiceConfig {
+        protection_enabled: true,
+        ..ServiceConfig::default()
+    };
+    cfg.https.enabled = true;
+    engine
+        .apply_config(cfg, &HostNetworkContext::default())
+        .expect("apply_config");
+
+    // Hot-reload snapshot via C-ABI and prove live DnsResolver + FilterPipeline + FlowGate ALL update!
+    let stage_c = CString::new(stage_file.to_str().unwrap()).unwrap();
+    // SAFETY: Valid engine reference and NUL-terminated path CString.
+    let rc = unsafe { c_abi::adshield_netext_reload_snapshot(&engine, stage_c.as_ptr()) };
+    assert_eq!(rc, 0);
+
+    let verify_live_engines = |eng: &NetExtEngine| {
+        // 1. Live DnsResolver blocks both domain-anchor and hosts rules from the snapshot!
+        let q_dns = build_query_packet(0x4141, "sub.snap-dns-blocked.example.test", DnsRecordType::A).unwrap();
+        let ans_dns = eng.resolve_dns_wire_sync(&q_dns).expect("resolve blocked dns");
+        let parsed = parse_message(&ans_dns).unwrap();
+        assert_eq!(parsed.header.id, 0x4141);
+        assert_eq!(parsed.header.ancount, 1, "snapshot DNS rule must synthesize blocked answer");
+
+        let q_hosts = build_query_packet(0x4242, "snap-hosts-blocked.example.test", DnsRecordType::A).unwrap();
+        let ans_hosts = eng.resolve_dns_wire_sync(&q_hosts).expect("resolve hosts blocked");
+        assert_eq!(parse_message(&ans_hosts).unwrap().header.ancount, 1);
+
+        // 2. Live FilterPipeline runs `$redirect=noopjs` from the reloaded snapshot!
+        let exempt = Arc::new(AtomicBool::new(false));
+        let mut uri: http::Uri = "/ad.js".parse().unwrap();
+        let mut headers = http::HeaderMap::new();
+        let action = eng.pipeline_ctx().filters.process_request(
+            "https",
+            "snap-http.example.test",
+            &http::Method::GET,
+            &mut uri,
+            &mut headers,
+            &[],
+            Some("com.apple.Safari"),
+            &exempt,
+        );
+        match action {
+            adshield_proxy::RequestFilterAction::Respond { response, redirected, .. } => {
+                assert!(redirected);
+                assert_eq!(response.body, b"(function(){})();");
+            }
+            adshield_proxy::RequestFilterAction::Continue { .. } => {
+                panic!("expected $redirect=noopjs from snapshot-rebuilt FilterPipeline");
+            }
+        }
+
+        // 3. Live FilterPipeline strips `$removeparam=fbclid` AND injects `##.snap-ad-banner` CSS!
+        let mut page_uri: http::Uri = "/article?id=9&fbclid=trackme".parse().unwrap();
+        let mut req_headers = http::HeaderMap::new();
+        let page_action = eng.pipeline_ctx().filters.process_request(
+            "https",
+            "snap-http.example.test",
+            &http::Method::GET,
+            &mut page_uri,
+            &mut req_headers,
+            &[],
+            Some("com.apple.Safari"),
+            &exempt,
+        );
+        assert_eq!(page_uri.to_string(), "/article?id=9");
+        let adshield_proxy::RequestFilterAction::Continue { state } = page_action else {
+            panic!("expected Continue for HTML page");
+        };
+        let mut resp_headers = http::HeaderMap::new();
+        resp_headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("text/html"));
+        let filtered = eng.pipeline_ctx().filters.process_response(
+            &state,
+            &mut resp_headers,
+            b"<html><head></head><body><div class=\"snap-ad-banner\">ad</div></body></html>".to_vec(),
+        );
+        let html = String::from_utf8(filtered.body).unwrap();
+        assert!(
+            html.contains(".snap-ad-banner{display:none!important}"),
+            "expected cosmetic CSS from snapshot-rebuilt FilterPipeline: {html}"
+        );
+    };
+
+    verify_live_engines(&engine);
+    drop(engine);
+
+    // 4. Reboot fresh NetExtEngine from container_dir ONLY (Ch 17.10) — live DnsResolver &
+    // FilterPipeline MUST also rebuild cleanly on boot!
+    let rebooted = NetExtEngine::boot(&container_dir).expect("reboot");
+    assert_eq!(rebooted.flow_gate().active_snapshot_generation(), 21);
+    verify_live_engines(&rebooted);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn apply_config_switches_live_dns_upstream_away_from_cloudflare() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Start an offline loopback UDP DNS responder answering A queries with 198.51.100.42.
+    let udp_srv = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind loopback udp dns");
+    let srv_addr = udp_srv.local_addr().unwrap();
+    udp_srv
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let hit_count = Arc::new(AtomicUsize::new(0));
+    let hit_count_srv = Arc::clone(&hit_count);
+
+    let srv_thread = std::thread::spawn(move || {
+        let mut buf = [0u8; 512];
+        if let Ok((n, peer)) = udp_srv.recv_from(&mut buf) {
+            hit_count_srv.fetch_add(1, Ordering::SeqCst);
+            let mut resp = buf[..n].to_vec();
+            if resp.len() >= 12 {
+                resp[2] = 0x81; // QR=1, RD=1
+                resp[3] = 0x80; // RA=1, NOERROR
+                resp[6] = 0x00;
+                resp[7] = 0x01; // ANCOUNT=1
+                // Answer: pointer to QNAME (0xC00C), TYPE A (1), CLASS IN (1), TTL 60, RDLEN 4, IP 198.51.100.42
+                resp.extend_from_slice(&[
+                    0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x04, 198,
+                    51, 100, 42,
+                ]);
+                let _ = udp_srv.send_to(&resp, peer);
+            }
+        }
+    });
+
+    let tmp = std::env::temp_dir().join(format!("adshield-upstream-switch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let engine = NetExtEngine::boot(&tmp).expect("boot");
+
+    let mut cfg = ServiceConfig {
+        protection_enabled: true,
+        ..ServiceConfig::default()
+    };
+    cfg.dns.upstreams = vec![format!("udp://127.0.0.1:{}", srv_addr.port())];
+    cfg.dns.fallback_upstreams.clear();
+    cfg.dns.fallback_on_upstream_failure = false;
+
+    engine
+        .apply_config(cfg.clone(), &HostNetworkContext::default())
+        .expect("apply_config loopback udp upstream");
+
+    let label = engine.pipeline_ctx().resolver.config().upstream_label;
+    assert!(
+        label.contains(&srv_addr.port().to_string()) && !label.contains("Cloudflare"),
+        "upstream must switch away from Cloudflare DoH, got: {label}"
+    );
+
+    let q = build_query_packet(0x55AA, "custom-upstream.example.test", DnsRecordType::A).unwrap();
+    let reply = engine
+        .resolve_dns_wire_sync(&q)
+        .expect("resolve against switched loopback UDP upstream");
+    assert_eq!(hit_count.load(Ordering::SeqCst), 1);
+    assert!(reply.ends_with(&[198, 51, 100, 42]));
+
+    // Also verify preset ID switching (e.g. `quad9-doh`).
+    cfg.dns.upstreams = vec!["quad9-doh".to_owned()];
+    engine
+        .apply_config(cfg, &HostNetworkContext::default())
+        .expect("apply_config quad9-doh");
+    assert_eq!(
+        engine.pipeline_ctx().resolver.config().upstream_label,
+        "Quad9 Security DoH"
+    );
+
+    let _ = srv_thread.join();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn scoped_ipv6_and_domain_endpoints_evaluate_properly_in_tcp_and_udp_c_abi() {
+    use adshield_netext_ffi::{FlowTarget, parse_endpoint_target};
+
+    assert_eq!(
+        parse_endpoint_target("fe80::1%en0"),
+        Some(FlowTarget::Ip("fe80::1".parse().unwrap()))
+    );
+    assert_eq!(
+        parse_endpoint_target("[fe80::1%en0]"),
+        Some(FlowTarget::Ip("fe80::1".parse().unwrap()))
+    );
+    assert_eq!(
+        parse_endpoint_target("::%lo0"),
+        Some(FlowTarget::Ip(IpAddr::V6(Ipv6Addr::UNSPECIFIED)))
+    );
+    assert_eq!(
+        parse_endpoint_target("Tracker.Example.Test."),
+        Some(FlowTarget::Domain("tracker.example.test".to_owned()))
+    );
+
+    let tmp = std::env::temp_dir().join(format!("adshield-endpoints-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let container_dir = tmp.join("container");
+    let stage_file = tmp.join("rules.stage.bin");
+
+    let mut sb = SnapshotBuilder::new(33);
+    sb.add_rules_text(
+        "||blocked-dom.example.test^\n2001:db8:cafe::/48$network\n",
+        false,
+    );
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::write(&stage_file, sb.build_bytes()).unwrap();
+
+    let engine = NetExtEngine::boot(&container_dir).expect("boot");
+    let mut cfg = ServiceConfig {
+        protection_enabled: true,
+        ..ServiceConfig::default()
+    };
+    cfg.apps.filtered_apps.push(FilteredAppEntry {
+        bundle_id: "com.apple.Safari".to_owned(),
+        display_name: "Safari".to_owned(),
+        enabled: true,
+        path_globs: Vec::new(),
+    });
+    engine
+        .apply_config(cfg, &HostNetworkContext::default())
+        .expect("apply_config");
+    engine
+        .reload_staged_snapshot(&stage_file)
+        .expect("reload_staged_snapshot");
+
+    let safari = CString::new("com.apple.Safari").unwrap();
+    let scoped_dns = CString::new("fe80::1%en0").unwrap();
+    let scoped_null = CString::new("::%lo0").unwrap();
+    let scoped_blocked_v6 = CString::new("2001:db8:cafe::9%en0").unwrap();
+    let blocked_dom = CString::new("sub.blocked-dom.example.test").unwrap();
+    let clean_dom = CString::new("clean.example.test").unwrap();
+    let excluded_dom = CString::new("gateway.icloud.com").unwrap();
+
+    // SAFETY: Passing valid engine reference and NUL-terminated CStrings.
+    unsafe {
+        // Scoped IPv6 DNS server MUST hit Gate 1 DNS interception instead of silently bypassing!
+        assert_eq!(
+            c_abi::adshield_netext_evaluate_tcp_flow(
+                &engine,
+                scoped_dns.as_ptr(),
+                53,
+                safari.as_ptr(),
+                std::ptr::null(),
+                100
+            ),
+            FlowGateDecision::InterceptDnsInProcess as i32
+        );
+        let mut out_id: u64 = 0;
+        assert_eq!(
+            c_abi::adshield_netext_route_udp_datagram(
+                &engine,
+                scoped_dns.as_ptr(),
+                53,
+                [0u8; 16].as_ptr(),
+                16,
+                safari.as_ptr(),
+                std::ptr::null(),
+                &mut out_id
+            ),
+            c_abi::ADSHIELD_UDP_DISPATCH_DNS
+        );
+
+        // Scoped unspecified IPv6 `::%lo0` MUST hit Gate 0 Null-IP reset/drop!
+        assert_eq!(
+            c_abi::adshield_netext_evaluate_tcp_flow(
+                &engine,
+                scoped_null.as_ptr(),
+                443,
+                safari.as_ptr(),
+                std::ptr::null(),
+                100
+            ),
+            FlowGateDecision::NullIpReset as i32
+        );
+
+        // Scoped IPv6 matching `$network` CIDR MUST block & reset!
+        assert_eq!(
+            c_abi::adshield_netext_evaluate_tcp_flow(
+                &engine,
+                scoped_blocked_v6.as_ptr(),
+                443,
+                safari.as_ptr(),
+                std::ptr::null(),
+                100
+            ),
+            FlowGateDecision::BlockAndReset as i32
+        );
+
+        // Domain endpoints from URLSession / Network.framework MUST evaluate against snapshot rules!
+        assert_eq!(
+            c_abi::adshield_netext_evaluate_tcp_flow(
+                &engine,
+                blocked_dom.as_ptr(),
+                443,
+                safari.as_ptr(),
+                std::ptr::null(),
+                100
+            ),
+            FlowGateDecision::BlockAndReset as i32
+        );
+        assert_eq!(
+            c_abi::adshield_netext_route_udp_datagram(
+                &engine,
+                blocked_dom.as_ptr(),
+                443,
+                [0u8; 16].as_ptr(),
+                16,
+                safari.as_ptr(),
+                std::ptr::null(),
+                &mut out_id
+            ),
+            c_abi::ADSHIELD_UDP_DROP
+        );
+
+        // Clean domain from allowlisted app routes to proxy pipeline (NOT bypassed!).
+        assert_eq!(
+            c_abi::adshield_netext_evaluate_tcp_flow(
+                &engine,
+                clean_dom.as_ptr(),
+                443,
+                safari.as_ptr(),
+                std::ptr::null(),
+                100
+            ),
+            FlowGateDecision::InterceptProxyPipeline as i32
+        );
+
+        // Excluded NE domain (`icloud.com`) cleanly bypasses.
+        assert_eq!(
+            c_abi::adshield_netext_evaluate_tcp_flow(
+                &engine,
+                excluded_dom.as_ptr(),
+                443,
+                safari.as_ptr(),
+                std::ptr::null(),
+                100
+            ),
+            FlowGateDecision::BypassNative as i32
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn c_abi_install_intermediate_ca_and_udp_quic_replay_preserve_buffered_datagrams() {
+    let tmp = std::env::temp_dir().join(format!("adshield-ca-quic-cabi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let engine = NetExtEngine::boot(&tmp).expect("boot");
+
+    // 1. Install ephemeral Intermediate CA via C-ABI and confirm TLS MITM becomes ready.
+    assert!(!engine.pipeline_ctx().tls.is_mitm_ready());
+    let root = RootCaMaterial::generate_local_personal_ca().unwrap();
+    let inter = root
+        .mint_intermediate_ca(Duration::from_secs(3600))
+        .unwrap();
+    let inter_der = inter.cert_der().to_vec();
+    let root_der = root.cert_der().to_vec();
+    let key_der = inter.key_pkcs8_der_zeroizing();
+
+    // SAFETY: Passing valid engine reference and valid byte slice pointers.
+    let ca_rc = unsafe {
+        c_abi::adshield_netext_install_intermediate_ca(
+            &engine,
+            inter_der.as_ptr(),
+            inter_der.len(),
+            root_der.as_ptr(),
+            root_der.len(),
+            key_der.as_ptr(),
+            key_der.len(),
+            3600,
+        )
+    };
+    assert_eq!(ca_rc, 0);
+    assert!(engine.pipeline_ctx().tls.is_mitm_ready());
+
+    // 2. Capture a real QUIC Initial datagram from `quinn` on loopback and verify
+    // `adshield_netext_route_udp_datagram` preserves it in `PASSTHROUGH_REPLAY` instead of dropping it!
+    let mut cfg = ServiceConfig {
+        protection_enabled: true,
+        ..ServiceConfig::default()
+    };
+    cfg.https.enabled = false;
+    cfg.https.filter_http3 = false;
+    cfg.apps.filtered_apps.push(FilteredAppEntry {
+        bundle_id: "com.apple.Safari".to_owned(),
+        display_name: "Safari".to_owned(),
+        enabled: true,
+        path_globs: Vec::new(),
+    });
+    engine
+        .apply_config(cfg, &HostNetworkContext::default())
+        .expect("apply_config");
+
+    // Capture a genuine QUIC Initial packet generated by `quinn` targeting a blackhole UDP socket.
+    let quic_initial_pkt: Vec<u8> = {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let sink = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let sink_addr = sink.local_addr().unwrap();
+            let mut client_tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(root.to_root_cert_store().unwrap())
+            .with_no_client_auth();
+            client_tls.alpn_protocols = vec![b"h3".to_vec()];
+            let mut ep = Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+            ep.set_default_client_config(quinn::ClientConfig::new(Arc::new(
+                QuicClientConfig::try_from(client_tls).unwrap(),
+            )));
+            let _connecting = ep.connect(sink_addr, "quic-replay.example.test").unwrap();
+            let mut buf = [0u8; 2048];
+            let (n, _) = tokio::time::timeout(Duration::from_secs(2), sink.recv_from(&mut buf))
+                .await
+                .expect("receive quic initial")
+                .unwrap();
+            buf[..n].to_vec()
+        })
+    };
+
+    let dst_c = CString::new("93.184.216.34").unwrap();
+    let safari_c = CString::new("com.apple.Safari").unwrap();
+    let mut replay_id: u64 = 0;
+
+    // SAFETY: Valid engine reference, NUL-terminated strings, and readable QUIC Initial slice.
+    let action = unsafe {
+        c_abi::adshield_netext_route_udp_datagram(
+            &engine,
+            dst_c.as_ptr(),
+            443,
+            quic_initial_pkt.as_ptr(),
+            quic_initial_pkt.len(),
+            safari_c.as_ptr(),
+            std::ptr::null(),
+            &mut replay_id,
+        )
+    };
+    assert_eq!(
+        action,
+        c_abi::ADSHIELD_UDP_PASSTHROUGH_REPLAY,
+        "completed QUIC Initial with H3 MITM off must return PASSTHROUGH_REPLAY"
+    );
+    assert!(replay_id > 0);
+
+    let mut out_buf = [0u8; 4096];
+    // SAFETY: Valid engine reference and writable buffer.
+    let popped_len = unsafe {
+        c_abi::adshield_netext_pop_udp_replay_datagram(
+            &engine,
+            replay_id,
+            out_buf.as_mut_ptr(),
+            out_buf.len(),
+        )
+    };
+    assert_eq!(popped_len as usize, quic_initial_pkt.len());
+    assert_eq!(&out_buf[..quic_initial_pkt.len()], quic_initial_pkt.as_slice());
+
+    // Queue must now report EOF (0) and auto-free.
+    // SAFETY: Valid engine reference and writable buffer.
+    let drained_len = unsafe {
+        c_abi::adshield_netext_pop_udp_replay_datagram(
+            &engine,
+            replay_id,
+            out_buf.as_mut_ptr(),
+            out_buf.len(),
+        )
+    };
+    assert_eq!(drained_len, c_abi::ADSHIELD_IO_EOF);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn ipv6_h3_mitm_upstream_bind_selects_matching_family_and_connects_over_ipv6_loopback() {
+    use adshield_netext_ffi::upstream_quic_bind_addr;
+
+    assert_eq!(
+        upstream_quic_bind_addr(SocketAddr::from(([93, 184, 216, 34], 443))),
+        SocketAddr::from(([0, 0, 0, 0], 0))
+    );
+    assert_eq!(
+        upstream_quic_bind_addr(SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 443)),
+        SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0)
+    );
+
+    // Start a real IPv6 `[::1]:0` origin HTTP/3 server to prove IPv6 upstream bind succeeds!
+    let origin_root = RootCaMaterial::generate_local_personal_ca().unwrap();
+    let origin_inter = origin_root
+        .mint_intermediate_ca(Duration::from_secs(3600))
+        .unwrap();
+    let origin_leaf = origin_inter
+        .mint_leaf("h3-v6.example.test", &[], 30)
+        .unwrap();
+
+    let mut origin_tls = ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_cert_resolver(Arc::new(TestResolver(origin_leaf.certified_key)));
+    origin_tls.alpn_protocols = vec![b"h3".to_vec()];
+    let origin_quic = QuicServerConfig::try_from(origin_tls).unwrap();
+
+    let Ok(origin_ep) = Endpoint::server(
+        quinn::ServerConfig::with_crypto(Arc::new(origin_quic)),
+        SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 0),
+    ) else {
+        // Host without IPv6 loopback configured (unit assertions above already verified bind addr).
+        return;
+    };
+    let origin_addr = origin_ep.local_addr().unwrap();
+    assert!(origin_addr.is_ipv6());
+
+    let origin_task = tokio::spawn(async move {
+        if let Some(incoming) = origin_ep.accept().await
+            && let Ok(conn) = incoming.await
+            && let Ok(mut h3_srv) =
+                h3::server::Connection::new(h3_quinn::Connection::new(conn)).await
+        {
+            while let Ok(Some(req_res)) = h3_srv.accept().await {
+                if let Ok((_req, mut stream)) = req_res.resolve_request().await {
+                    let resp = Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "text/plain")
+                        .body(())
+                        .unwrap();
+                    if stream.send_response(resp).await.is_ok() {
+                        let _ = stream.send_data(Bytes::from_static(b"ipv6-h3-ok")).await;
+                        let _ = stream.finish().await;
+                    }
+                }
+            }
+        }
+    });
+
+    let local_root = RootCaMaterial::generate_local_personal_ca().unwrap();
+    let local_inter = local_root
+        .mint_intermediate_ca(Duration::from_secs(3600))
+        .unwrap();
+    let tls_engine = Arc::new(TlsMitmEngine::new());
+    tls_engine.set_upstream_root_store(origin_root.to_root_cert_store().unwrap());
+    tls_engine.install_intermediate_ca(local_inter);
+
+    let resolver = Arc::new(DnsResolver::with_default_upstream(
+        Arc::new(FilterEngineBuilder::new().build().unwrap()),
+        ResolverConfig::default(),
+    ));
+    let mut svc_cfg = ServiceConfig {
+        protection_enabled: true,
+        ..ServiceConfig::default()
+    };
+    svc_cfg.https.enabled = true;
+    svc_cfg.https.filter_http3 = true;
+    svc_cfg.https.ocsp_check_enabled = false;
+    let filters = Arc::new(FilterPipeline::new(svc_cfg, Arc::new(HttpRuleIndex::empty())));
+
+    let relay_udp = Arc::new(
+        tokio::net::UdpSocket::bind(SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 0))
+            .await
+            .unwrap(),
+    );
+    let relay_addr = relay_udp.local_addr().unwrap();
+    let (chan_sock, peer_handle) = ChannelUdpSocket::pair(relay_addr);
+    let (writer, mut reader) = peer_handle.split();
+
+    let mitm_task = tokio::spawn(run_h3_mitm_session(
+        "h3-v6.example.test",
+        origin_addr,
+        chan_sock,
+        Arc::clone(&tls_engine),
+        Arc::clone(&resolver),
+        Arc::clone(&filters),
+        None,
+    ));
+
+    let relay_pump = Arc::clone(&relay_udp);
+    let pump_task = tokio::spawn(async move {
+        let mut buf = [0u8; 2048];
+        loop {
+            tokio::select! {
+                recv_res = relay_pump.recv_from(&mut buf) => {
+                    let Ok((n, src)) = recv_res else { break; };
+                    writer.push_from_client(src, buf[..n].to_vec());
+                }
+                out_opt = reader.recv_for_client() => {
+                    let Some((dst, pkt)) = out_opt else { break; };
+                    let _ = relay_pump.send_to(&pkt, dst).await;
+                }
+            }
+        }
+    });
+
+    let mut client_tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(local_root.to_root_cert_store().unwrap())
+    .with_no_client_auth();
+    client_tls.alpn_protocols = vec![b"h3".to_vec()];
+    let mut client_ep =
+        Endpoint::client(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0)).unwrap();
+    client_ep.set_default_client_config(quinn::ClientConfig::new(Arc::new(
+        QuicClientConfig::try_from(client_tls).unwrap(),
+    )));
+
+    let client_conn = client_ep
+        .connect(relay_addr, "h3-v6.example.test")
+        .unwrap()
+        .await
+        .expect("IPv6 HTTP/3 MITM connection succeeds");
+    let (mut driver, mut send_req) = h3::client::new(h3_quinn::Connection::new(client_conn))
+        .await
+        .unwrap();
+    let driver_task = tokio::spawn(async move {
+        let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
+    });
+
+    let mut s = send_req
+        .send_request(
+            Request::builder()
+                .uri("https://h3-v6.example.test/")
+                .body(())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    s.finish().await.unwrap();
+    let r = s.recv_response().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let mut body = Vec::new();
+    while let Some(mut c) = s.recv_data().await.unwrap() {
+        body.extend_from_slice(&c.copy_to_bytes(c.remaining()));
+    }
+    assert_eq!(body, b"ipv6-h3-ok");
+
+    driver_task.abort();
+    pump_task.abort();
+    mitm_task.abort();
+    origin_task.abort();
+}
+
+#[test]
+fn c_abi_udp_route_spawns_live_h3_mitm_session_and_returns_server_quic_datagrams() {
+    let tmp = std::env::temp_dir().join(format!("adshield-cabi-h3-live-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let engine = NetExtEngine::boot(&tmp).expect("boot");
+
+    let origin_root = RootCaMaterial::generate_local_personal_ca().unwrap();
+    let origin_inter = origin_root
+        .mint_intermediate_ca(Duration::from_secs(3600))
+        .unwrap();
+    let origin_leaf = origin_inter
+        .mint_leaf("cabi-h3.example.test", &[], 30)
+        .unwrap();
+
+    // Start loopback HTTP/3 origin server on a dedicated background Tokio runtime.
+    let (addr_tx, addr_rx) = std::sync::mpsc::channel();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let srv_handle = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let mut origin_tls = ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(TestResolver(origin_leaf.certified_key)));
+            origin_tls.alpn_protocols = vec![b"h3".to_vec()];
+            let origin_quic = QuicServerConfig::try_from(origin_tls).unwrap();
+            let origin_ep = Endpoint::server(
+                quinn::ServerConfig::with_crypto(Arc::new(origin_quic)),
+                SocketAddr::from(([127, 0, 0, 1], 0)),
+            )
+            .unwrap();
+            let local_addr = origin_ep.local_addr().unwrap();
+            addr_tx.send(local_addr).unwrap();
+            let accept_task = tokio::spawn(async move {
+                if let Some(incoming) = origin_ep.accept().await
+                    && let Ok(conn) = incoming.await
+                    && let Ok(mut h3_srv) =
+                        h3::server::Connection::<_, Bytes>::new(h3_quinn::Connection::new(conn))
+                            .await
+                {
+                    let _ = h3_srv.accept().await;
+                }
+            });
+            let _ = tokio::time::timeout(Duration::from_secs(5), stop_rx).await;
+            accept_task.abort();
+        });
+    });
+    let origin_addr = addr_rx.recv().unwrap();
+
+    // Trust origin root CA and install local ephemeral Intermediate CA via C-ABI.
+    let local_root = RootCaMaterial::generate_local_personal_ca().unwrap();
+    let local_inter = local_root
+        .mint_intermediate_ca(Duration::from_secs(3600))
+        .unwrap();
+    engine
+        .pipeline_ctx()
+        .tls
+        .set_upstream_root_store(origin_root.to_root_cert_store().unwrap());
+    let inter_der = local_inter.cert_der().to_vec();
+    let root_der = local_root.cert_der().to_vec();
+    let key_der = local_inter.key_pkcs8_der_zeroizing();
+    // SAFETY: Valid pointers and lengths.
+    let ca_install_rc = unsafe {
+        c_abi::adshield_netext_install_intermediate_ca(
+            &engine,
+            inter_der.as_ptr(),
+            inter_der.len(),
+            root_der.as_ptr(),
+            root_der.len(),
+            key_der.as_ptr(),
+            key_der.len(),
+            3600,
+        )
+    };
+    assert_eq!(ca_install_rc, 0);
+
+    let mut cfg = ServiceConfig {
+        protection_enabled: true,
+        ..ServiceConfig::default()
+    };
+    cfg.https.enabled = true;
+    cfg.https.filter_http3 = true;
+    cfg.https.ocsp_check_enabled = false;
+    cfg.network.force_udp = true;
+    cfg.apps.filtered_apps.push(FilteredAppEntry {
+        bundle_id: "com.apple.Safari".to_owned(),
+        display_name: "Safari".to_owned(),
+        enabled: true,
+        path_globs: Vec::new(),
+    });
+    engine
+        .apply_config(cfg, &HostNetworkContext::default())
+        .expect("apply_config");
+
+    // Capture a genuine client QUIC Initial targeting `cabi-h3.example.test`.
+    let client_initial_pkt: Vec<u8> = {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let sink = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let sink_addr = sink.local_addr().unwrap();
+            let mut client_tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(local_root.to_root_cert_store().unwrap())
+            .with_no_client_auth();
+            client_tls.alpn_protocols = vec![b"h3".to_vec()];
+            let mut ep = Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+            ep.set_default_client_config(quinn::ClientConfig::new(Arc::new(
+                QuicClientConfig::try_from(client_tls).unwrap(),
+            )));
+            let _connecting = ep.connect(sink_addr, "cabi-h3.example.test").unwrap();
+            let mut buf = [0u8; 2048];
+            let (n, _) = tokio::time::timeout(Duration::from_secs(2), sink.recv_from(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+            buf[..n].to_vec()
+        })
+    };
+
+    let host_c = CString::new("127.0.0.1").unwrap();
+    let safari_c = CString::new("com.apple.Safari").unwrap();
+    let mut session_id: u64 = 0;
+    // SAFETY: Valid engine reference, CStrings, and readable QUIC Initial buffer.
+    let action = unsafe {
+        c_abi::adshield_netext_route_udp_datagram(
+            &engine,
+            host_c.as_ptr(),
+            origin_addr.port(),
+            client_initial_pkt.as_ptr(),
+            client_initial_pkt.len(),
+            safari_c.as_ptr(),
+            std::ptr::null(),
+            &mut session_id,
+        )
+    };
+    assert_eq!(action, c_abi::ADSHIELD_UDP_MITM_HTTP3);
+    assert!(session_id > 0);
+
+    // Read the server QUIC handshake datagram generated by `quinn` over the C-ABI!
+    let mut server_pkt = [0u8; 4096];
+    // SAFETY: Valid engine reference and writable buffer.
+    let n = unsafe {
+        c_abi::adshield_netext_read_h3_server_datagram(
+            &engine,
+            session_id,
+            server_pkt.as_mut_ptr(),
+            server_pkt.len(),
+            3000,
+        )
+    };
+    assert!(
+        n > 0,
+        "expected live server QUIC response datagram from H3 MITM session, got rc={n}"
+    );
+
+    // Subsequent client datagram push succeeds, and close unblocks cleanly.
+    // SAFETY: Valid engine reference and byte slice.
+    let push_h3_rc = unsafe {
+        c_abi::adshield_netext_push_h3_client_datagram(
+            &engine,
+            session_id,
+            client_initial_pkt.as_ptr(),
+            client_initial_pkt.len(),
+        )
+    };
+    assert_eq!(push_h3_rc, 0);
+    // SAFETY: Valid engine reference.
+    unsafe { c_abi::adshield_netext_close_h3_session(&engine, session_id) };
+
+    let _ = stop_tx.send(());
+    let _ = srv_handle.join();
+    let _ = std::fs::remove_dir_all(&tmp);
+}

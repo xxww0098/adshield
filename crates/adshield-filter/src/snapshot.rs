@@ -20,8 +20,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use thiserror::Error;
 
 use crate::{
+    engine::{FilterEngine, FilterEngineBuilder},
+    error::FilterError,
     full_rule::{ExtendedCosmeticKind, FullParseResult, parse_full_rule_line},
-    rule::{MatcherPattern, ParseLineResult, RuleKind, normalize_domain, parse_rule_line},
+    rule::{
+        MatcherPattern, ParseLineResult, RuleFormat, RuleKind, normalize_domain, parse_rule_line,
+    },
 };
 
 /// 8-byte snapshot file magic.
@@ -53,10 +57,16 @@ const DOMAIN_FLAG_ALLOW: u16 = 1 << 0;
 const DOMAIN_FLAG_IMPORTANT: u16 = 1 << 1;
 const DOMAIN_FLAG_EXACT: u16 = 1 << 2;
 const DOMAIN_FLAG_USER: u16 = 1 << 3;
+const DOMAIN_FLAG_HOSTS: u16 = 1 << 4;
 
 const NET_FLAG_ALLOW: u8 = 1 << 0;
 const NET_FLAG_IMPORTANT: u8 = 1 << 1;
 const NET_FLAG_HAS_PORT: u8 = 1 << 2;
+const NET_FLAG_HAS_APP: u8 = 1 << 3;
+
+const SNAPSHOT_FLAG_HAS_EXTRA_RULES: u32 = 1 << 0;
+const EXTRA_RULES_FOOTER_MAGIC: &[u8; 4] = b"XTR1";
+const EXTRA_RULES_FOOTER_LEN: usize = 12;
 
 const HTTP_FLAG_ALLOW: u16 = 1 << 0;
 const HTTP_FLAG_IMPORTANT: u16 = 1 << 1;
@@ -126,6 +136,8 @@ pub struct SnapshotBuilder {
     net4: Vec<(Ipv4Addr, u8, Option<u16>, u8)>,
     net6: Vec<(Ipv6Addr, u8, Option<u16>, u8)>,
     http_rules: Vec<StagedHttpSnapRule>,
+    extra_rules: Vec<(String, bool)>,
+    extra_dns_only_count: u64,
     cosmetic_count: u64,
 }
 
@@ -151,11 +163,27 @@ impl SnapshotBuilder {
     /// Parses and ingests a raw rule text payload (subscription or user custom rules).
     pub fn add_rules_text(&mut self, rules_text: &str, is_user: bool) {
         for line in rules_text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
             // 1. Fast DNS/domain path using the battle-tested slim parser.
-            match parse_rule_line(line) {
+            match parse_rule_line(trimmed) {
                 ParseLineResult::DnsRules(dns_rules) => {
+                    let mut pushed_raw_extra = false;
                     for rule in dns_rules {
-                        if rule.modifiers.badfilter {
+                        let has_complex_dns_mods = rule.modifiers.badfilter
+                            || !rule.modifiers.dnstypes.is_empty()
+                            || !rule.modifiers.excluded_dnstypes.is_empty()
+                            || !rule.modifiers.denyallow.is_empty();
+                        if has_complex_dns_mods {
+                            if !pushed_raw_extra {
+                                self.extra_rules.push((trimmed.to_owned(), is_user));
+                                pushed_raw_extra = true;
+                            }
+                            if !rule.modifiers.badfilter {
+                                self.extra_dns_only_count += 1;
+                            }
                             continue;
                         }
                         let mut flags: u16 = 0;
@@ -168,6 +196,9 @@ impl SnapshotBuilder {
                         if is_user {
                             flags |= DOMAIN_FLAG_USER;
                         }
+                        if rule.format == RuleFormat::Hosts {
+                            flags |= DOMAIN_FLAG_HOSTS;
+                        }
                         match rule.pattern {
                             MatcherPattern::ExactDomain(d) => {
                                 flags |= DOMAIN_FLAG_EXACT;
@@ -179,6 +210,10 @@ impl SnapshotBuilder {
                             MatcherPattern::Wildcard(pat)
                             | MatcherPattern::Keyword(pat)
                             | MatcherPattern::SuffixWildcard(pat) => {
+                                if !pushed_raw_extra {
+                                    self.extra_rules.push((trimmed.to_owned(), is_user));
+                                    pushed_raw_extra = true;
+                                }
                                 self.push_http_pattern(
                                     pat,
                                     false,
@@ -190,6 +225,10 @@ impl SnapshotBuilder {
                                 );
                             }
                             MatcherPattern::Regex(pat) => {
+                                if !pushed_raw_extra {
+                                    self.extra_rules.push((trimmed.to_owned(), is_user));
+                                    pushed_raw_extra = true;
+                                }
                                 self.push_http_pattern(
                                     format!("/{pat}/"),
                                     true,
@@ -211,7 +250,7 @@ impl SnapshotBuilder {
             }
 
             // 2. Full HTTP / `$network` / extended cosmetic / scriptlet path.
-            match parse_full_rule_line(line) {
+            match parse_full_rule_line(trimmed) {
                 FullParseResult::Comment | FullParseResult::Skipped => {}
                 FullParseResult::NetworkIp(net_rule) => {
                     let mut flags: u8 = 0;
@@ -223,6 +262,10 @@ impl SnapshotBuilder {
                     }
                     if net_rule.port.is_some() {
                         flags |= NET_FLAG_HAS_PORT;
+                    }
+                    if !net_rule.apps.is_empty() || !net_rule.excluded_apps.is_empty() {
+                        flags |= NET_FLAG_HAS_APP;
+                        self.extra_rules.push((trimmed.to_owned(), is_user));
                     }
                     match net_rule.cidr {
                         IpNet::V4(v4) => {
@@ -236,6 +279,9 @@ impl SnapshotBuilder {
                     }
                 }
                 FullParseResult::HttpUrl(http) => {
+                    // Preserve the exact full HTTP rule line (including `$redirect`, `$removeparam`,
+                    // `$csp`, `$replace`, `$domain`, `$app`, `$badfilter`, `$stealth`, etc.).
+                    self.extra_rules.push((trimmed.to_owned(), is_user));
                     if http.badfilter {
                         continue;
                     }
@@ -250,7 +296,7 @@ impl SnapshotBuilder {
                     );
                 }
                 FullParseResult::Cosmetic(c) => {
-                    // Counted in total rules; Phase 3 HTML/CSS injector indexes selectors via string pool.
+                    // Preserve cosmetic, extended CSS, CSS inject, HTML filter, and scriptlet rules verbatim.
                     let _ = matches!(
                         c.kind,
                         ExtendedCosmeticKind::StandardCss
@@ -259,6 +305,7 @@ impl SnapshotBuilder {
                             | ExtendedCosmeticKind::HtmlFilter
                             | ExtendedCosmeticKind::Scriptlet
                     );
+                    self.extra_rules.push((trimmed.to_owned(), is_user));
                     self.cosmetic_count += 1;
                 }
             }
@@ -453,14 +500,45 @@ impl SnapshotBuilder {
 
         payload.extend_from_slice(&string_pool);
 
+        // Optional trailing raw extra-rules section preserving full HTTP modifiers, cosmetics,
+        // scriptlets, HTML filters, `$app=` network rules, and complex DNS modifiers.
+        let mut header_flags: u32 = 0;
+        let mut seen_extra: FxHashSet<(String, bool)> = FxHashSet::default();
+        let mut deduped_extra: Vec<(String, bool)> = Vec::new();
+        for item in self.extra_rules {
+            if seen_extra.insert(item.clone()) {
+                deduped_extra.push(item);
+            }
+        }
+        if !deduped_extra.is_empty() {
+            header_flags |= SNAPSHOT_FLAG_HAS_EXTRA_RULES;
+            let extra_off = payload.len();
+            let extra_count = deduped_extra.len();
+            for (line, is_user) in &deduped_extra {
+                payload.push(u8::from(*is_user));
+                payload.extend_from_slice(
+                    &u32::try_from(line.len()).unwrap_or(u32::MAX).to_le_bytes(),
+                );
+                payload.extend_from_slice(line.as_bytes());
+            }
+            payload.extend_from_slice(
+                &u32::try_from(extra_off).unwrap_or(u32::MAX).to_le_bytes(),
+            );
+            payload.extend_from_slice(
+                &u32::try_from(extra_count).unwrap_or(u32::MAX).to_le_bytes(),
+            );
+            payload.extend_from_slice(EXTRA_RULES_FOOTER_MAGIC);
+        }
+
         let digest = blake3::hash(&payload);
         let total_rules = (domains_count + net4_count + net6_count + http_count) as u64
-            + self.cosmetic_count;
+            + self.cosmetic_count
+            + self.extra_dns_only_count;
 
         let mut out = Vec::with_capacity(SNAPSHOT_HEADER_LEN + payload.len());
         out.extend_from_slice(SNAPSHOT_MAGIC);
         out.extend_from_slice(&SNAPSHOT_FORMAT_VERSION.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&header_flags.to_le_bytes());
         out.extend_from_slice(&self.generation.to_le_bytes());
         out.extend_from_slice(&total_rules.to_le_bytes());
         out.extend_from_slice(&(payload.len() as u64).to_le_bytes());
@@ -551,6 +629,11 @@ pub struct RuleSnapshotView<'a> {
     tokens_count: usize,
     postings_off: usize,
     pool_off: usize,
+    pool_end: usize,
+    has_extra_rules: bool,
+    extra_off: usize,
+    extra_end: usize,
+    extra_count: usize,
 }
 
 impl<'a> RuleSnapshotView<'a> {
@@ -581,6 +664,7 @@ impl<'a> RuleSnapshotView<'a> {
         if version != SNAPSHOT_FORMAT_VERSION {
             return Err(SnapshotError::UnsupportedVersion(version));
         }
+        let header_flags = read_u32_le(bytes, 12);
         let generation = read_u64_le(bytes, 16);
         let total_rule_count = read_u64_le(bytes, 24);
         let payload_len = usize::try_from(read_u64_le(bytes, 32))
@@ -632,6 +716,44 @@ impl<'a> RuleSnapshotView<'a> {
             return Err(SnapshotError::CorruptLayout("invalid postings/pool offsets"));
         }
 
+        let has_extra_rules = (header_flags & SNAPSHOT_FLAG_HAS_EXTRA_RULES) != 0;
+        let (pool_end, extra_off, extra_end, extra_count) = if has_extra_rules {
+            if payload.len() < pool_off.saturating_add(EXTRA_RULES_FOOTER_LEN) {
+                return Err(SnapshotError::CorruptLayout("truncated extra rules footer"));
+            }
+            let footer_off = payload.len() - EXTRA_RULES_FOOTER_LEN;
+            if &payload[footer_off + 8..footer_off + 12] != EXTRA_RULES_FOOTER_MAGIC {
+                return Err(SnapshotError::CorruptLayout("invalid extra rules footer magic"));
+            }
+            let e_off = read_u32_le(payload, footer_off) as usize;
+            let e_count = read_u32_le(payload, footer_off + 4) as usize;
+            if e_off < pool_off || e_off > footer_off {
+                return Err(SnapshotError::CorruptLayout("extra rules offset out of bounds"));
+            }
+            // Validate every extra rule record boundary and UTF-8 integrity upfront.
+            let mut cursor = e_off;
+            for _ in 0..e_count {
+                if cursor.saturating_add(5) > footer_off {
+                    return Err(SnapshotError::CorruptLayout("truncated extra rule header"));
+                }
+                let line_len = read_u32_le(payload, cursor + 1) as usize;
+                let line_start = cursor + 5;
+                let line_end = line_start
+                    .checked_add(line_len)
+                    .ok_or(SnapshotError::CorruptLayout("extra rule length overflow"))?;
+                if line_end > footer_off {
+                    return Err(SnapshotError::CorruptLayout("extra rule body out of bounds"));
+                }
+                if std::str::from_utf8(&payload[line_start..line_end]).is_err() {
+                    return Err(SnapshotError::CorruptLayout("non-UTF-8 extra rule"));
+                }
+                cursor = line_end;
+            }
+            (e_off, e_off, footer_off, e_count)
+        } else {
+            (payload.len(), payload.len(), payload.len(), 0)
+        };
+
         Ok(Self {
             header_version: version,
             generation,
@@ -650,6 +772,11 @@ impl<'a> RuleSnapshotView<'a> {
             tokens_count,
             postings_off,
             pool_off,
+            pool_end,
+            has_extra_rules,
+            extra_off,
+            extra_end,
+            extra_count,
         })
     }
 
@@ -923,10 +1050,178 @@ impl<'a> RuleSnapshotView<'a> {
     fn read_pool_str(&self, off: usize, len: usize) -> Option<&'a str> {
         let start = self.pool_off.checked_add(off)?;
         let end = start.checked_add(len)?;
-        if end > self.payload.len() {
+        if end > self.pool_end {
             return None;
         }
         std::str::from_utf8(&self.payload[start..end]).ok()
+    }
+
+    /// Reconstructs subscription and user rule texts (`(subscription_rules, user_rules)`) from
+    /// this verified immutable snapshot with full DNS, HTTP modifier, `$network`, cosmetic,
+    /// HTML filter, and scriptlet fidelity so live [`FilterEngine`] and `HttpRuleIndex` instances
+    /// can be rebuilt cleanly on boot and hot-reload.
+    #[must_use]
+    pub fn reconstruct_rule_texts(&self) -> (String, String) {
+        use std::fmt::Write as _;
+
+        let mut sub_rules = String::new();
+        let mut user_rules = String::new();
+
+        // 1. Domain rules (exact/suffix/hosts/allow/important/user).
+        for idx in 0..self.domains_count {
+            let base = self.domains_off + idx * DOMAIN_RECORD_LEN;
+            let off = read_u32_le(self.payload, base + 8) as usize;
+            let len = read_u16_le(self.payload, base + 12) as usize;
+            let flags = read_u16_le(self.payload, base + 14);
+            let Some(domain) = self.read_pool_str(off, len) else {
+                continue;
+            };
+            let is_allow = (flags & DOMAIN_FLAG_ALLOW) != 0;
+            let important = (flags & DOMAIN_FLAG_IMPORTANT) != 0;
+            let is_exact = (flags & DOMAIN_FLAG_EXACT) != 0;
+            let is_user = (flags & DOMAIN_FLAG_USER) != 0;
+            let is_hosts = (flags & DOMAIN_FLAG_HOSTS) != 0;
+            let target = if is_user { &mut user_rules } else { &mut sub_rules };
+
+            if is_hosts && !is_allow && !important && is_exact {
+                let _ = writeln!(target, "0.0.0.0 {domain}");
+            } else {
+                let allow_prefix = if is_allow { "@@" } else { "" };
+                let anchor = if is_exact { "|" } else { "||" };
+                let imp_suffix = if important { "$important" } else { "" };
+                let _ = writeln!(target, "{allow_prefix}{anchor}{domain}^{imp_suffix}");
+            }
+        }
+
+        // 2. `$network` IPv4 rules (rules with `$app=` are emitted verbatim from extra_rules).
+        for idx in 0..self.net4_count {
+            let base = self.net4_off + idx * NET4_RECORD_LEN;
+            let addr = Ipv4Addr::new(
+                self.payload[base],
+                self.payload[base + 1],
+                self.payload[base + 2],
+                self.payload[base + 3],
+            );
+            let prefix = self.payload[base + 4];
+            let flags = self.payload[base + 5];
+            if (flags & NET_FLAG_HAS_APP) != 0 && self.has_extra_rules {
+                continue;
+            }
+            let rule_port = read_u16_le(self.payload, base + 6);
+            let allow_prefix = if (flags & NET_FLAG_ALLOW) != 0 { "@@" } else { "" };
+            let imp_suffix = if (flags & NET_FLAG_IMPORTANT) != 0 { ",important" } else { "" };
+            if (flags & NET_FLAG_HAS_PORT) != 0 {
+                if prefix == 32 {
+                    let _ = writeln!(sub_rules, "{allow_prefix}{addr}:{rule_port}$network{imp_suffix}");
+                } else {
+                    let _ = writeln!(
+                        sub_rules,
+                        "{allow_prefix}{addr}/{prefix}:{rule_port}$network{imp_suffix}"
+                    );
+                }
+            } else if prefix == 32 {
+                let _ = writeln!(sub_rules, "{allow_prefix}{addr}$network{imp_suffix}");
+            } else {
+                let _ = writeln!(sub_rules, "{allow_prefix}{addr}/{prefix}$network{imp_suffix}");
+            }
+        }
+
+        // 3. `$network` IPv6 rules.
+        for idx in 0..self.net6_count {
+            let base = self.net6_off + idx * NET6_RECORD_LEN;
+            let mut octets = [0u8; 16];
+            octets.copy_from_slice(&self.payload[base..base + 16]);
+            let addr = Ipv6Addr::from(octets);
+            let prefix = self.payload[base + 16];
+            let flags = self.payload[base + 17];
+            if (flags & NET_FLAG_HAS_APP) != 0 && self.has_extra_rules {
+                continue;
+            }
+            let rule_port = read_u16_le(self.payload, base + 18);
+            let allow_prefix = if (flags & NET_FLAG_ALLOW) != 0 { "@@" } else { "" };
+            let imp_suffix = if (flags & NET_FLAG_IMPORTANT) != 0 { ",important" } else { "" };
+            if (flags & NET_FLAG_HAS_PORT) != 0 {
+                if prefix == 128 {
+                    let _ = writeln!(sub_rules, "{allow_prefix}[{addr}]:{rule_port}$network{imp_suffix}");
+                } else {
+                    let _ = writeln!(
+                        sub_rules,
+                        "{allow_prefix}{addr}/{prefix}:{rule_port}$network{imp_suffix}"
+                    );
+                }
+            } else if prefix == 128 {
+                let _ = writeln!(sub_rules, "{allow_prefix}{addr}$network{imp_suffix}");
+            } else {
+                let _ = writeln!(sub_rules, "{allow_prefix}{addr}/{prefix}$network{imp_suffix}");
+            }
+        }
+
+        // 4. Preserved raw HTTP / cosmetic / HTML / scriptlet / complex DNS rules.
+        if self.has_extra_rules {
+            let mut cursor = self.extra_off;
+            for _ in 0..self.extra_count {
+                if cursor.saturating_add(5) > self.extra_end {
+                    break;
+                }
+                let is_user = self.payload[cursor] != 0;
+                let line_len = read_u32_le(self.payload, cursor + 1) as usize;
+                let line_start = cursor + 5;
+                let line_end = line_start + line_len;
+                if line_end > self.extra_end {
+                    break;
+                }
+                if let Ok(line) = std::str::from_utf8(&self.payload[line_start..line_end]) {
+                    let target = if is_user { &mut user_rules } else { &mut sub_rules };
+                    let _ = writeln!(target, "{line}");
+                }
+                cursor = line_end;
+            }
+        } else {
+            // Backwards-compatible fallback for v1 snapshots built without the extra-rules section.
+            for idx in 0..self.http_count {
+                let base = self.http_off + idx * HTTP_RECORD_LEN;
+                let flags = read_u16_le(self.payload, base + 6);
+                let pat_off = read_u32_le(self.payload, base + 8) as usize;
+                let pat_len = read_u16_le(self.payload, base + 12) as usize;
+                let Some(pattern) = self.read_pool_str(pat_off, pat_len) else {
+                    continue;
+                };
+                let allow_prefix = if (flags & HTTP_FLAG_ALLOW) != 0 { "@@" } else { "" };
+                let mut mods = Vec::new();
+                if (flags & HTTP_FLAG_IMPORTANT) != 0 {
+                    mods.push("important");
+                }
+                if (flags & HTTP_FLAG_THIRD_PARTY) != 0 {
+                    mods.push("third-party");
+                } else if (flags & HTTP_FLAG_FIRST_PARTY) != 0 {
+                    mods.push("~third-party");
+                }
+                if mods.is_empty() {
+                    let _ = writeln!(sub_rules, "{allow_prefix}{pattern}");
+                } else {
+                    let _ = writeln!(sub_rules, "{allow_prefix}{pattern}${}", mods.join(","));
+                }
+            }
+        }
+
+        (sub_rules, user_rules)
+    }
+
+    /// Reconstructs a live [`FilterEngine`] from all DNS/domain rules stored in this snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FilterError`] if building the engine fails.
+    pub fn build_filter_engine(&self) -> Result<FilterEngine, FilterError> {
+        let (sub_rules, user_rules) = self.reconstruct_rule_texts();
+        let mut builder = FilterEngineBuilder::new();
+        if !sub_rules.is_empty() {
+            builder.add_subscription_list("snapshot", &sub_rules);
+        }
+        if !user_rules.is_empty() {
+            builder.add_user_rules(&user_rules);
+        }
+        builder.build()
     }
 }
 
@@ -1064,6 +1359,22 @@ impl OwnedSnapshot {
     ) -> SnapshotVerdict {
         self.view()
             .evaluate_http_url(url, resource, third_party, &self.regex_cache)
+    }
+
+    /// Reconstructs subscription and user rule texts (`(subscription_rules, user_rules)`) from
+    /// this verified immutable snapshot with full DNS, HTTP, `$network`, and cosmetic fidelity.
+    #[must_use]
+    pub fn reconstruct_rule_texts(&self) -> (String, String) {
+        self.view().reconstruct_rule_texts()
+    }
+
+    /// Rebuilds a live [`FilterEngine`] from all DNS/domain rules stored in this snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FilterError`] if building the engine fails.
+    pub fn build_filter_engine(&self) -> Result<FilterEngine, FilterError> {
+        self.view().build_filter_engine()
     }
 }
 
@@ -1299,5 +1610,50 @@ mod tests {
         assert!(bytes.len() < 4 * 1024 * 1024, "size={}", bytes.len());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_preserves_full_dns_http_modifier_cosmetic_and_scriptlet_fidelity() {
+        let mut builder = SnapshotBuilder::new(9);
+        builder.add_rules_text(
+            r#"
+||dns-blocked.example.test^
+0.0.0.0 hosts-blocked.example.test
+198.51.100.0/24$network
+||shop.example.test/ad.js$redirect=noopjs
+||shop.example.test^$removeparam=fbclid
+shop.example.test##.promo-banner
+shop.example.test#%#//scriptlet('abort-on-property-read', 'adCheck')
+"#,
+            false,
+        );
+        builder.add_rules_text("@@||user-allowed.example.test^\n", true);
+
+        let bytes = builder.build_bytes();
+        let snap = OwnedSnapshot::from_bytes(bytes.clone()).expect("valid snapshot");
+        let (sub_text, user_text) = snap.reconstruct_rule_texts();
+
+        assert!(sub_text.contains("||dns-blocked.example.test^"));
+        assert!(sub_text.contains("0.0.0.0 hosts-blocked.example.test"));
+        assert!(sub_text.contains("198.51.100.0/24$network"));
+        assert!(sub_text.contains("||shop.example.test/ad.js$redirect=noopjs"));
+        assert!(sub_text.contains("||shop.example.test^$removeparam=fbclid"));
+        assert!(sub_text.contains("shop.example.test##.promo-banner"));
+        assert!(sub_text.contains("shop.example.test#%#//scriptlet('abort-on-property-read', 'adCheck')"));
+        assert!(user_text.contains("@@||user-allowed.example.test^"));
+
+        let engine = snap.build_filter_engine().expect("rebuild filter engine");
+        assert!(engine.evaluate("sub.dns-blocked.example.test", crate::DnsRecordType::A).is_blocked());
+        assert!(engine.evaluate("hosts-blocked.example.test", crate::DnsRecordType::A).is_blocked());
+        assert!(!engine.evaluate("user-allowed.example.test", crate::DnsRecordType::A).is_blocked());
+
+        // Tampering inside the trailing extra-rules section must still fail BLAKE3 verification.
+        let mut tampered = bytes;
+        let idx = tampered.len() - 16;
+        tampered[idx] ^= 0xAA;
+        assert!(matches!(
+            OwnedSnapshot::from_bytes(tampered),
+            Err(SnapshotError::IntegrityMismatch)
+        ));
     }
 }

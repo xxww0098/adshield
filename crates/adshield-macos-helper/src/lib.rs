@@ -21,10 +21,16 @@ pub use crate::{
     },
     conn_reset::{ResetRequest, build_ipv4_tcp_rst_packet, reset_existing_connection},
     ipc_server::{
-        AuditIdentity, AuditTokenPolicy, CS_RUNTIME_FLAG, HelperRequest, HelperResponse,
-        HelperService, LocalUninstallOutcome, perform_local_uninstall_cleanup,
+        AuditIdentity, AuditTokenPolicy, CS_RUNTIME_FLAG, DEFAULT_HELPER_SOCKET_PATH,
+        HelperRequest, HelperResponse, HelperService, LocalUninstallOutcome, MAX_IPC_FRAME_BYTES,
+        perform_local_uninstall_cleanup, read_framed_request, send_framed_request,
+        write_framed_response,
     },
     proc_resolver::{ResolvedSocketOwner, SocketTransport, resolve_socket_owner},
+};
+#[cfg(unix)]
+pub use crate::ipc_server::{
+    KernelPeerIdentityResolver, PeerIdentityResolver, run_unix_ipc_server, serve_unix_listener,
 };
 
 /// Errors produced by privileged helper operations.
