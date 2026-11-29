@@ -634,6 +634,8 @@ fn ffi_applies_custom_sdns_stamp_and_falls_back_cleanly_to_upstream_id() {
         "sdns://AQAAAAAAAAAADTEyNy4wLjAuMTo0NDMgEREREREREREREREREREREREREREREREREREREREREREcMi5kbnNjcnlwdC1jZXJ0LmV4YW1wbGUudGVzdA";
     const VALID_DOQ_STAMP: &str =
         "sdns://BAAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3Q";
+    const HOSTNAME_ONLY_DOH_STAMP: &str =
+        "sdns://AgAAAAAAAAAAAAAPZG5zLmN1c3RvbS50ZXN0Ci9kbnMtcXVlcnk";
 
     // 1. Valid DoH custom_sdns_stamp at init overrides `upstream_id`.
     let init_doh = CString::new(format!(
@@ -682,7 +684,21 @@ fn ffi_applies_custom_sdns_stamp_and_falls_back_cleanly_to_upstream_id() {
             expected_after_doq
         );
 
-        // 4. Malformed stamp falls back cleanly to `upstream_id`.
+        // 4. Hostname-only DoH stamp (no embedded IP) is accepted cleanly via `to_upstream_protocol(&[])`.
+        let upd_host_only = CString::new(format!(
+            r#"{{"upstream_id":"quad9-doh","custom_sdns_stamp":"{HOSTNAME_ONLY_DOH_STAMP}"}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            adshield_engine_update_config(handle, upd_host_only.as_ptr()),
+            ADSHIELD_OK
+        );
+        assert_eq!(
+            (*handle).resolver.config().upstream_label,
+            "DoH · dns.custom.test"
+        );
+
+        // 5. Malformed stamp falls back cleanly to `upstream_id`.
         let upd_bad = CString::new(
             r#"{"upstream_id":"google-doh","custom_sdns_stamp":"sdns://not-valid!!!"}"#,
         )

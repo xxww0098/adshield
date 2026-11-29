@@ -14,8 +14,7 @@ use std::{
     time::Duration,
 };
 
-use adshield_dns::{DnsResolver, QueryOutcome, build_query_packet};
-use adshield_filter::DnsRecordType;
+use adshield_dns::{DnsResolver, HostResolveError};
 use adshield_proto::{
     OutboundProxyConfig, OutboundProxyKind, TcpKeepaliveConfig, is_loopback_host,
     is_private_or_link_local, parse_authority_host_port as proto_parse_authority,
@@ -564,12 +563,15 @@ impl OutboundDialer {
                 SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), target_port),
             ]
         } else if let Some(ref resolver) = self.resolver {
-            let ips = timeout(
-                DIAL_TIMEOUT,
-                resolve_host_ips_via_resolver(resolver, trimmed_host),
-            )
-            .await
-            .map_err(|_| ProxyError::Timeout("encrypted DNS lookup for upstream dial timed out"))??;
+            let ips = timeout(DIAL_TIMEOUT, resolver.resolve_host_ips(trimmed_host))
+                .await
+                .map_err(|_| ProxyError::Timeout("encrypted DNS lookup for upstream dial timed out"))?
+                .map_err(|err| match err {
+                    HostResolveError::Blocked { .. } => ProxyError::Blocked(err.to_string()),
+                    HostResolveError::InvalidHost(_)
+                    | HostResolveError::LookupFailed { .. }
+                    | HostResolveError::NoAddresses { .. } => ProxyError::Upstream(err.to_string()),
+                })?;
             ips.into_iter()
                 .map(|ip| SocketAddr::new(ip, target_port))
                 .collect()
@@ -621,183 +623,6 @@ impl OutboundDialer {
         }
         true
     }
-}
-
-/// Resolves `host` to unique IPv4/IPv6 addresses through [`DnsResolver::resolve_wire`],
-/// preserving domain rules, `$dnsrewrite` IPs, `$dnstype` single-family blocks, cache,
-/// negative cache, `protection_enabled && block_ipv6`, CNAME uncloaking, and configured
-/// encrypted upstream transports (DoH / DoT / DoQ / DNSCrypt).
-async fn resolve_host_ips_via_resolver(
-    resolver: &DnsResolver,
-    host: &str,
-) -> Result<Vec<IpAddr>, ProxyError> {
-    let q_a = build_query_packet(0x1001, host, DnsRecordType::A)
-        .map_err(|e| ProxyError::Upstream(format!("invalid target host `{host}`: {e}")))?;
-
-    let cfg = resolver.config();
-    let block_ipv6 = cfg.protection_enabled && cfg.block_ipv6;
-    let (res_a, res_aaaa) = if block_ipv6 {
-        (resolver.resolve_wire(&q_a).await, None)
-    } else {
-        let q_aaaa = build_query_packet(0x1002, host, DnsRecordType::Aaaa)
-            .map_err(|e| ProxyError::Upstream(format!("invalid target host `{host}`: {e}")))?;
-        let (a, aaaa) = tokio::join!(resolver.resolve_wire(&q_a), resolver.resolve_wire(&q_aaaa));
-        (a, Some(aaaa))
-    };
-
-    let mut ips: Vec<IpAddr> = Vec::new();
-    let mut saw_blocked = false;
-    let mut first_err: Option<String> = None;
-
-    for res in [Some(res_a), res_aaaa].into_iter().flatten() {
-        match res {
-            Ok(pkt) => match pkt.entry.outcome {
-                QueryOutcome::CnameBlocked => {
-                    return Err(ProxyError::Blocked(format!(
-                        "DNS resolver CNAME-blocked `{host}`"
-                    )));
-                }
-                QueryOutcome::Blocked => {
-                    if pkt.entry.upstream_label == "DNS Rewrite" {
-                        let rewritten = extract_dns_answer_ips(&pkt.wire);
-                        if rewritten.is_empty() {
-                            saw_blocked = true;
-                        } else {
-                            for ip in rewritten {
-                                if !ips.contains(&ip) {
-                                    ips.push(ip);
-                                }
-                            }
-                        }
-                    } else if pkt.entry.matched_rule.as_deref() != Some("block-ipv6") {
-                        saw_blocked = true;
-                    }
-                }
-                QueryOutcome::Allowed => {
-                    for ip in extract_dns_answer_ips(&pkt.wire) {
-                        if !ips.contains(&ip) {
-                            ips.push(ip);
-                        }
-                    }
-                }
-                QueryOutcome::Error => {
-                    if first_err.is_none() {
-                        first_err = Some(format!("DNS resolver error for `{host}`"));
-                    }
-                }
-            },
-            Err(e) => {
-                if first_err.is_none() {
-                    first_err = Some(e.to_string());
-                }
-            }
-        }
-    }
-
-    if !ips.is_empty() {
-        return Ok(ips);
-    }
-
-    if saw_blocked {
-        return Err(ProxyError::Blocked(format!(
-            "DNS resolver blocked `{host}`"
-        )));
-    }
-
-    if let Some(err) = first_err {
-        return Err(ProxyError::Upstream(format!(
-            "encrypted DNS resolve `{host}` failed: {err}"
-        )));
-    }
-
-    Err(ProxyError::Upstream(format!(
-        "encrypted DNS resolve `{host}` returned no addresses"
-    )))
-}
-
-/// Safely extracts `IN` `A` (type 1) and `AAAA` (type 28) answer IPs from an RFC 1035 DNS
-/// response packet (RCODE == 0, QR == 1).
-fn extract_dns_answer_ips(packet: &[u8]) -> Vec<IpAddr> {
-    let mut out = Vec::new();
-    if packet.len() < 12 {
-        return out;
-    }
-    let flags = u16::from_be_bytes([packet[2], packet[3]]);
-    if (flags & 0x8000) == 0 || (flags & 0x000f) != 0 {
-        return out;
-    }
-    let qdcount = u16::from_be_bytes([packet[4], packet[5]]);
-    let ancount = u16::from_be_bytes([packet[6], packet[7]]);
-
-    let mut offset = 12usize;
-    for _ in 0..qdcount {
-        let Some(after_name) = skip_dns_name(packet, offset) else {
-            return out;
-        };
-        if after_name + 4 > packet.len() {
-            return out;
-        }
-        offset = after_name + 4;
-    }
-
-    for _ in 0..ancount {
-        let Some(after_name) = skip_dns_name(packet, offset) else {
-            break;
-        };
-        if after_name + 10 > packet.len() {
-            break;
-        }
-        let rtype = u16::from_be_bytes([packet[after_name], packet[after_name + 1]]);
-        let rclass = u16::from_be_bytes([packet[after_name + 2], packet[after_name + 3]]);
-        let rdlen = usize::from(u16::from_be_bytes([
-            packet[after_name + 8],
-            packet[after_name + 9],
-        ]));
-        let rdata_start = after_name + 10;
-        let Some(rdata_end) = rdata_start.checked_add(rdlen) else {
-            break;
-        };
-        if rdata_end > packet.len() {
-            break;
-        }
-        if rclass == 1 {
-            if rtype == 1 && rdlen == 4 {
-                out.push(IpAddr::V4(Ipv4Addr::new(
-                    packet[rdata_start],
-                    packet[rdata_start + 1],
-                    packet[rdata_start + 2],
-                    packet[rdata_start + 3],
-                )));
-            } else if rtype == 28 && rdlen == 16 {
-                let mut octets = [0u8; 16];
-                octets.copy_from_slice(&packet[rdata_start..rdata_end]);
-                out.push(IpAddr::V6(Ipv6Addr::from(octets)));
-            }
-        }
-        offset = rdata_end;
-    }
-
-    out
-}
-
-fn skip_dns_name(packet: &[u8], mut offset: usize) -> Option<usize> {
-    while offset < packet.len() {
-        let len = packet[offset];
-        if len == 0 {
-            return Some(offset + 1);
-        }
-        if (len & 0xc0) == 0xc0 {
-            return (offset + 1 < packet.len()).then_some(offset + 2);
-        }
-        if (len & 0xc0) != 0 {
-            return None;
-        }
-        offset = offset.checked_add(1 + usize::from(len))?;
-        if offset > packet.len() {
-            return None;
-        }
-    }
-    None
 }
 
 async fn dial_via_outbound_proxy(

@@ -5,26 +5,7 @@ use super::*;
 /// Formats a concise human-readable summary of a validated `sdns://` DNS Stamp for confirmation modals.
 #[must_use]
 pub fn summarize_dns_stamp(stamp: &adshield_dns::DnsStamp) -> String {
-    match stamp {
-        adshield_dns::DnsStamp::Doh { hostname, path, .. } => {
-            if path.is_empty() || path == "/dns-query" {
-                format!("DoH · {hostname}")
-            } else {
-                format!("DoH · {hostname}{path}")
-            }
-        }
-        adshield_dns::DnsStamp::Dot { hostname, .. } => format!("DoT · {hostname}"),
-        adshield_dns::DnsStamp::Doq { hostname, .. } => format!("DoQ · {hostname}"),
-        adshield_dns::DnsStamp::Dnscrypt {
-            provider_name,
-            addr,
-            ..
-        } => format!("DNSCrypt · {provider_name} ({addr})"),
-        adshield_dns::DnsStamp::Plain { addr, .. } => format!("Plain DNS · {addr}"),
-        adshield_dns::DnsStamp::OdohTarget { hostname, .. } => format!("ODoH · {hostname}"),
-        adshield_dns::DnsStamp::DnscryptRelay { addr } => format!("DNSCrypt Relay · {addr}"),
-        adshield_dns::DnsStamp::OdohRelay { hostname, .. } => format!("ODoH Relay · {hostname}"),
-    }
+    stamp.summary_label()
 }
 
 /// Parses and validates an `sdns://` stamp string against compiled transport support without
@@ -864,13 +845,22 @@ mod tests {
             );
         }
 
-        // Hostname-only stamps must never silently hijack traffic onto hardcoded 1.1.1.1 / 9.9.9.9.
-        if let Some((_, proto)) = parse_validated_sdns_stamp(HOSTNAME_ONLY_DOH_STAMP) {
-            let debug_repr = format!("{proto:?}");
-            assert!(
-                !debug_repr.contains("1.1.1.1") && !debug_repr.contains("9.9.9.9"),
-                "hostname-only stamp must not inject hardcoded fallback IPs: {debug_repr}"
-            );
-        }
+        // Hostname-only stamps must be accepted cleanly without injecting hardcoded fallback IPs.
+        let (host_only_label, proto) = parse_validated_sdns_stamp(HOSTNAME_ONLY_DOH_STAMP)
+            .expect("hostname-only DoH sdns:// stamp must be accepted cleanly");
+        assert_eq!(host_only_label, "DoH · dns.custom.test");
+        assert!(
+            matches!(
+                proto,
+                adshield_dns::UpstreamProtocol::Doh {
+                    ref server_name,
+                    bootstrap_ip: None,
+                    ref bootstrap_resolvers,
+                    port: 443,
+                    ..
+                } if server_name == "dns.custom.test" && bootstrap_resolvers.is_empty()
+            ),
+            "hostname-only stamp must keep server IP unset without hardcoded fallbacks: {proto:?}"
+        );
     }
 }

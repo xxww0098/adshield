@@ -16,10 +16,7 @@ use std::{
     time::Duration,
 };
 
-use adshield_dns::{
-    DnsResolver, MultiUpstream, NetworkUpstream, ResolverConfig, UpstreamStrategy,
-    UpstreamTransport, parse_upstream_uri, upstream_preset_by_id,
-};
+use adshield_dns::{DnsResolver, ResolverConfig};
 use adshield_filter::{FilterEngine, FilterEngineBuilder, OwnedSnapshot};
 use adshield_proto::ServiceConfig;
 use adshield_proxy::{
@@ -171,7 +168,7 @@ impl NetExtEngine {
             Arc::new(FilterEngine::empty()),
             ResolverConfig::from_service_config(&initial_cfg),
         ));
-        sync_resolver_upstream_from_config(&resolver, &initial_cfg, &[]);
+        let _ = resolver.apply_upstream_from_service_config(&initial_cfg);
 
         let tls = Arc::new(TlsMitmEngine::new());
         let filters = Arc::new(FilterPipeline::new(
@@ -249,11 +246,30 @@ impl NetExtEngine {
         self.pipeline_ctx
             .resolver
             .update_config(|rc| rc.apply_service_config(&cfg));
-        sync_resolver_upstream_from_config(
-            &self.pipeline_ctx.resolver,
-            &cfg,
-            &host_ctx.system_dns_servers,
-        );
+        if host_ctx.system_dns_servers.is_empty() {
+            let _ = self
+                .pipeline_ctx
+                .resolver
+                .apply_upstream_from_service_config(&cfg);
+        } else {
+            let mut upstream_cfg = cfg.clone();
+            let mut merged_bootstrap: Vec<String> = host_ctx
+                .system_dns_servers
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            for raw in &cfg.dns.bootstrap_ips {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() && !merged_bootstrap.iter().any(|s| s == trimmed) {
+                    merged_bootstrap.push(trimmed.to_owned());
+                }
+            }
+            upstream_cfg.dns.bootstrap_ips = merged_bootstrap;
+            let _ = self
+                .pipeline_ctx
+                .resolver
+                .apply_upstream_from_service_config(&upstream_cfg);
+        }
         let plan = self.reconfig.apply_network_reconfig(&cfg, host_ctx);
         if plan.close_active_udp_flows {
             self.flow_gate.prune_quic_buffers();
@@ -832,116 +848,6 @@ fn parse_ip_strip_zone(raw: &str) -> Option<IpAddr> {
         trimmed
     };
     clean.parse::<IpAddr>().ok()
-}
-
-fn build_upstream_from_spec(
-    raw: &str,
-    bootstrap_ips: &[IpAddr],
-    system_dns_servers: &[IpAddr],
-) -> Option<(String, Arc<dyn UpstreamTransport>)> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Some(preset) = upstream_preset_by_id(trimmed) {
-        let proto = preset.to_protocol();
-        if proto.is_supported_in_this_build() {
-            return Some((
-                preset.name.to_owned(),
-                Arc::new(NetworkUpstream::new(proto)),
-            ));
-        }
-    }
-    let ips_for_spec = if trimmed.eq_ignore_ascii_case("system")
-        || trimmed.eq_ignore_ascii_case("system-default")
-    {
-        if system_dns_servers.is_empty() {
-            bootstrap_ips
-        } else {
-            system_dns_servers
-        }
-    } else {
-        bootstrap_ips
-    };
-    if let Ok(proto) = parse_upstream_uri(trimmed, ips_for_spec)
-        && proto.is_supported_in_this_build()
-    {
-        let label = format!("{} ({trimmed})", proto.badge());
-        return Some((label, Arc::new(NetworkUpstream::new(proto))));
-    }
-    None
-}
-
-fn sync_resolver_upstream_from_config(
-    resolver: &DnsResolver,
-    cfg: &ServiceConfig,
-    system_dns_servers: &[IpAddr],
-) {
-    let bootstrap_ips: Vec<IpAddr> = cfg
-        .dns
-        .bootstrap_ips
-        .iter()
-        .filter_map(|s| parse_ip_strip_zone(s))
-        .collect();
-
-    let mut primary_labels = Vec::new();
-    let mut primaries: Vec<Arc<dyn UpstreamTransport>> = Vec::new();
-    for spec in &cfg.dns.upstreams {
-        if let Some((label, transport)) =
-            build_upstream_from_spec(spec, &bootstrap_ips, system_dns_servers)
-        {
-            primary_labels.push(label);
-            primaries.push(transport);
-        }
-    }
-
-    let mut fallbacks: Vec<Arc<dyn UpstreamTransport>> = Vec::new();
-    for spec in &cfg.dns.fallback_upstreams {
-        if let Some((_, transport)) =
-            build_upstream_from_spec(spec, &bootstrap_ips, system_dns_servers)
-        {
-            fallbacks.push(transport);
-        }
-    }
-
-    if !primaries.is_empty() {
-        let combined_label = primary_labels.join(", ");
-        let primary_transport: Arc<dyn UpstreamTransport> =
-            if primaries.len() == 1 && (!cfg.dns.fallback_on_upstream_failure || fallbacks.is_empty())
-            {
-                Arc::clone(&primaries[0])
-            } else {
-                let strategy = if cfg.dns.parallel_upstream_queries {
-                    UpstreamStrategy::ParallelRace
-                } else {
-                    UpstreamStrategy::Sequential
-                };
-                let fb_for_multi = if cfg.dns.fallback_on_upstream_failure {
-                    fallbacks.clone()
-                } else {
-                    Vec::new()
-                };
-                Arc::new(MultiUpstream::new(
-                    primaries,
-                    fb_for_multi,
-                    strategy,
-                    cfg.dns.fallback_on_upstream_failure,
-                ))
-            };
-        resolver.replace_upstream(combined_label, primary_transport);
-    }
-
-    let fallback_transport: Option<Arc<dyn UpstreamTransport>> = match fallbacks.len() {
-        0 => None,
-        1 => Some(Arc::clone(&fallbacks[0])),
-        _ => Some(Arc::new(MultiUpstream::new(
-            fallbacks,
-            Vec::new(),
-            UpstreamStrategy::Sequential,
-            false,
-        ))),
-    };
-    resolver.set_fallback_upstream(fallback_transport);
 }
 
 // ---------------------------------------------------------------------------

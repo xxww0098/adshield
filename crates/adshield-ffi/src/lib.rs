@@ -127,29 +127,6 @@ fn sanitize_list_id(list_id: &str) -> Option<String> {
     Some(sanitized)
 }
 
-fn format_sdns_label(stamp: &DnsStamp) -> String {
-    match stamp {
-        DnsStamp::Doh { hostname, path, .. } => {
-            if path.is_empty() || path == "/dns-query" {
-                format!("DoH · {hostname}")
-            } else {
-                format!("DoH · {hostname}{path}")
-            }
-        }
-        DnsStamp::Dot { hostname, .. } => format!("DoT · {hostname}"),
-        DnsStamp::Doq { hostname, .. } => format!("DoQ · {hostname}"),
-        DnsStamp::Dnscrypt {
-            provider_name,
-            addr,
-            ..
-        } => format!("DNSCrypt · {provider_name} ({addr})"),
-        DnsStamp::Plain { addr, .. } => format!("Plain DNS · {addr}"),
-        DnsStamp::OdohTarget { hostname, .. } => format!("ODoH · {hostname}"),
-        DnsStamp::DnscryptRelay { addr } => format!("DNSCrypt Relay · {addr}"),
-        DnsStamp::OdohRelay { hostname, .. } => format!("ODoH Relay · {hostname}"),
-    }
-}
-
 /// Resolves an optional `custom_sdns_stamp` (when non-empty, valid, and compiled into this build)
 /// or falls back cleanly to `upstream_id`.
 fn resolve_ffi_upstream(
@@ -161,7 +138,7 @@ fn resolve_ffi_upstream(
         && let Ok(proto) = parsed.to_upstream_protocol(&[])
         && proto.is_supported_in_this_build()
     {
-        return Some((format_sdns_label(&parsed), proto));
+        return Some((parsed.summary_label(), proto));
     }
     if let Some(id) = upstream_id.map(str::trim).filter(|s| !s.is_empty())
         && let Some(preset) = upstream_preset_by_id(id)
