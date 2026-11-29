@@ -232,6 +232,7 @@ jobs:
           AR_wasm32_unknown_unknown: llvm-ar
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
+          python3 -c 'import json; p="nsh.json"; d=json.load(open(p)); d.pop("updater", None); json.dump(d, open(p,"w"), indent=2)'
           nsh package --target web --app-version "$VERSION" --out dist/web
           ls -la dist/web
           mkdir -p artifacts
@@ -296,6 +297,7 @@ jobs:
           fi
           chmod +x ./scripts/build-android-vpn-jar.sh
           ./scripts/build-android-vpn-jar.sh
+          python3 -c 'import json; p="nsh.json"; d=json.load(open(p)); d.pop("updater", None); json.dump(d, open(p,"w"), indent=2)'
           nsh package --target android --abi "${{ matrix.abi }}" --app-version "$VERSION" --out "dist/android-${{ matrix.abi }}"
           ls -lh "dist/android-${{ matrix.abi }}"
           mkdir -p artifacts
@@ -356,6 +358,8 @@ jobs:
       - name: Package iOS (unsigned device .app + simulator .app)
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
+          # Keep App Store / iOS bundles free of desktop auto-updater metadata.
+          python3 -c 'import json; p="nsh.json"; d=json.load(open(p)); d.pop("updater", None); json.dump(d, open(p,"w"), indent=2)'
           mkdir -p artifacts
           nsh package --target ios-simulator --app-version "$VERSION" --out dist/ios-sim
           if [ -d dist/ios-sim/AdShield.app ]; then

@@ -7,15 +7,11 @@ pub(super) fn status_toast_duration_ms(message: &str) -> u64 {
     (3000 + chars.saturating_sub(24) * 45).clamp(3000, 5000)
 }
 
-/// Returns `true` only on desktop builds explicitly compiled with the `desktop-updater` feature
-/// AND packaged with an `nsh-updater.json` manifest alongside the binary.
-/// Always returns `false` on iOS, Android, Web, and App Store / default builds.
+/// Returns `true` only on desktop builds packaged with an `nsh-updater.json` manifest
+/// alongside the binary. Always returns `false` on iOS, Android, Web, and unpackaged/test builds.
 #[must_use]
 pub fn has_packaged_updater() -> bool {
-    #[cfg(all(
-        feature = "desktop-updater",
-        not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-    ))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         let Ok(exe) = std::env::current_exe() else {
             return false;
@@ -33,19 +29,13 @@ pub fn has_packaged_updater() -> bool {
         .into_iter()
         .any(|p| p.is_file())
     }
-    #[cfg(not(all(
-        feature = "desktop-updater",
-        not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-    )))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         false
     }
 }
 
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 async fn fetch_text_url(url: &str) -> Result<String, String> {
     let resp = match tokio::time::timeout(Duration::from_secs(10), fetch(url)).await {
         Ok(Ok(r)) => r,
@@ -59,10 +49,7 @@ async fn fetch_text_url(url: &str) -> Result<String, String> {
     String::from_utf8(resp.body).map_err(|_| "invalid UTF-8 response".to_owned())
 }
 
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 async fn fetch_latest_github_release() -> Result<(String, String), String> {
     // Always fetch release metadata directly from GitHub without third-party mirrors.
     let urls = [GITHUB_LATEST_MANIFEST_URL, GITHUB_LATEST_API_URL];
@@ -85,10 +72,7 @@ async fn fetch_latest_github_release() -> Result<(String, String), String> {
 /// Parses either an NSH `latest.json` manifest (`{"version":"0.0.2"}`) or a GitHub Releases API
 /// response (`{"tag_name":"v0.0.2","html_url":"https://github.com/xxww0098/adshield/..."}`)
 /// into `(version, release_url)`, rejecting any `html_url` outside the official repository.
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 #[must_use]
 pub fn parse_github_release_version(body: &str) -> Option<(String, String)> {
     let val: serde_json::Value = serde_json::from_str(body).ok()?;
@@ -112,10 +96,7 @@ pub fn parse_github_release_version(body: &str) -> Option<(String, String)> {
     Some((raw_ver.to_owned(), url))
 }
 
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn parse_semver_key(raw: &str) -> Option<(u64, u64, u64, bool)> {
     let clean = raw.trim().trim_start_matches(['v', 'V']);
     let without_build = clean.split('+').next()?;
@@ -134,10 +115,7 @@ fn parse_semver_key(raw: &str) -> Option<(u64, u64, u64, bool)> {
 }
 
 /// Returns `true` when `candidate` is strictly newer than `current` under semantic versioning.
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 #[must_use]
 pub fn is_newer_semver(current: &str, candidate: &str) -> bool {
     let Some(cur) = parse_semver_key(current) else {
@@ -601,27 +579,24 @@ impl AppController {
         }
     }
 
-    /// Opens AdShield's latest GitHub Releases page in opt-in direct desktop updater builds only.
-    /// No-op on default, iOS, Android, Web, and App Store builds.
+    /// Opens AdShield's latest GitHub Releases page on desktop builds only.
+    /// No-op on iOS, Android, and Web builds.
     pub fn open_github_releases(&self) {
-        #[cfg(all(
-            feature = "desktop-updater",
-            not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-        ))]
-        drop(self.spawn_root(async {
-            let _ = open_url(GITHUB_RELEASES_URL).await;
-        }));
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if self.platform.is_desktop {
+            drop(self.spawn_root(async {
+                let _ = open_url(GITHUB_RELEASES_URL).await;
+            }));
+        }
     }
 
-    /// Checks for updates in opt-in direct desktop updater builds only.
-    /// Compiled as an empty no-op on default, iOS, Android, Web, and App Store builds.
+    /// Checks for updates on desktop builds (native NSH updater when packaged with
+    /// `nsh-updater.json`, falling back to GitHub Releases `latest.json`/API otherwise).
+    /// Compiled as an empty no-op on iOS, Android, and Web builds.
     pub fn check_for_updates(&self, quiet: bool) {
-        #[cfg(all(
-            feature = "desktop-updater",
-            not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-        ))]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
-            if self.platform.is_ios || self.platform.is_android {
+            if !self.platform.is_desktop {
                 return;
             }
             let lang = self.lang_untracked();
@@ -686,10 +661,7 @@ impl AppController {
                 }
             }));
         }
-        #[cfg(not(all(
-            feature = "desktop-updater",
-            not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-        )))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         {
             let _ = quiet;
         }

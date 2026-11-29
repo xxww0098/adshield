@@ -63,10 +63,7 @@ mod persistence;
 mod protection;
 mod settings;
 
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use self::activity_feedback::{is_newer_semver, parse_github_release_version};
 pub use self::activity_feedback::{format_query_log_detail, has_packaged_updater};
 use self::activity_feedback::status_toast_duration_ms;
@@ -89,34 +86,19 @@ pub(crate) use self::settings::parse_validated_sdns_stamp;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Embedded Apache-2.0 & third-party open-source attribution notice shown in-app.
 pub const OPEN_SOURCE_NOTICES_TEXT: &str = include_str!("../../NOTICE");
-/// Upstream GitHub repository (`owner/repo`) used only in opt-in direct desktop updater builds.
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+/// Upstream GitHub repository (`owner/repo`) used on desktop updater builds only.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub const GITHUB_REPO: &str = "xxww0098/adshield";
 /// Required HTTPS URL prefix for verified GitHub release links.
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 const GITHUB_RELEASE_URL_PREFIX: &str = "https://github.com/xxww0098/adshield/";
 /// Public GitHub Releases landing page.
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub const GITHUB_RELEASES_URL: &str = "https://github.com/xxww0098/adshield/releases/latest";
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 const GITHUB_LATEST_MANIFEST_URL: &str =
     "https://github.com/xxww0098/adshield/releases/latest/download/latest.json";
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 const GITHUB_LATEST_API_URL: &str =
     "https://api.github.com/repos/xxww0098/adshield/releases/latest";
 

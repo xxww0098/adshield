@@ -10,10 +10,7 @@ mod mobile_privacy;
 
 use nsh_core::prelude::*;
 
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use general::updates_card;
 use general::appearance_and_language_card;
 use desktop::{desktop_advanced_protection_card, desktop_integration_card};
@@ -55,10 +52,7 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
     let ios_ctrl = ctrl.clone();
     let android_ctrl = ctrl.clone();
     let privacy_ctrl = ctrl;
-    #[cfg(all(
-        feature = "desktop-updater",
-        not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-    ))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     let updates_ctrl = privacy_ctrl.clone();
 
     let appearance_section = move |c: AppController| {
@@ -275,19 +269,11 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
                 move || b_privacy(b_privacy_ctrl2.clone()),
             ))
             .child({
-                #[cfg(all(
-                    feature = "desktop-updater",
-                    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-                ))]
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 {
-                    when(crate::state::has_packaged_updater, move || {
-                        updates_card(updates_ctrl.clone())
-                    })
+                    when(move || is_desktop, move || updates_card(updates_ctrl.clone()))
                 }
-                #[cfg(not(all(
-                    feature = "desktop-updater",
-                    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-                )))]
+                #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
                 {
                     view()
                 }

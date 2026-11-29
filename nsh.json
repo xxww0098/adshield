@@ -3,6 +3,9 @@
   "id": "com.adshield.app",
   "version": "0.0.4",
   "build": 4,
+  "updater": {
+    "github": "xxww0098/adshield"
+  },
   "icon": {
     "ios": "assets/icon-ios.png",
     "macos": "assets/icon-macos.png",

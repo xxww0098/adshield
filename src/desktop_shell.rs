@@ -161,7 +161,13 @@ pub fn install_platform_shell(ctrl: &AppController) {
         });
     }
 
-    // 4. Listen for incoming `adshield://...` deep links across mobile & desktop.
+    // 4. Silently check GitHub Releases for newer versions on packaged desktop apps (no-op in dev/test/web).
+    #[cfg(not(target_arch = "wasm32"))]
+    if ctrl.platform.is_desktop && !crate::system_proxy::is_headless_fake() {
+        ctrl.check_for_updates(true);
+    }
+
+    // 5. Listen for incoming `adshield://...` deep links across mobile & desktop.
     let link_ctrl = ctrl.clone();
     drop(spawn(async move {
         loop {
@@ -276,7 +282,8 @@ fn install_app_menu(
     let nav_settings = ctrl.clone();
 
     let mut app_items = vec![MenuItem::role(MenuRole::About)];
-    if crate::state::has_packaged_updater() {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    {
         let update_ctrl = ctrl.clone();
         app_items.push(
             MenuItem::new(lang.menu_check_updates())
@@ -435,7 +442,8 @@ fn install_system_tray(
         }),
         MenuItem::separator(),
     ];
-    if crate::state::has_packaged_updater() {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    {
         let update_ctrl = ctrl.clone();
         tray_items.push(
             MenuItem::new(lang.menu_check_updates())

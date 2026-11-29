@@ -5,10 +5,7 @@ use adshield_filter::{
     BUILTIN_PRESETS, DnsRecordType, FilterEngine, FilterEngineBuilder, GithubMirrorMode,
 };
 
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::state::{is_newer_semver, parse_github_release_version};
 use crate::{
     i18n::{AppLanguage, Lang, resolve_locale_tag},
@@ -759,10 +756,7 @@ fn packaged_updater_is_disabled_in_default_and_test_builds() {
     assert!(!has_packaged_updater());
 }
 
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 #[test]
 fn parses_and_compares_github_release_versions_and_validates_repo_url() {
     assert!(is_newer_semver("0.0.1", "0.0.2"));

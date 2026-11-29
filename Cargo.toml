@@ -112,12 +112,13 @@ tracing-log.workspace = true
 tracing-subscriber.workspace = true
 
 # Desktop-only native dependencies (strictly excluded from iOS, Android, and Web/WASM builds
-# to preserve mobile RAM/APK budgets and fast `.nsh/rust/describe` probing).
+# to preserve mobile RAM/APK budgets, App Store compliance, and fast `.nsh/rust/describe` probing).
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 adshield-dns = { workspace = true, features = ["doh-h2", "doq", "dnscrypt"] }
 adshield-flm.workspace = true
 adshield-proxy.workspace = true
 adshield-tls.workspace = true
+nsh-core = { workspace = true, features = ["updater"] }
 
 # Mobile targets enable lightweight `dnscrypt` (reuses `ring`, zero `quinn`/QUIC bloat) matching `adshield-ffi`.
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
@@ -132,10 +133,10 @@ ndk-context = "0.1"
 nsh_android = { package = "nsh-platform-android", version = "0.7.0", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "0.7.0", default-features = false, features = ["svg", "net"], optional = true }
+nsh-platform-linux = { version = "0.7.0", default-features = false, features = ["svg", "net", "updater"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "0.7.0", default-features = false, features = ["svg"], optional = true }
+nsh-platform-macos = { version = "0.7.0", default-features = false, features = ["svg", "updater"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "0.7.0", default-features = false, features = ["svg", "net"], optional = true }
+nsh-platform-windows = { version = "0.7.0", default-features = false, features = ["svg", "net", "updater"], optional = true }

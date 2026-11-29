@@ -4,10 +4,7 @@
 use nsh_base::button;
 use nsh_core::prelude::*;
 
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::state::{APP_VERSION, GITHUB_REPO};
 use crate::{
     i18n::AppLanguage,
@@ -21,10 +18,7 @@ use crate::{
         },
     },
 };
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::ui::theme::{action_button, badge};
 
 /// Combined Appearance, Accent Seed Picker, and Language selector in one cohesive card.
@@ -203,10 +197,7 @@ pub(super) fn appearance_and_language_card(ctrl: AppController) -> View {
         )
 }
 
-#[cfg(all(
-    feature = "desktop-updater",
-    not(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))
-))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(super) fn updates_card(ctrl: AppController) -> impl IntoElement {
     let check_ctrl = ctrl.clone();
     let open_ctrl = ctrl.clone();

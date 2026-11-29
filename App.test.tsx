@@ -857,8 +857,10 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(chained.activePort).not.toBeNull();
     expect(chained.chainedUpstream).toBe("127.0.0.1:7890");
 
-    // Settings shows Desktop card, Privacy & Legal card, Accent & Theme persistence, and `dig` command
+    // Settings shows Desktop card, Updates card, Privacy & Legal card, Accent & Theme persistence, and `dig` command
     await mac.press("label:Settings");
+    expect(mac.layout("label:Check for Updates")).not.toBeNull();
+    expect(mac.layout("label:Open GitHub Releases")).not.toBeNull();
     await mac.press("label:Accent Emerald");
     await mac.press("label:Theme Dark");
     await mac.press("label:Toggle Advanced Settings");
@@ -871,6 +873,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(winApp.texts()).toContain("Hotkey: Ctrl+Shift+A");
     await winApp.press("label:Settings");
     expect(winApp.texts()).toContain("Desktop & system tray");
+    expect(winApp.layout("label:Check for Updates")).not.toBeNull();
     await winApp.press("label:Toggle Advanced Settings");
     await winApp.press("label:Copy System DNS Command");
     expect(winApp.clipboard() ?? "").toContain("Resolve-DnsName");
@@ -878,12 +881,16 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     const linuxApp = await open(".", { platform: "linux", width: 1040, height: 720 });
     expect(linuxApp.texts()).toContain("Hotkey: Ctrl+Shift+A");
     await linuxApp.press("label:Settings");
+    expect(linuxApp.layout("label:Check for Updates")).not.toBeNull();
     await linuxApp.press("label:Toggle Advanced Settings");
     await linuxApp.press("label:Copy System DNS Command");
     expect(linuxApp.clipboard() ?? "").toContain("resolvectl");
 
     const webApp = await open(".", { platform: "web", width: 1040, height: 720 });
     expect(webApp.texts()).toContain("Dashboard");
+    await webApp.press("label:Settings");
+    expect(webApp.layout("label:Check for Updates")).toBeNull();
+    await webApp.press("label:Protection");
     await acceptConsentAndEnable(webApp);
     await addCustomRule(webApp, "||tracker-test.example.invalid^");
     await webApp.press("label:Toggle Rule Diagnostics");
