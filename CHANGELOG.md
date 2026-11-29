@@ -2,6 +2,15 @@
 
 All notable changes to **AdShield** are documented in this file.
 
+## [v0.0.5] - 2026-11-29
+
+### Added
+- **Desktop in-app updater**:
+  - Enabled the NSH updater by default on macOS, Windows, and Linux only. Workspace dependencies stay free of the updater feature, so iOS, Android, and Web builds do not include it.
+  - Restored `nsh.json` `"updater": { "github": "xxww0098/adshield" }` so desktop packages embed `nsh-updater.json`, and the release workflow writes a `latest.json` manifest with platform archives and SHA-256 checksums.
+  - Web, Android, and iOS packaging strip the `updater` field before `nsh package`, so those bundles stay free of desktop auto-update metadata.
+  - Restored **Check for updates** in desktop Settings, the application menu, and the system tray. Packaged desktop builds check silently on launch and fall back to the GitHub `latest.json` / Releases API when `nsh-updater.json` is absent.
+
 ## [v0.0.4] - 2026-11-29
 
 ### Fixed
