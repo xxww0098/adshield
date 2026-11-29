@@ -259,7 +259,12 @@ if [[ -n "$SIGN_ID" ]]; then
     "$APP_BUNDLE"
   codesign --verify --strict --verbose=2 "$APP_BUNDLE"
 else
-  echo "    ADSHIELD_SIGN_IDENTITY unset — assembled unsigned staging bundle only."
+  echo "    ADSHIELD_SIGN_IDENTITY unset — applying inside-out ad-hoc code signature (valid seal without restricted entitlements)."
+  codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/adshield-helper"
+  codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/adshield-nm"
+  codesign --force --sign - "$SYSEXT_BUNDLE"
+  codesign --force --sign - "$APP_BUNDLE"
+  codesign --verify --strict --verbose=2 "$APP_BUNDLE"
 fi
 
 if [[ "$NOTARIZE" -eq 1 && -n "${ADSHIELD_NOTARY_PROFILE:-}" ]]; then

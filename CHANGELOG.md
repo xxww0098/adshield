@@ -2,6 +2,23 @@
 
 All notable changes to **AdShield** are documented in this file.
 
+## [v0.0.4] - 2026-11-29
+
+### Fixed
+- **macOS Tier 1 System Extension & Packaging**:
+  - Added `main.swift` entry point (`NEProvider.startSystemExtensionMode()` + `dispatchMain()`), linked `-lbsm`, set `-module-name AdShieldNetworkExtension`, substituted `$(PRODUCT_MODULE_NAME)` / `$(TeamIdentifierPrefix)` in plists, added main-app `AdShield.entitlements`, added `--arch` (`arm64`/`x86_64`/`universal`) + `CARGO_TARGET_DIR` support and inside-out ad-hoc re-signing for unsigned bundles in `scripts/package-macos-full.sh`.
+  - Fixed transparent direct TLS 1-byte `PrefixedStream` bypass and 512 B sniff truncation via bounded full ClientHello peeking (`read_tls_client_hello_head`), and carved Gate 0 (`0.0.0.0/32`, `::/128`) and Group B DNS/proxy IPs out of Group C NE excluded ranges.
+  - Split `ActiveTcpFlow` read/write halves to eliminate deadlocks, exported full 20-function TCP/UDP/H3/CA C-ABI, hot-reloaded snapshot rules and live encrypted DNS upstreams into `NetExtEngine`, supported zone-scoped IPv6 and domain endpoints, fixed IPv6 H3 upstream bind (`[::]:0`), completed Swift bidirectional TCP/RFC 7766 TCP DNS/UDP/QUIC/H3 relay with race-free `stopProxy` teardown and writable `.userDomainMask` sandbox container, wired `adshield-macos-helper` Unix IPC server, and tightened `is_tier1_eligible()` P0 safety gating so signed bundles never silently drop Tier 3 proxy when SysExt is inactive.
+- **Desktop Proxy Encrypted DNS, Streaming & Practical Reliability**:
+  - Routed desktop direct outbound dials through `DnsResolver::resolve_host_ips` (A/AAAA wire extraction, rule blocking, cache, CNAME uncloaking, `$dnsrewrite`, and SSRF guards) instead of OS `lookup_host` while keeping chained upstream proxies domain pass-through.
+  - Merged and cleanly restored macOS `networksetup` proxy bypass lists (fixing private/LAN `502`), evicted dead HTTP Keep-Alive upstream connections, streamed binary / `>16 MiB` responses without truncation or `Content-Length` corruption, logged actual HTTP methods in HAR entries, persisted desktop Layer 2 Root CA (`0600`) with live `/cert.cer` sync, and preferred `127.0.0.1:5353` (with ephemeral fallback) for the local DNS listener.
+- **Anti-DPI & Encrypted DNS Protocols**:
+  - Rewrote `AntiDpiWriter` as a bounded multi-write buffering state machine supporting fragmented and post-quantum (`>1.6 KiB`) TLS ClientHello records, fixed `poll_flush` state handling, and evaluated `$stealth` exemptions pre-handshake.
+  - Fixed hostname-only `sdns://` stamps (no longer forced onto `1.1.1.1`), preserved non-default stamp ports, enforced 32-byte `TBSCertificate` SHA-256 certificate pinning, and added bounded QUIC connection pooling for DoQ.
+  - Enabled `doh-h2`, `doq`, and `dnscrypt` on desktop builds and lightweight ring-only `dnscrypt` on mobile/`adshield-ffi`, propagated `custom_sdns_stamp` across iOS/Android tunnels (including Android `ACTION_START` sync), and aligned docs/UI labels with real capabilities.
+- **UI Safe-Area, E2E Suite & CI/Release Coverage**:
+  - Fixed Android toast safe-area overlap in `src/ui/feedback.rs`, updated `App.test.tsx` to 100% green (`67/67`), added `nsh test` and macOS arm64 SysExt link verification to `.github/workflows/ci.yml`, and wired `scripts/package-macos-full.sh` into `.github/workflows/release.yml`.
+
 ## [v0.0.3] - 2026-11-28
 
 ### Added

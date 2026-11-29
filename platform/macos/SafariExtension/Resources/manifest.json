@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AdShield Safari Assistant",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Local isolated-world Safari Web Extension companion for AdShield.",
   "permissions": [
     "nativeMessaging",
