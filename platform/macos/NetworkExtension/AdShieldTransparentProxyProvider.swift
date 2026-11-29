@@ -61,6 +61,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     private let engineLock = NSLock()
     private var engine: OpaquePointer?
     private var engineStopping: Bool = false
+    private var engineInFlightCount: Int = 0
     private let engineInFlightGroup = DispatchGroup()
 
     private var xpcListener: NSXPCListener?
@@ -137,12 +138,23 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
         // 3. Wait asynchronously off the main queue for ALL in-flight FFI calls across every queue
         // (`dnsQueue`, `tcpReadQueue`, `tcpWriteQueue`, `h3ReadQueue`, XPC, `scStoreQueue`) to exit
         // before freeing `Box<NetExtEngine>` via `adshield_netext_destroy`.
+        drainAndDestroyEngine(completionHandler: completionHandler)
+    }
+
+    private func drainAndDestroyEngine(completionHandler: @escaping () -> Void) {
         engineInFlightGroup.notify(queue: DispatchQueue.global(qos: .userInitiated)) { [weak self] in
             guard let self else {
                 completionHandler()
                 return
             }
             self.engineLock.lock()
+            if self.engineInFlightCount > 0 {
+                // Another teardown call (`withEngineForTeardown`) entered after the previous
+                // group drain scheduled this notification. Re-arm until count == 0 under `engineLock`.
+                self.engineLock.unlock()
+                self.drainAndDestroyEngine(completionHandler: completionHandler)
+                return
+            }
             let eng = self.engine
             self.engine = nil
             self.engineLock.unlock()
@@ -161,7 +173,8 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
     }
 
     /// Executes `body` with a guaranteed-live `NetExtEngine` pointer, tracking the call inside
-    /// `engineInFlightGroup` so `stopProxy` will NEVER destroy `engine` while `body` is running.
+    /// `engineInFlightCount` + `engineInFlightGroup` under `engineLock` so `stopProxy` will
+    /// NEVER destroy `engine` while `body` is running.
     @discardableResult
     private func withEngine<T>(_ body: (OpaquePointer) -> T) -> T? {
         engineLock.lock()
@@ -169,24 +182,36 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
             engineLock.unlock()
             return nil
         }
+        engineInFlightCount += 1
         engineInFlightGroup.enter()
         engineLock.unlock()
-        defer { engineInFlightGroup.leave() }
+        defer {
+            engineLock.lock()
+            engineInFlightCount -= 1
+            engineInFlightGroup.leave()
+            engineLock.unlock()
+        }
         return body(eng)
     }
 
     /// Teardown-only variant used strictly for `adshield_netext_close_tcp_flow` /
     /// `adshield_netext_close_h3_session`, permitted while `engineStopping == true` (before
-    /// `engineInFlightGroup` drains and frees `engine`).
+    /// `drainAndDestroyEngine` observes `engineInFlightCount == 0` under `engineLock` and frees `engine`).
     private func withEngineForTeardown(_ body: (OpaquePointer) -> Void) {
         engineLock.lock()
         guard let eng = engine else {
             engineLock.unlock()
             return
         }
+        engineInFlightCount += 1
         engineInFlightGroup.enter()
         engineLock.unlock()
-        defer { engineInFlightGroup.leave() }
+        defer {
+            engineLock.lock()
+            engineInFlightCount -= 1
+            engineInFlightGroup.leave()
+            engineLock.unlock()
+        }
         body(eng)
     }
 
