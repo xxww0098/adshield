@@ -1,5 +1,5 @@
 use std::{
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -8,8 +8,8 @@ use std::{
 };
 
 use adshield_dns::{
-    BlockMode, DnsError, DnsResolver, ExchangeFuture, ResolverConfig, UpstreamTransport,
-    parse_message,
+    BlockMode, DnsError, DnsResolver, DnsRewriteAction, DnsRewriteRule, ExchangeFuture,
+    ResolverConfig, UpstreamTransport, parse_message,
 };
 use adshield_filter::{DnsRecordType, FilterEngineBuilder};
 use adshield_proto::{
@@ -1162,6 +1162,7 @@ async fn dynamic_cert_cer_tracks_layer2_ca_activation_rotation_and_clearing() {
 #[derive(Debug, Clone)]
 enum MockAnswer {
     A(Ipv4Addr),
+    Aaaa(Ipv6Addr),
     CnameAndA(&'static str, Ipv4Addr),
 }
 
@@ -1223,6 +1224,17 @@ impl UpstreamTransport for MockDnsUpstream {
                             answers.extend_from_slice(&300u32.to_be_bytes()); // TTL
                             answers.extend_from_slice(&4u16.to_be_bytes());
                             answers.extend_from_slice(&ip.octets());
+                            ancount = 1;
+                        }
+                    }
+                    MockAnswer::Aaaa(ip6) => {
+                        if q.record_type == DnsRecordType::Aaaa {
+                            answers.extend_from_slice(&[0xc0, 0x0c]); // owner ptr
+                            answers.extend_from_slice(&28u16.to_be_bytes()); // AAAA
+                            answers.extend_from_slice(&1u16.to_be_bytes()); // IN
+                            answers.extend_from_slice(&300u32.to_be_bytes()); // TTL
+                            answers.extend_from_slice(&16u16.to_be_bytes());
+                            answers.extend_from_slice(&ip6.octets());
                             ancount = 1;
                         }
                     }
@@ -1475,4 +1487,111 @@ async fn outbound_dialer_uses_encrypted_dns_resolver_for_direct_dials_and_bypass
     proxy.stop().await;
     chained_task.abort();
     origin_task.abort();
+}
+
+#[tokio::test]
+async fn outbound_dialer_handles_dnsrewrite_ip_dnstype_fallback_and_paused_block_ipv6() {
+    let v4_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let v4_port = v4_listener.local_addr().unwrap().port();
+    let v4_task = tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = v4_listener.accept().await {
+            let _ = tcp.write_all(b"V4OK").await;
+        }
+    });
+
+    let v6_listener = TcpListener::bind("[::1]:0").await.unwrap();
+    let v6_port = v6_listener.local_addr().unwrap().port();
+    let v6_task = tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = v6_listener.accept().await {
+            let _ = tcp.write_all(b"V6OK").await;
+        }
+    });
+
+    let mock_dns = Arc::new(MockDnsUpstream::new(vec![
+        ("v4-fallback.example.test", MockAnswer::A(Ipv4Addr::LOCALHOST)),
+        ("v6-only.example.test", MockAnswer::Aaaa(Ipv6Addr::LOCALHOST)),
+    ]));
+
+    let resolver = make_resolver_with_upstream(
+        "||v4-fallback.example.test^$dnstype=AAAA\n",
+        Arc::clone(&mock_dns) as Arc<dyn UpstreamTransport>,
+    );
+    resolver.set_dns_rewrites(vec![
+        DnsRewriteRule {
+            domain_suffix: "rewritten-ip.example.test".to_owned(),
+            record_type: None,
+            action: DnsRewriteAction::Ip(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            list_id: "user".to_owned(),
+            raw: "||rewritten-ip.example.test^$dnsrewrite=127.0.0.1".to_owned(),
+        },
+        DnsRewriteRule {
+            domain_suffix: "rewritten-nx.example.test".to_owned(),
+            record_type: None,
+            action: DnsRewriteAction::Rcode(3),
+            list_id: "user".to_owned(),
+            raw: "||rewritten-nx.example.test^$dnsrewrite=NXDOMAIN".to_owned(),
+        },
+    ]);
+
+    let dialer = OutboundDialer::new(OutboundDialPolicy {
+        allow_loopback_targets: true,
+        allow_private_targets: true,
+        ..OutboundDialPolicy::default()
+    })
+    .with_resolver(Arc::clone(&resolver));
+
+    // 1. `$dnsrewrite` with an IP answer MUST succeed (NOT be rejected as Blocked!).
+    let (mut s_rw, used_p) = dialer
+        .dial("rewritten-ip.example.test", v4_port)
+        .await
+        .expect("$dnsrewrite IP rule must resolve & dial cleanly");
+    assert!(!used_p);
+    let mut b = [0u8; 4];
+    s_rw.read_exact(&mut b).await.unwrap();
+    assert_eq!(&b, b"V4OK");
+
+    // 2. `$dnsrewrite` with NXDOMAIN (no IPs) MUST return ProxyError::Blocked.
+    let nx_err = dialer
+        .dial("rewritten-nx.example.test", v4_port)
+        .await
+        .err()
+        .expect("$dnsrewrite=NXDOMAIN must fail");
+    assert!(
+        matches!(nx_err, ProxyError::Blocked(_)),
+        "expected ProxyError::Blocked for NXDOMAIN rewrite, got {nx_err:?}"
+    );
+
+    // 3. Single-record-type block `||v4-fallback.example.test^$dnstype=AAAA` MUST still dial IPv4!
+    let (mut s_v4, _) = dialer
+        .dial("v4-fallback.example.test", v4_port)
+        .await
+        .expect("$dnstype=AAAA block must still allow IPv4 A resolution");
+    s_v4.read_exact(&mut b).await.unwrap();
+    assert_eq!(&b, b"V4OK");
+
+    // 4. `block_ipv6 = true` with `protection_enabled = true` suppresses AAAA for v6-only host.
+    resolver.update_config(|c| {
+        c.protection_enabled = true;
+        c.block_ipv6 = true;
+    });
+    assert!(
+        dialer.dial("v6-only.example.test", v6_port).await.is_err(),
+        "active block_ipv6 must suppress AAAA"
+    );
+
+    // 5. Pausing protection (`protection_enabled = false`) while `block_ipv6 = true` MUST NOT
+    //    suppress AAAA — `v6-only.example.test` resolves `::1` and dials cleanly!
+    resolver.update_config(|c| {
+        c.protection_enabled = false;
+        c.block_ipv6 = true;
+    });
+    let (mut s_v6, _) = dialer
+        .dial("v6-only.example.test", v6_port)
+        .await
+        .expect("paused protection must not honor block_ipv6");
+    s_v6.read_exact(&mut b).await.unwrap();
+    assert_eq!(&b, b"V6OK");
+
+    v4_task.abort();
+    v6_task.abort();
 }

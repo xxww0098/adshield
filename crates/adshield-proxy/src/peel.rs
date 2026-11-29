@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use adshield_dns::{DnsResolver, build_query_packet};
+use adshield_dns::{DnsResolver, QueryOutcome, build_query_packet};
 use adshield_filter::DnsRecordType;
 use adshield_proto::{
     OutboundProxyConfig, OutboundProxyKind, TcpKeepaliveConfig, is_loopback_host,
@@ -624,8 +624,9 @@ impl OutboundDialer {
 }
 
 /// Resolves `host` to unique IPv4/IPv6 addresses through [`DnsResolver::resolve_wire`],
-/// preserving domain rules, cache, negative cache, `block_ipv6`, CNAME uncloaking, and
-/// configured encrypted upstream transports (DoH / DoT / DoQ / DNSCrypt).
+/// preserving domain rules, `$dnsrewrite` IPs, `$dnstype` single-family blocks, cache,
+/// negative cache, `protection_enabled && block_ipv6`, CNAME uncloaking, and configured
+/// encrypted upstream transports (DoH / DoT / DoQ / DNSCrypt).
 async fn resolve_host_ips_via_resolver(
     resolver: &DnsResolver,
     host: &str,
@@ -633,7 +634,8 @@ async fn resolve_host_ips_via_resolver(
     let q_a = build_query_packet(0x1001, host, DnsRecordType::A)
         .map_err(|e| ProxyError::Upstream(format!("invalid target host `{host}`: {e}")))?;
 
-    let block_ipv6 = resolver.config().block_ipv6;
+    let cfg = resolver.config();
+    let block_ipv6 = cfg.protection_enabled && cfg.block_ipv6;
     let (res_a, res_aaaa) = if block_ipv6 {
         (resolver.resolve_wire(&q_a).await, None)
     } else {
@@ -643,47 +645,47 @@ async fn resolve_host_ips_via_resolver(
         (a, Some(aaaa))
     };
 
-    if let Ok(ref pkt) = res_a
-        && pkt.entry.outcome.is_blocked()
-    {
-        return Err(ProxyError::Blocked(format!(
-            "DNS resolver blocked `{host}`"
-        )));
-    }
-    if let Some(Ok(ref pkt)) = res_aaaa
-        && pkt.entry.outcome.is_blocked()
-        && pkt.entry.matched_rule.as_deref() != Some("block-ipv6")
-    {
-        return Err(ProxyError::Blocked(format!(
-            "DNS resolver blocked `{host}`"
-        )));
-    }
-
     let mut ips: Vec<IpAddr> = Vec::new();
+    let mut saw_blocked = false;
     let mut first_err: Option<String> = None;
 
-    match res_a {
-        Ok(pkt) => {
-            for ip in extract_dns_answer_ips(&pkt.wire) {
-                if !ips.contains(&ip) {
-                    ips.push(ip);
+    for res in [Some(res_a), res_aaaa].into_iter().flatten() {
+        match res {
+            Ok(pkt) => match pkt.entry.outcome {
+                QueryOutcome::CnameBlocked => {
+                    return Err(ProxyError::Blocked(format!(
+                        "DNS resolver CNAME-blocked `{host}`"
+                    )));
                 }
-            }
-        }
-        Err(e) => first_err = Some(e.to_string()),
-    }
-
-    if let Some(aaaa_res) = res_aaaa {
-        match aaaa_res {
-            Ok(pkt) => {
-                if !pkt.entry.outcome.is_blocked() {
+                QueryOutcome::Blocked => {
+                    if pkt.entry.upstream_label == "DNS Rewrite" {
+                        let rewritten = extract_dns_answer_ips(&pkt.wire);
+                        if rewritten.is_empty() {
+                            saw_blocked = true;
+                        } else {
+                            for ip in rewritten {
+                                if !ips.contains(&ip) {
+                                    ips.push(ip);
+                                }
+                            }
+                        }
+                    } else if pkt.entry.matched_rule.as_deref() != Some("block-ipv6") {
+                        saw_blocked = true;
+                    }
+                }
+                QueryOutcome::Allowed => {
                     for ip in extract_dns_answer_ips(&pkt.wire) {
                         if !ips.contains(&ip) {
                             ips.push(ip);
                         }
                     }
                 }
-            }
+                QueryOutcome::Error => {
+                    if first_err.is_none() {
+                        first_err = Some(format!("DNS resolver error for `{host}`"));
+                    }
+                }
+            },
             Err(e) => {
                 if first_err.is_none() {
                     first_err = Some(e.to_string());
@@ -694,6 +696,12 @@ async fn resolve_host_ips_via_resolver(
 
     if !ips.is_empty() {
         return Ok(ips);
+    }
+
+    if saw_blocked {
+        return Err(ProxyError::Blocked(format!(
+            "DNS resolver blocked `{host}`"
+        )));
     }
 
     if let Some(err) = first_err {
