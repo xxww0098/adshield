@@ -457,16 +457,17 @@ fn start_vpn_service_on_env<'local>(
     env: &mut JNIEnv<'local>,
     context: &JObject<'local>,
     bypass_packages: &[String],
-    title: &str,
-    body: &str,
+    status_copy: (&str, &str),
+    upstream: (&str, Option<&str>),
 ) -> jni::errors::Result<bool> {
     ensure_vpn_natives_registered(env, context)?;
-    dispatch_vpn_service_intent(
+    dispatch_vpn_service_intent_full(
         env,
         context,
         ACTION_START,
         Some(bypass_packages),
-        Some((title, body)),
+        Some(status_copy),
+        Some(upstream),
         true,
     )?;
     Ok(true)
@@ -510,6 +511,8 @@ pub(in crate::mobile_platform) async fn prepare_and_start_vpn(
     bypass_packages: Vec<String>,
     title: String,
     body: String,
+    upstream_id: String,
+    custom_sdns_stamp: Option<String>,
 ) -> Result<bool, String> {
     let step = with_android_context(|env, context| {
         ensure_vpn_natives_registered(env, context)?;
@@ -522,8 +525,13 @@ pub(in crate::mobile_platform) async fn prepare_and_start_vpn(
             )?
             .l()?;
         if prepare_intent.is_null() {
-            let started =
-                start_vpn_service_on_env(env, context, &bypass_packages, &title, &body)?;
+            let started = start_vpn_service_on_env(
+                env,
+                context,
+                &bypass_packages,
+                (&title, &body),
+                (&upstream_id, custom_sdns_stamp.as_deref()),
+            )?;
             Ok(PrepareStep::Started(started))
         } else {
             let fut = nsh_android::activity::start_for_result(env, &prepare_intent);
@@ -540,7 +548,13 @@ pub(in crate::mobile_platform) async fn prepare_and_start_vpn(
         PrepareStep::NeedConsent(fut) => match fut.await {
             Ok(res) if res.code == nsh_android::activity::RESULT_OK => {
                 let started = with_android_context(|env, context| {
-                    start_vpn_service_on_env(env, context, &bypass_packages, &title, &body)
+                    start_vpn_service_on_env(
+                        env,
+                        context,
+                        &bypass_packages,
+                        (&title, &body),
+                        (&upstream_id, custom_sdns_stamp.as_deref()),
+                    )
                 })
                 .unwrap_or(false);
                 if started {

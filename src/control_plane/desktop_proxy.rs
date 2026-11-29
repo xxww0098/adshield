@@ -435,9 +435,15 @@ mod tests {
                 "expected 404 before Layer 2 activation"
             );
 
-            // Activate Layer 2 at runtime and push Root CA DER into the live proxy backend.
+            // Activate Layer 2 at runtime: install the minted intermediate CA on `TlsMitmEngine`
+            // and push Root CA DER into the live proxy backend (mirroring `activate_https_mitm_layer2`
+            // so `/cert.cer` works with both static pipeline DER and bound `TlsMitmEngine` lookups).
             let root = RootCaMaterial::generate_local_personal_ca().expect("generate CA");
+            let inter = root
+                .mint_intermediate_ca(std::time::Duration::from_secs(3600))
+                .expect("mint intermediate CA");
             let der = root.cert_der().to_vec();
+            tls.install_intermediate_ca(inter);
             backend.set_root_ca_der(Some(der.clone()));
             cfg.https.enabled = true;
             let _ = backend.apply_config(&cfg).expect("apply config");
@@ -451,7 +457,8 @@ mod tests {
             assert!(head.starts_with("HTTP/1.1 200"), "unexpected status: {head}");
             assert_eq!(&resp_after[sep + 4..], der.as_slice());
 
-            // Disabling Layer 2 clears `/cert.cer` immediately back to 404.
+            // Disabling Layer 2 clears both the intermediate CA and proxy DER immediately back to 404.
+            tls.clear_intermediate_ca();
             backend.set_root_ca_der(None);
             let resp_cleared = fetch_cert_cer(addr).await;
             assert!(

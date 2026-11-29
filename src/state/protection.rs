@@ -374,6 +374,8 @@ impl AppController {
     pub(super) fn start_embedded_android_vpn(&self, seq: u64, revert_to: bool, delay_consent: bool) {
         let bypass = self.bypassed_apps.get_untracked();
         let (title, body) = self.build_mobile_status_notif_copy();
+        let upstream_id = self.upstream_id.get_untracked();
+        let custom_sdns_stamp = self.custom_sdns_stamp.get_untracked();
         let ctrl = self.clone();
         drop(self.spawn_root(async move {
             #[cfg(not(target_arch = "wasm32"))]
@@ -386,8 +388,14 @@ impl AppController {
             let _ = delay_consent;
 
             let rejection_reason: Option<String> =
-                match crate::mobile_platform::android_prepare_and_start_vpn(bypass, title, body)
-                    .await
+                match crate::mobile_platform::android_prepare_and_start_vpn(
+                    bypass,
+                    title,
+                    body,
+                    upstream_id,
+                    custom_sdns_stamp,
+                )
+                .await
                 {
                     Ok(true) => None,
                     Ok(false) => Some(

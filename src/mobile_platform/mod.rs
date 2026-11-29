@@ -101,14 +101,29 @@ pub async fn android_prepare_and_start_vpn(
     bypass_packages: Vec<String>,
     title: String,
     body: String,
+    upstream_id: String,
+    custom_sdns_stamp: Option<String>,
 ) -> Result<bool, String> {
     #[cfg(target_os = "android")]
     {
-        android::vpn::prepare_and_start_vpn(bypass_packages, title, body).await
+        android::vpn::prepare_and_start_vpn(
+            bypass_packages,
+            title,
+            body,
+            upstream_id,
+            custom_sdns_stamp,
+        )
+        .await
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (bypass_packages, title, body);
+        let _ = (
+            bypass_packages,
+            title,
+            body,
+            upstream_id,
+            custom_sdns_stamp,
+        );
         Ok(false)
     }
 }
