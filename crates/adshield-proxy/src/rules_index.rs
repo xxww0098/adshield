@@ -121,6 +121,9 @@ pub struct HttpEvalOutcome {
     pub disable_jsinject: bool,
     pub disable_content: bool,
     pub disable_stealth: bool,
+    /// `true` when at least one matched `$stealth` exception had no sub-option restriction
+    /// (i.e. blanket `@@||site^$stealth`), disabling all Stealth + AntiDPI features.
+    pub blanket_stealth_exempt: bool,
     pub stealth_exempt_options: Vec<String>,
     pub redirect_resource: Option<String>,
     pub csp_directives: Vec<String>,
@@ -358,21 +361,28 @@ impl HttpRuleIndex {
             }
             if rt.contains(RuleTypeFlags::STEALTH) {
                 out.disable_stealth = true;
+                let mut had_specific_opt = false;
                 for p in &entry.rule.modifier_params {
                     if p.rule_type == RuleTypeFlags::STEALTH && !p.value.is_empty() {
+                        had_specific_opt = true;
                         out.stealth_exempt_options.push(p.value.clone());
                     }
                 }
+                if !had_specific_opt {
+                    out.blanket_stealth_exempt = true;
+                }
             }
             // Full document whitelist (`@@||site^$document`) disables all filtering.
-            if entry.rule.resources.contains(ResourceTypeFlags::DOCUMENT)
-                && rt == RuleTypeFlags::WHITELIST
+            if entry.rule.resources == ResourceTypeFlags::DOCUMENT
+                && (rt == RuleTypeFlags::WHITELIST
+                    || rt.bits() == (RuleTypeFlags::WHITELIST.bits() | RuleTypeFlags::URL_BLOCK.bits()))
             {
                 out.whitelisted_all = true;
                 out.disable_elemhide = true;
                 out.disable_jsinject = true;
                 out.disable_content = true;
                 out.disable_stealth = true;
+                out.blanket_stealth_exempt = true;
             }
             // Pure URL block exception (`@@||domain^`)
             if is_plain_url_exception(rt) {

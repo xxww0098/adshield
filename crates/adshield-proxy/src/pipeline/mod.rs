@@ -4,12 +4,15 @@ mod http_session;
 mod tls_mitm;
 
 use std::{
+    collections::VecDeque,
     net::IpAddr,
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    task::{Context, Poll},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use adshield_dns::DnsResolver;
@@ -18,8 +21,8 @@ use adshield_proto::{EventAction, EventProtocol, FilteringEvent, ResourceTypeFla
 use adshield_tls::{TlsMitmEngine, parse_client_hello_preview};
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Request, Response, Uri, header};
-use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
+use http_body_util::{BodyExt, Full, combinators::BoxBody};
+use hyper::body::{Body, Frame, Incoming, SizeHint};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, copy_bidirectional},
     sync::broadcast,
@@ -27,6 +30,7 @@ use tokio::{
 
 use self::{http_session::serve_plain_http_connection, tls_mitm::run_two_leg_tls_mitm};
 use crate::{
+    ProxyError,
     antidpi::AntiDpiWriter,
     filters::{FilterPipeline, ImmediateHttpResponse, VIRTUAL_LOCAL_API_HOST},
     peel::{
@@ -35,7 +39,187 @@ use crate::{
     },
 };
 
-const MAX_BUFFERED_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const MAX_BUFFERED_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum bytes accumulated when sniffing a TLS ClientHello record (`5 + 16 KiB` RFC 8446 max).
+pub(super) const MAX_TLS_CLIENT_HELLO_SNIFF_BYTES: usize = 16 * 1024 + 5;
+const TLS_CLIENT_HELLO_SNIFF_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Unified boxed HTTP body supporting both buffered rewritten payloads and zero-truncation
+/// streaming pass-through of arbitrary-size responses/requests.
+pub(super) type ProxyBody = BoxBody<Bytes, hyper::Error>;
+
+/// Wraps an already-buffered byte payload into a [`ProxyBody`].
+pub(super) fn full_proxy_body(bytes: impl Into<Bytes>) -> ProxyBody {
+    Full::new(bytes.into())
+        .map_err(|never| match never {})
+        .boxed()
+}
+
+/// Streams already-collected prefix chunks followed seamlessly by the remaining `Incoming` body
+/// (used when a chunked response/request unexpectedly crosses the 16 MiB inspection cap so we
+/// never silently truncate data or corrupt `Content-Length`).
+pub(super) struct PrefixedIncomingBody {
+    prefix: VecDeque<Bytes>,
+    rest: Option<Incoming>,
+    pending_err: Option<hyper::Error>,
+}
+
+impl Body for PrefixedIncomingBody {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        if let Some(chunk) = self.prefix.pop_front() {
+            return Poll::Ready(Some(Ok(Frame::data(chunk))));
+        }
+        if let Some(err) = self.pending_err.take() {
+            return Poll::Ready(Some(Err(err)));
+        }
+        if let Some(rest) = self.rest.as_mut() {
+            return Pin::new(rest).poll_frame(cx);
+        }
+        Poll::Ready(None)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.prefix.is_empty()
+            && self.pending_err.is_none()
+            && self.rest.as_ref().is_none_or(Body::is_end_stream)
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        let pref_len = self.prefix.iter().map(Bytes::len).sum::<usize>() as u64;
+        let mut out = SizeHint::new();
+        if let Some(ref rest) = self.rest {
+            let rest_hint = rest.size_hint();
+            out.set_lower(rest_hint.lower().saturating_add(pref_len));
+            if let Some(upper) = rest_hint.upper() {
+                out.set_upper(upper.saturating_add(pref_len));
+            }
+        } else {
+            out.set_exact(pref_len);
+        }
+        out
+    }
+}
+
+/// Result of attempting to collect an `Incoming` HTTP body within `max_bytes`.
+pub(super) enum CollectedBody {
+    /// Entire body fit within `max_bytes` cleanly.
+    Complete(Vec<u8>),
+    /// Body exceeded `max_bytes` or hit a stream error; caller MUST stream it through untouched.
+    Stream(ProxyBody),
+}
+
+/// Collects an `Incoming` body up to `max_bytes`. If the stream exceeds `max_bytes`, returns a
+/// [`CollectedBody::Stream`] that seamlessly yields all already-buffered chunks followed by the
+/// rest of `body` with ZERO truncation!
+pub(super) async fn collect_body_or_stream(mut body: Incoming, max_bytes: usize) -> CollectedBody {
+    let mut chunks: VecDeque<Bytes> = VecDeque::new();
+    let mut total_len = 0usize;
+
+    while let Some(frame_res) = body.frame().await {
+        match frame_res {
+            Ok(frame) => {
+                if let Ok(data) = frame.into_data() {
+                    if data.is_empty() {
+                        continue;
+                    }
+                    if total_len.saturating_add(data.len()) > max_bytes {
+                        chunks.push_back(data);
+                        return CollectedBody::Stream(
+                            PrefixedIncomingBody {
+                                prefix: chunks,
+                                rest: Some(body),
+                                pending_err: None,
+                            }
+                            .boxed(),
+                        );
+                    }
+                    total_len += data.len();
+                    chunks.push_back(data);
+                }
+            }
+            Err(err) => {
+                return CollectedBody::Stream(
+                    PrefixedIncomingBody {
+                        prefix: chunks,
+                        rest: None,
+                        pending_err: Some(err),
+                    }
+                    .boxed(),
+                );
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(total_len);
+    for chunk in chunks {
+        out.extend_from_slice(&chunk);
+    }
+    CollectedBody::Complete(out)
+}
+
+/// Accumulates the complete initial TLS ClientHello record (`5 + rec_len`, capped at
+/// [`MAX_TLS_CLIENT_HELLO_SNIFF_BYTES`]) across arbitrarily fragmented reads (including 1-byte
+/// `PrefixedStream` prefixes and >1.6 KiB post-quantum `X25519MLKEM768` ClientHellos).
+///
+/// Exits immediately without waiting for more bytes when the stream is clearly non-TLS
+/// (first byte != `0x16`, second byte != `0x03`, or handshake type != `0x01`).
+pub(crate) async fn read_tls_client_hello_head<S: AsyncRead + Unpin>(
+    stream: &mut S,
+) -> Result<Vec<u8>, ProxyError> {
+    let deadline = tokio::time::Instant::now() + TLS_CLIENT_HELLO_SNIFF_TIMEOUT;
+    let mut buf = Vec::with_capacity(512);
+    let mut tmp = [0u8; 2048];
+
+    loop {
+        let max_read = if buf.len() >= 5 {
+            let rec_len = usize::from(u16::from_be_bytes([buf[3], buf[4]]));
+            let target_len = (5 + rec_len).min(MAX_TLS_CLIENT_HELLO_SNIFF_BYTES);
+            if buf.len() >= target_len {
+                break;
+            }
+            (target_len - buf.len()).min(tmp.len())
+        } else {
+            (MAX_TLS_CLIENT_HELLO_SNIFF_BYTES - buf.len()).min(tmp.len())
+        };
+
+        if max_read == 0 {
+            break;
+        }
+
+        let n = match tokio::time::timeout_at(deadline, stream.read(&mut tmp[..max_read])).await {
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => return Err(ProxyError::Io(e)),
+            Err(_) => {
+                return Err(ProxyError::Timeout(
+                    "reading TLS ClientHello head timed out",
+                ));
+            }
+        };
+
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+
+        if buf[0] != 0x16 {
+            break;
+        }
+        if buf.len() >= 2 && buf[1] != 0x03 {
+            break;
+        }
+        if buf.len() >= 6 && buf[5] != 0x01 {
+            break;
+        }
+    }
+
+    Ok(buf)
+}
 
 /// Shared immutable/lock-free runtime context injected into every connection task.
 pub struct PipelineContext {
@@ -54,13 +238,15 @@ impl std::fmt::Debug for PipelineContext {
 }
 
 impl PipelineContext {
-    /// Creates a new [`PipelineContext`].
+    /// Creates a new [`PipelineContext`] and binds `tls` dynamically into `filters` so
+    /// `/cert.cer` always serves the live Root CA DER.
     #[must_use]
     pub fn new(
         resolver: Arc<DnsResolver>,
         tls: Arc<TlsMitmEngine>,
         filters: Arc<FilterPipeline>,
     ) -> Self {
+        filters.bind_tls_engine(Arc::clone(&tls));
         let (events_tx, _) = broadcast::channel(512);
         Self {
             resolver,
@@ -93,6 +279,7 @@ pub async fn serve_client_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'sta
     default_direct_target: Option<(String, u16)>,
     app_name: Option<String>,
 ) {
+    let dialer = dialer.with_resolver_if_absent(Arc::clone(&ctx.resolver));
     let session_id = ctx.alloc_session_id();
     let peeled = match peel_inbound_stream(stream, default_direct_target).await {
         Ok(p) => p,
@@ -196,6 +383,31 @@ async fn handle_tunnel<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         // Layer 1 zero-CA mode (or SSL-excluded domain): dial upstream first, fail closed on unreachable proxy!
         let (upstream, used_proxy) = match dialer.dial(&target_host, target_port).await {
             Ok(pair) => pair,
+            Err(ProxyError::Blocked(_)) => {
+                send_tunnel_rejected(&mut client, kind, true).await;
+                ctx.emit_event(FilteringEvent {
+                    session_id,
+                    request_id: ctx.alloc_request_id(),
+                    timestamp_ms: now_ms(),
+                    app_name,
+                    process_id: None,
+                    remote_addr: target_host.clone(),
+                    remote_port: target_port,
+                    protocol: EventProtocol::Tls,
+                    domain: target_host,
+                    url_path: None,
+                    resource_type: ResourceTypeFlags::OTHER,
+                    third_party: false,
+                    action: EventAction::Blocked,
+                    applied_rules: Vec::new(),
+                    stealth_flags: 0,
+                    outbound_proxy_used: false,
+                    elapsed_us: started.elapsed().as_micros() as u64,
+                    bytes_sent: 0,
+                    bytes_received: 0,
+                });
+                return;
+            }
             Err(err) => {
                 tracing::debug!(host = %target_host, port = target_port, error = %err, "Tunnel upstream dial failed");
                 send_tunnel_rejected(&mut client, kind, false).await;
@@ -205,8 +417,13 @@ async fn handle_tunnel<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         if send_tunnel_established(&mut client, kind).await.is_err() {
             return;
         }
-        let anti_dpi_exempt = Arc::new(AtomicBool::new(false));
-        let mut wrapped_up = AntiDpiWriter::new(upstream, cfg.stealth.anti_dpi.clone(), anti_dpi_exempt);
+        // Evaluate `$stealth` / `$document` exemption BEFORE forwarding the ClientHello!
+        let anti_dpi_exempt = Arc::new(AtomicBool::new(
+            ctx.filters
+                .is_anti_dpi_exempt(&target_host, app_name.as_deref()),
+        ));
+        let mut wrapped_up =
+            AntiDpiWriter::new(upstream, cfg.stealth.anti_dpi.clone(), anti_dpi_exempt);
         let (sent, recv) = copy_bidirectional(&mut client, &mut wrapped_up)
             .await
             .unwrap_or((0, 0));
@@ -234,19 +451,20 @@ async fn handle_tunnel<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         return;
     }
 
-    // Layer 2 explicit HTTPS MITM path: acknowledge tunnel, then peek first bytes to confirm TLS ClientHello.
+    // Layer 2 explicit HTTPS MITM path: acknowledge tunnel, then accumulate the complete
+    // ClientHello record (handling fragmentation and >1.6 KiB PQ key_share extensions).
     if send_tunnel_established(&mut client, kind).await.is_err() {
         return;
     }
-    let mut sniff = [0u8; 512];
-    let n = match client.read(&mut sniff).await {
-        Ok(n) if n > 0 => n,
-        _ => return,
+    let Ok(head_bytes) = read_tls_client_hello_head(&mut client).await else {
+        return;
     };
-    let head_bytes = sniff[..n].to_vec();
+    if head_bytes.is_empty() {
+        return;
+    }
 
     // If inner stream is NOT TLS Handshake (0x16 0x03), tunnel raw bytes cleanly (WebSocket/SSH/custom TCP).
-    if head_bytes.len() < 3 || head_bytes[0] != 0x16 || head_bytes[1] != 0x03 {
+    if head_bytes.len() < 5 || head_bytes[0] != 0x16 || head_bytes[1] != 0x03 {
         if let Ok((mut upstream, _)) = dialer.dial(&target_host, target_port).await {
             let mut pref = PrefixedStream::new(head_bytes, client);
             let _ = copy_bidirectional(&mut pref, &mut upstream).await;
@@ -254,7 +472,7 @@ async fn handle_tunnel<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         return;
     }
 
-    // Re-check SNI inside ClientHello against SSL exclusions (important when CONNECT used an IP literal!).
+    // Re-check SNI inside ClientHello against blocklists & SSL exclusions (important when CONNECT used an IP literal!).
     let preview = parse_client_hello_preview(&head_bytes);
     let effective_host = preview
         .as_ref()
@@ -262,13 +480,48 @@ async fn handle_tunnel<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .unwrap_or_else(|| target_host.clone());
 
     if !effective_host.eq_ignore_ascii_case(VIRTUAL_LOCAL_API_HOST)
+        && !effective_host.eq_ignore_ascii_case(&target_host)
+        && check_target_blocked(&ctx, &effective_host, target_port, app_name.as_deref(), &dialer)
+    {
+        ctx.emit_event(FilteringEvent {
+            session_id,
+            request_id: ctx.alloc_request_id(),
+            timestamp_ms: now_ms(),
+            app_name,
+            process_id: None,
+            remote_addr: target_host,
+            remote_port: target_port,
+            protocol: EventProtocol::Tls,
+            domain: effective_host,
+            url_path: None,
+            resource_type: ResourceTypeFlags::OTHER,
+            third_party: false,
+            action: EventAction::Blocked,
+            applied_rules: Vec::new(),
+            stealth_flags: 0,
+            outbound_proxy_used: dialer.uses_outbound_proxy(),
+            elapsed_us: started.elapsed().as_micros() as u64,
+            bytes_sent: 0,
+            bytes_received: 0,
+        });
+        return;
+    }
+
+    if !effective_host.eq_ignore_ascii_case(VIRTUAL_LOCAL_API_HOST)
         && ctx.tls.is_excluded(&effective_host, app_name.as_deref())
     {
         if let Ok((upstream, _)) = dialer.dial(&target_host, target_port).await {
+            let is_exempt = ctx
+                .filters
+                .is_anti_dpi_exempt(&effective_host, app_name.as_deref())
+                || (!effective_host.eq_ignore_ascii_case(&target_host)
+                    && ctx
+                        .filters
+                        .is_anti_dpi_exempt(&target_host, app_name.as_deref()));
             let mut wrapped = AntiDpiWriter::new(
                 upstream,
                 cfg.stealth.anti_dpi.clone(),
-                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(is_exempt)),
             );
             let mut pref = PrefixedStream::new(head_bytes, client);
             let _ = copy_bidirectional(&mut pref, &mut wrapped).await;
@@ -299,23 +552,46 @@ async fn handle_direct_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'static
     dialer: OutboundDialer,
     app_name: Option<String>,
 ) {
+    let started = Instant::now();
     let cfg = ctx.filters.config();
     if check_target_blocked(&ctx, &target_host, target_port, app_name.as_deref(), &dialer) {
         return;
     }
-    let mut sniff = [0u8; 512];
-    let n = match stream.read(&mut sniff).await {
-        Ok(n) if n > 0 => n,
-        _ => return,
+    let Ok(head) = read_tls_client_hello_head(&mut stream).await else {
+        return;
     };
-    let head = sniff[..n].to_vec();
-    if head.len() >= 3 && head[0] == 0x16 && head[1] == 0x03 {
+    if head.is_empty() {
+        return;
+    }
+    if head.len() >= 5 && head[0] == 0x16 && head[1] == 0x03 {
         let sni = parse_client_hello_preview(&head)
             .and_then(|p| p.sni)
             .unwrap_or_else(|| target_host.clone());
-        if !sni.eq_ignore_ascii_case(&target_host)
+        if !sni.eq_ignore_ascii_case(VIRTUAL_LOCAL_API_HOST)
+            && !sni.eq_ignore_ascii_case(&target_host)
             && check_target_blocked(&ctx, &sni, target_port, app_name.as_deref(), &dialer)
         {
+            ctx.emit_event(FilteringEvent {
+                session_id,
+                request_id: ctx.alloc_request_id(),
+                timestamp_ms: now_ms(),
+                app_name,
+                process_id: None,
+                remote_addr: target_host,
+                remote_port: target_port,
+                protocol: EventProtocol::Tls,
+                domain: sni,
+                url_path: None,
+                resource_type: ResourceTypeFlags::OTHER,
+                third_party: false,
+                action: EventAction::Blocked,
+                applied_rules: Vec::new(),
+                stealth_flags: 0,
+                outbound_proxy_used: dialer.uses_outbound_proxy(),
+                elapsed_us: started.elapsed().as_micros() as u64,
+                bytes_sent: 0,
+                bytes_received: 0,
+            });
             return;
         }
         let pref = PrefixedStream::new(head, stream);
@@ -329,10 +605,15 @@ async fn handle_direct_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'static
             return;
         }
         if let Ok((upstream, _)) = dialer.dial(&target_host, target_port).await {
+            let is_exempt = ctx.filters.is_anti_dpi_exempt(&sni, app_name.as_deref())
+                || (!sni.eq_ignore_ascii_case(&target_host)
+                    && ctx
+                        .filters
+                        .is_anti_dpi_exempt(&target_host, app_name.as_deref()));
             let mut wrapped = AntiDpiWriter::new(
                 upstream,
                 cfg.stealth.anti_dpi.clone(),
-                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(is_exempt)),
             );
             let mut pref = pref;
             let _ = copy_bidirectional(&mut pref, &mut wrapped).await;
@@ -370,7 +651,7 @@ pub(super) fn check_target_blocked(
         .blocked
 }
 
-pub(super) fn build_hyper_response(imm: ImmediateHttpResponse) -> Response<Full<Bytes>> {
+pub(super) fn build_hyper_response(imm: ImmediateHttpResponse) -> Response<ProxyBody> {
     let mut builder = Response::builder()
         .status(imm.status)
         .header(header::CONTENT_TYPE, imm.content_type)
@@ -384,21 +665,8 @@ pub(super) fn build_hyper_response(imm: ImmediateHttpResponse) -> Response<Full<
         }
     }
     builder
-        .body(Full::new(Bytes::from(imm.body)))
-        .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())))
-}
-
-pub(super) async fn collect_body_bounded(mut body: Incoming, max_bytes: usize) -> Vec<u8> {
-    let mut out = Vec::new();
-    while let Some(Ok(frame)) = body.frame().await {
-        if let Some(data) = frame.data_ref() {
-            if out.len().saturating_add(data.len()) > max_bytes {
-                break;
-            }
-            out.extend_from_slice(data);
-        }
-    }
-    out
+        .body(full_proxy_body(imm.body))
+        .unwrap_or_else(|_| Response::new(full_proxy_body(Bytes::new())))
 }
 
 pub(super) fn extract_request_host_port(req: &Request<Incoming>, def_host: &str, def_port: u16) -> (String, u16) {

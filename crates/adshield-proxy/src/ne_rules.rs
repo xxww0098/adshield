@@ -5,10 +5,10 @@
 //! endpoints such as FlClash `127.0.0.1:7890`). Pure Rust — fully unit-tested on all platforms
 //! and consumed directly by Phase 4's `adshield-netext-ffi` Swift bridge.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use adshield_proto::ServiceConfig;
-use ipnet::IpNet;
+use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 use serde::{Deserialize, Serialize};
 
 /// Transport protocol filter for an NE network rule.
@@ -100,6 +100,24 @@ pub fn compute_ne_rules(
         }
     }
 
+    // ---- Group A (Gate 0): Null-IP fast-reset endpoints (`0.0.0.0/32` & `::/128`) ----
+    let v4_null_ip = IpNet::from(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let v6_null_ip = IpNet::from(IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+    for null_cidr in [v4_null_ip, v6_null_ip] {
+        out.included.push(NeNetworkRuleSpec {
+            cidr: null_cidr,
+            port: None,
+            protocol: NeRuleProtocol::Any,
+            applies_to_loopback: false,
+            label: "group-a-gate0-null-ip".to_owned(),
+        });
+    }
+
+    // Track every Gate 0 + Group B host CIDR that Group C (`excludedNetworkRules`) MUST NOT
+    // shadow, because Apple's `NETransparentProxyNetworkSettings` lets `excludedNetworkRules`
+    // override `includedNetworkRules`.
+    let mut protected_cidrs: Vec<IpNet> = vec![v4_null_ip, v6_null_ip];
+
     // ---- Group B: `catchMoreTraffic` (system DNS servers + local/outbound proxies) ----
     if cfg.dns.enabled {
         for &dns_ip in &host_ctx.system_dns_servers {
@@ -107,8 +125,10 @@ pub fn compute_ne_rules(
             if is_lo && !cfg.network.filter_loopback_connections {
                 continue;
             }
+            let cidr = IpNet::from(dns_ip);
+            protected_cidrs.push(cidr);
             out.included.push(NeNetworkRuleSpec {
-                cidr: IpNet::from(dns_ip),
+                cidr,
                 port: Some(53),
                 protocol: NeRuleProtocol::Any,
                 applies_to_loopback: is_lo,
@@ -118,8 +138,10 @@ pub fn compute_ne_rules(
     }
 
     for &proxy_addr in &host_ctx.detected_system_proxies {
+        let cidr = IpNet::from(proxy_addr.ip());
+        protected_cidrs.push(cidr);
         out.included.push(NeNetworkRuleSpec {
-            cidr: IpNet::from(proxy_addr.ip()),
+            cidr,
             port: Some(proxy_addr.port()),
             protocol: NeRuleProtocol::Tcp,
             applies_to_loopback: proxy_addr.ip().is_loopback(),
@@ -131,8 +153,10 @@ pub fn compute_ne_rules(
         && up.enabled
         && let Ok(ip) = up.host.parse::<IpAddr>()
     {
+        let cidr = IpNet::from(ip);
+        protected_cidrs.push(cidr);
         out.included.push(NeNetworkRuleSpec {
-            cidr: IpNet::from(ip),
+            cidr,
             port: Some(up.port),
             protocol: NeRuleProtocol::Tcp,
             applies_to_loopback: ip.is_loopback(),
@@ -142,8 +166,10 @@ pub fn compute_ne_rules(
 
     for raw_ep in &cfg.network.forcibly_filtered_endpoints {
         if let Ok(sock) = raw_ep.parse::<SocketAddr>() {
+            let cidr = IpNet::from(sock.ip());
+            protected_cidrs.push(cidr);
             out.included.push(NeNetworkRuleSpec {
-                cidr: IpNet::from(sock.ip()),
+                cidr,
                 port: Some(sock.port()),
                 protocol: NeRuleProtocol::Any,
                 applies_to_loopback: sock.ip().is_loopback(),
@@ -152,7 +178,12 @@ pub fn compute_ne_rules(
         }
     }
 
+    protected_cidrs.sort_unstable();
+    protected_cidrs.dedup();
+
     // ---- Group C: Excluded ranges (unspecified, multicast, link-local, LAN, user routes/ports) ----
+    // Carve out Gate 0 (`0.0.0.0/32`, `::/128`) and all Group B IPs via exact CIDR subtraction
+    // so Apple's `excludedNetworkRules` precedence never swallows Gate 0 or LAN DNS servers.
     const STATIC_EXCLUDES: &[&str] = &[
         "0.0.0.0/8",
         "::/16",
@@ -162,37 +193,43 @@ pub fn compute_ne_rules(
     ];
     for raw in STATIC_EXCLUDES {
         if let Ok(cidr) = raw.parse::<IpNet>() {
-            out.excluded.push(NeNetworkRuleSpec {
-                cidr,
-                port: None,
-                protocol: NeRuleProtocol::Any,
-                applies_to_loopback: false,
-                label: "group-c-system-reserved".to_owned(),
-            });
+            for carved in subtract_cidrs(cidr, &protected_cidrs) {
+                out.excluded.push(NeNetworkRuleSpec {
+                    cidr: carved,
+                    port: None,
+                    protocol: NeRuleProtocol::Any,
+                    applies_to_loopback: false,
+                    label: "group-c-system-reserved".to_owned(),
+                });
+            }
         }
     }
 
     if !cfg.network.filter_local_networks {
         for &lan in &host_ctx.active_lan_subnets {
-            out.excluded.push(NeNetworkRuleSpec {
-                cidr: lan,
-                port: None,
-                protocol: NeRuleProtocol::Any,
-                applies_to_loopback: false,
-                label: "group-c-active-lan".to_owned(),
-            });
+            for carved in subtract_cidrs(lan, &protected_cidrs) {
+                out.excluded.push(NeNetworkRuleSpec {
+                    cidr: carved,
+                    port: None,
+                    protocol: NeRuleProtocol::Any,
+                    applies_to_loopback: false,
+                    label: "group-c-active-lan".to_owned(),
+                });
+            }
         }
     }
 
     for raw_route in &cfg.network.exclude_routes {
         if let Ok(cidr) = raw_route.trim().parse::<IpNet>() {
-            out.excluded.push(NeNetworkRuleSpec {
-                cidr,
-                port: None,
-                protocol: NeRuleProtocol::Any,
-                applies_to_loopback: false,
-                label: "group-c-user-route".to_owned(),
-            });
+            for carved in subtract_cidrs(cidr, &protected_cidrs) {
+                out.excluded.push(NeNetworkRuleSpec {
+                    cidr: carved,
+                    port: None,
+                    protocol: NeRuleProtocol::Any,
+                    applies_to_loopback: false,
+                    label: "group-c-user-route".to_owned(),
+                });
+            }
         }
     }
 
@@ -217,4 +254,210 @@ pub fn compute_ne_rules(
     }
 
     out
+}
+
+/// Exact CIDR set subtraction: returns the minimal disjoint cover of `base \ holes`.
+#[must_use]
+pub fn subtract_cidrs(base: IpNet, holes: &[IpNet]) -> Vec<IpNet> {
+    let mut current = vec![base.trunc()];
+    for &hole in holes {
+        let hole = hole.trunc();
+        if matches!(
+            (base, hole),
+            (IpNet::V4(_), IpNet::V6(_)) | (IpNet::V6(_), IpNet::V4(_))
+        ) {
+            continue;
+        }
+        let mut next = Vec::with_capacity(current.len());
+        for net in current {
+            subtract_single_cidr(net, hole, &mut next);
+        }
+        current = next;
+        if current.is_empty() {
+            break;
+        }
+    }
+    current.sort_unstable();
+    current
+}
+
+fn subtract_single_cidr(base: IpNet, hole: IpNet, out: &mut Vec<IpNet>) {
+    match (base, hole) {
+        (IpNet::V4(b), IpNet::V4(h)) => subtract_v4(b, h, out),
+        (IpNet::V6(b), IpNet::V6(h)) => subtract_v6(b, h, out),
+        _ => out.push(base),
+    }
+}
+
+fn subtract_v4(base: Ipv4Net, hole: Ipv4Net, out: &mut Vec<IpNet>) {
+    if hole.contains(&base) {
+        return;
+    }
+    if !base.contains(&hole) {
+        out.push(IpNet::V4(base));
+        return;
+    }
+
+    let mut cur = base;
+    while cur.prefix_len() < hole.prefix_len() {
+        let next_prefix = cur.prefix_len() + 1;
+        let base_bits = u32::from(cur.network());
+        let bit = 1u32 << (32 - next_prefix);
+        let left = Ipv4Net::new(Ipv4Addr::from(base_bits), next_prefix).expect("valid v4 prefix");
+        let right =
+            Ipv4Net::new(Ipv4Addr::from(base_bits | bit), next_prefix).expect("valid v4 prefix");
+        if left.contains(&hole) {
+            out.push(IpNet::V4(right));
+            cur = left;
+        } else {
+            out.push(IpNet::V4(left));
+            cur = right;
+        }
+    }
+}
+
+fn subtract_v6(base: Ipv6Net, hole: Ipv6Net, out: &mut Vec<IpNet>) {
+    if hole.contains(&base) {
+        return;
+    }
+    if !base.contains(&hole) {
+        out.push(IpNet::V6(base));
+        return;
+    }
+
+    let mut cur = base;
+    while cur.prefix_len() < hole.prefix_len() {
+        let next_prefix = cur.prefix_len() + 1;
+        let base_bits = u128::from(cur.network());
+        let bit = 1u128 << (128 - next_prefix);
+        let left = Ipv6Net::new(Ipv6Addr::from(base_bits), next_prefix).expect("valid v6 prefix");
+        let right =
+            Ipv6Net::new(Ipv6Addr::from(base_bits | bit), next_prefix).expect("valid v6 prefix");
+        if left.contains(&hole) {
+            out.push(IpNet::V6(right));
+            cur = left;
+        } else {
+            out.push(IpNet::V6(left));
+            cur = right;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_shadowed_by_group_c(
+        rules: &ComputedNeRuleSet,
+        ip: IpAddr,
+        port: Option<u16>,
+        proto: NeRuleProtocol,
+    ) -> bool {
+        rules.excluded.iter().any(|ex| {
+            let ip_matches = ex.cidr.contains(&ip);
+            let port_matches = ex.port.is_none() || ex.port == port;
+            let proto_matches = ex.protocol == NeRuleProtocol::Any || ex.protocol == proto;
+            ip_matches && port_matches && proto_matches
+        })
+    }
+
+    #[test]
+    fn subtract_cidrs_v4_exact_coverage_and_disjointness() {
+        let lan: IpNet = "192.168.1.0/24".parse().unwrap();
+        let dns1: IpNet = "192.168.1.1/32".parse().unwrap();
+        let dns2: IpNet = "192.168.1.53/32".parse().unwrap();
+        let carved = subtract_cidrs(lan, &[dns1, dns2]);
+
+        for last_octet in 0u8..=255 {
+            let ip = IpAddr::V4(Ipv4Addr::new(192, 168, 1, last_octet));
+            let hits = carved.iter().filter(|c| c.contains(&ip)).count();
+            if last_octet == 1 || last_octet == 53 {
+                assert_eq!(hits, 0, "carved DNS IP {ip} must not be excluded");
+            } else {
+                assert_eq!(hits, 1, "remaining LAN IP {ip} must be covered exactly once");
+            }
+        }
+    }
+
+    #[test]
+    fn gate0_null_ips_and_group_b_dns_and_proxies_are_never_shadowed_by_group_c() {
+        let mut cfg = ServiceConfig {
+            protection_enabled: true,
+            ..ServiceConfig::default()
+        };
+        cfg.dns.enabled = true;
+        cfg.network.filter_local_networks = false;
+        cfg.network.filter_loopback_connections = true;
+        cfg.network.exclude_routes = vec!["192.168.0.0/16".to_owned()];
+
+        let host_ctx = HostNetworkContext {
+            system_dns_servers: vec![
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2)),
+                IpAddr::V6("fe80::1".parse().unwrap()),
+                IpAddr::V6(Ipv6Addr::LOCALHOST),
+            ],
+            active_lan_subnets: vec!["192.168.1.0/24".parse().unwrap()],
+            detected_system_proxies: vec![
+                SocketAddr::from(([192, 168, 1, 10], 7890)),
+                SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 7890),
+            ],
+        };
+
+        let rules = compute_ne_rules(&cfg, &host_ctx);
+
+        // 1. Gate 0 null IPs (`0.0.0.0` & `::`) MUST be included AND NOT shadowed by Group C.
+        let v4_null = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+        let v6_null = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
+        assert!(rules.included.iter().any(|r| r.cidr.contains(&v4_null)));
+        assert!(rules.included.iter().any(|r| r.cidr.contains(&v6_null)));
+        assert!(!is_shadowed_by_group_c(&rules, v4_null, Some(443), NeRuleProtocol::Tcp));
+        assert!(!is_shadowed_by_group_c(&rules, v6_null, Some(443), NeRuleProtocol::Tcp));
+        assert!(!is_shadowed_by_group_c(&rules, v4_null, Some(443), NeRuleProtocol::Udp));
+        assert!(!is_shadowed_by_group_c(&rules, v6_null, Some(443), NeRuleProtocol::Udp));
+
+        // 2. Other addresses in `0.0.0.0/8` and `::/16` remain excluded!
+        assert!(is_shadowed_by_group_c(
+            &rules,
+            IpAddr::V4(Ipv4Addr::new(0, 0, 0, 1)),
+            Some(443),
+            NeRuleProtocol::Tcp
+        ));
+        assert!(is_shadowed_by_group_c(
+            &rules,
+            IpAddr::V4(Ipv4Addr::new(0, 127, 255, 254)),
+            Some(80),
+            NeRuleProtocol::Tcp
+        ));
+        assert!(is_shadowed_by_group_c(
+            &rules,
+            IpAddr::V6("::2".parse().unwrap()),
+            Some(443),
+            NeRuleProtocol::Tcp
+        ));
+
+        // 3. No Group B rule (LAN DNS, link-local DNS, IPv6 loopback DNS/proxy, LAN proxy) is shadowed.
+        for inc in rules.included.iter().filter(|r| r.label.starts_with("group-b-")) {
+            let ip = inc.cidr.addr();
+            assert!(
+                !is_shadowed_by_group_c(&rules, ip, inc.port, inc.protocol),
+                "Group B rule {:?} must NOT be shadowed by Group C",
+                inc
+            );
+        }
+
+        // 4. Other LAN & link-local peers remain excluded!
+        assert!(is_shadowed_by_group_c(
+            &rules,
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 99)),
+            Some(443),
+            NeRuleProtocol::Tcp
+        ));
+        assert!(is_shadowed_by_group_c(
+            &rules,
+            IpAddr::V6("fe80::2".parse().unwrap()),
+            Some(443),
+            NeRuleProtocol::Tcp
+        ));
+    }
 }

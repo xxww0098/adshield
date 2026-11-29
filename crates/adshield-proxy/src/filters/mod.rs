@@ -15,7 +15,8 @@ use std::{
 };
 
 use adshield_filter::NetworkDecision;
-use adshield_proto::{AppliedRuleRef, RuleTypeFlags, ServiceConfig};
+use adshield_proto::{AppliedRuleRef, ResourceTypeFlags, RuleTypeFlags, ServiceConfig};
+use adshield_tls::TlsMitmEngine;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use parking_lot::RwLock;
 
@@ -142,6 +143,21 @@ pub struct ResponseFilterResult {
     pub modified: bool,
 }
 
+/// Decision produced by [`FilterPipeline::process_response_headers`] so callers can stream
+/// binary, unrewritten, or `>16 MiB` response bodies directly without buffering or truncation.
+#[derive(Debug, Clone)]
+pub struct ResponseBodyPlan {
+    pub headers_modified: bool,
+    pub needs_body_rewrite: bool,
+    encoding: Option<ContentEncodingKind>,
+    is_json: bool,
+    is_xml: bool,
+    is_hls: bool,
+    cosmetic_plan: crate::rules_index::CosmeticPlan,
+    needs_html_rewrite: bool,
+    needs_content_transform: bool,
+}
+
 /// Complete 10-stage streaming HTTP filter pipeline shared by Tier 3 desktop proxy & Tier 1 SysExt.
 #[derive(Debug)]
 pub struct FilterPipeline {
@@ -152,6 +168,7 @@ pub struct FilterPipeline {
     parental: LocalParentalStore,
     local_api_tokens: LocalApiTokenStore,
     root_ca_der: RwLock<Option<Vec<u8>>>,
+    tls_engine: RwLock<Option<Arc<TlsMitmEngine>>>,
 }
 
 impl Default for FilterPipeline {
@@ -172,6 +189,7 @@ impl FilterPipeline {
             parental: LocalParentalStore::new(),
             local_api_tokens: LocalApiTokenStore::new(),
             root_ca_der: RwLock::new(None),
+            tls_engine: RwLock::new(None),
         }
     }
 
@@ -191,9 +209,49 @@ impl FilterPipeline {
         *self.rules.write() = rules;
     }
 
-    /// Updates the public Root CA DER bytes served on `https://local.adshield.internal/cert.cer`.
+    /// Updates the fallback static Root CA DER bytes served on `/cert.cer` when no live
+    /// [`TlsMitmEngine`] is bound via [`Self::bind_tls_engine`].
     pub fn set_root_ca_der(&self, cert_der: Option<Vec<u8>>) {
         *self.root_ca_der.write() = cert_der;
+    }
+
+    /// Binds a live [`TlsMitmEngine`] so `GET /cert.cer` dynamically serves the currently
+    /// active Root CA DER across Layer 2 activation, rotation, and deactivation.
+    pub fn bind_tls_engine(&self, tls: Arc<TlsMitmEngine>) {
+        *self.tls_engine.write() = Some(tls);
+    }
+
+    /// Returns the currently active Root CA DER bytes (live from bound [`TlsMitmEngine`] when
+    /// attached, otherwise falling back to [`Self::set_root_ca_der`]).
+    #[must_use]
+    pub fn current_root_ca_der(&self) -> Option<Vec<u8>> {
+        if let Some(tls) = self.tls_engine.read().as_ref() {
+            return tls.root_ca_cert_der();
+        }
+        self.root_ca_der.read().clone()
+    }
+
+    /// Evaluates `$stealth` / `$document` exception rules for `(host, app_name)` BEFORE a TLS
+    /// handshake or tunnel begins so `AntiDpiWriter` honors exemptions on the very first packet.
+    #[must_use]
+    pub fn is_anti_dpi_exempt(&self, host: &str, app_name: Option<&str>) -> bool {
+        if !self.config.read().protection_enabled {
+            return true;
+        }
+        let norm_host = host.trim().trim_matches(|c| c == '[' || c == ']');
+        if norm_host.is_empty() {
+            return false;
+        }
+        let synthetic_url = format!("https://{norm_host}/");
+        let eval = self.rules.read().evaluate_request(&HttpEvalContext {
+            url: &synthetic_url,
+            host: norm_host,
+            document_host: Some(norm_host),
+            resource_type: ResourceTypeFlags::DOCUMENT,
+            third_party: false,
+            app_name,
+        });
+        eval_exempts_anti_dpi(&eval)
     }
 
     /// Returns the `#0 HarRecorder` handle.
@@ -355,7 +413,7 @@ impl FilterPipeline {
         };
 
         // Sync `$stealth` exception to session-level AntiDpiWriter exemption flag!
-        if eval.disable_stealth || eval.whitelisted_all {
+        if eval_exempts_anti_dpi(&eval) {
             anti_dpi_exempt.store(true, Ordering::Relaxed);
         }
 
@@ -439,19 +497,27 @@ impl FilterPipeline {
         }
     }
 
-    /// Runs response-side stages (`#7 HeadersFilter`, `$csp`/`$permissions`/`$referrerpolicy`/
-    /// `$cookie` + Stealth cookie capping, `#4 ContentFilter`, `#5 HtmlFilter`) on an upstream response.
-    pub fn process_response(
+    /// Runs response-header stages (`#7 HeadersFilter`, `$csp`/`$permissions`/`$referrerpolicy`/
+    /// `$cookie` + Stealth cookie capping) and returns a [`ResponseBodyPlan`] telling the caller
+    /// whether the response body requires bounded buffering & rewriting or can be streamed
+    /// directly pass-through (zero buffering / zero `>16 MiB` truncation).
+    pub fn process_response_headers(
         &self,
         state: &RequestFilterState,
         resp_headers: &mut HeaderMap,
-        raw_body: Vec<u8>,
-    ) -> ResponseFilterResult {
+    ) -> ResponseBodyPlan {
         let cfg = self.config.read().clone();
         if !cfg.protection_enabled || state.eval.whitelisted_all {
-            return ResponseFilterResult {
-                body: raw_body,
-                modified: false,
+            return ResponseBodyPlan {
+                headers_modified: false,
+                needs_body_rewrite: false,
+                encoding: None,
+                is_json: false,
+                is_xml: false,
+                is_hls: false,
+                cosmetic_plan: crate::rules_index::CosmeticPlan::default(),
+                needs_html_rewrite: false,
+                needs_content_transform: false,
             };
         }
 
@@ -502,7 +568,8 @@ impl FilterPipeline {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let is_html = content_type.contains("text/html") || content_type.contains("application/xhtml");
+        let is_html =
+            content_type.contains("text/html") || content_type.contains("application/xhtml");
         let is_json = content_type.contains("json");
         let is_xml = content_type.contains("xml");
         let is_hls = content_type.contains("mpegurl") || state.full_url.ends_with(".m3u8");
@@ -536,22 +603,58 @@ impl FilterPipeline {
                 || (!state.eval.xmlprune_rules.is_empty() && is_xml)
                 || (!state.eval.hls_rules.is_empty() && is_hls));
 
-        if !needs_html_rewrite && !needs_content_transform {
+        let declared_len_exceeds_cap = resp_headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .is_some_and(|len| len > MAX_DECOMPRESSED_INSPECT_BYTES as u64);
+
+        let encoding = if (needs_html_rewrite || needs_content_transform) && !declared_len_exceeds_cap {
+            ContentEncodingKind::from_header(
+                resp_headers
+                    .get(header::CONTENT_ENCODING)
+                    .and_then(|v| v.to_str().ok()),
+            )
+        } else {
+            None
+        };
+
+        let needs_body_rewrite =
+            (needs_html_rewrite || needs_content_transform) && !declared_len_exceeds_cap && encoding.is_some();
+
+        ResponseBodyPlan {
+            headers_modified: modified,
+            needs_body_rewrite,
+            encoding,
+            is_json,
+            is_xml,
+            is_hls,
+            cosmetic_plan,
+            needs_html_rewrite,
+            needs_content_transform,
+        }
+    }
+
+    /// Runs response-body stages (`#4 ContentFilter`, `#5 HtmlFilter`) using a [`ResponseBodyPlan`]
+    /// previously computed by [`Self::process_response_headers`].
+    pub fn process_response_body(
+        &self,
+        state: &RequestFilterState,
+        plan: &ResponseBodyPlan,
+        resp_headers: &mut HeaderMap,
+        raw_body: Vec<u8>,
+    ) -> ResponseFilterResult {
+        if !plan.needs_body_rewrite {
             return ResponseFilterResult {
                 body: raw_body,
-                modified,
+                modified: plan.headers_modified,
             };
         }
 
-        let encoding = ContentEncodingKind::from_header(
-            resp_headers
-                .get(header::CONTENT_ENCODING)
-                .and_then(|v| v.to_str().ok()),
-        );
-        let Some(enc) = encoding else {
+        let Some(enc) = plan.encoding else {
             return ResponseFilterResult {
                 body: raw_body,
-                modified,
+                modified: plan.headers_modified,
             };
         };
 
@@ -559,14 +662,14 @@ impl FilterPipeline {
         else {
             return ResponseFilterResult {
                 body: raw_body,
-                modified,
+                modified: plan.headers_modified,
             };
         };
 
         let mut body_changed = false;
 
         // Stage #4: ContentFilter (`$replace`, `$jsonprune`, `$xmlprune`, `$hls`)
-        if needs_content_transform
+        if plan.needs_content_transform
             && let Ok(mut text) = String::from_utf8(plain.clone())
         {
             if !state.eval.replace_rules.is_empty() {
@@ -576,21 +679,21 @@ impl FilterPipeline {
                     body_changed = true;
                 }
             }
-            if is_json
+            if plan.is_json
                 && !state.eval.jsonprune_rules.is_empty()
                 && let Some(pruned) = apply_jsonprune_rules(&text, &state.eval.jsonprune_rules)
             {
                 text = pruned;
                 body_changed = true;
             }
-            if is_xml && !state.eval.xmlprune_rules.is_empty() {
+            if plan.is_xml && !state.eval.xmlprune_rules.is_empty() {
                 let (next, ch) = apply_xmlprune_rules(&text, &state.eval.xmlprune_rules);
                 if ch {
                     text = next;
                     body_changed = true;
                 }
             }
-            if is_hls && !state.eval.hls_rules.is_empty() {
+            if plan.is_hls && !state.eval.hls_rules.is_empty() {
                 let (next, ch) = apply_hls_rules(&text, &state.eval.hls_rules);
                 if ch {
                     text = next;
@@ -603,13 +706,13 @@ impl FilterPipeline {
         }
 
         // Stage #5: HtmlFilter (`lol_html` streaming removal + CSP-nonce-aware `<head>` injection)
-        if needs_html_rewrite {
+        if plan.needs_html_rewrite {
             let csp_nonce = resp_headers
                 .get("content-security-policy")
                 .and_then(|v| v.to_str().ok())
                 .and_then(extract_csp_nonce);
             let html_plan = HtmlTransformPlan {
-                cosmetic: cosmetic_plan,
+                cosmetic: plan.cosmetic_plan.clone(),
                 block_webrtc: state.block_webrtc,
                 block_push_api: state.block_push_api,
                 block_location_api: state.block_location_api,
@@ -626,7 +729,7 @@ impl FilterPipeline {
         if !body_changed {
             return ResponseFilterResult {
                 body: raw_body,
-                modified,
+                modified: plan.headers_modified,
             };
         }
 
@@ -645,6 +748,18 @@ impl FilterPipeline {
         }
     }
 
+    /// Runs response-side stages (`#7 HeadersFilter`, `$csp`/`$permissions`/`$referrerpolicy`/
+    /// `$cookie` + Stealth cookie capping, `#4 ContentFilter`, `#5 HtmlFilter`) on an upstream response.
+    pub fn process_response(
+        &self,
+        state: &RequestFilterState,
+        resp_headers: &mut HeaderMap,
+        raw_body: Vec<u8>,
+    ) -> ResponseFilterResult {
+        let plan = self.process_response_headers(state, resp_headers);
+        self.process_response_body(state, &plan, resp_headers, raw_body)
+    }
+
     /// `#9 BrowserApiFilter`: Handles requests strictly to virtual domain `local.adshield.internal`.
     fn handle_virtual_local_api(
         &self,
@@ -655,7 +770,7 @@ impl FilterPipeline {
     ) -> ImmediateHttpResponse {
         match (method, uri.path()) {
             (&Method::GET, "/cert.cer") => {
-                if let Some(der) = self.root_ca_der.read().clone() {
+                if let Some(der) = self.current_root_ca_der() {
                     ImmediateHttpResponse {
                         status: StatusCode::OK,
                         content_type: "application/pkix-cert".to_owned(),
@@ -742,5 +857,23 @@ impl FilterPipeline {
             },
         }
     }
+}
+
+fn eval_exempts_anti_dpi(eval: &HttpEvalOutcome) -> bool {
+    if eval.whitelisted_all || eval.blanket_stealth_exempt {
+        return true;
+    }
+    if eval.disable_stealth {
+        if eval.stealth_exempt_options.is_empty() {
+            return true;
+        }
+        return eval.stealth_exempt_options.iter().any(|opt| {
+            opt.split('|').any(|part| {
+                let p = part.trim().to_ascii_lowercase();
+                p.is_empty() || matches!(p.as_str(), "dpi" | "antidpi" | "anti-dpi" | "all")
+            })
+        });
+    }
+    false
 }
 
