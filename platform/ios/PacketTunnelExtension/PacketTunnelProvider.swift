@@ -52,10 +52,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
         // Disable export metadata retention and in-memory query logging inside the headless
         // tunnel extension to stay comfortably within iOS's strict 15 MiB memory ceiling and
-        // never buffer queried domains in RAM.
-        let initConfigJson = hasManifest
-            ? #"{"preload_defaults":false,"retain_export_metadata":false,"query_logging_enabled":false}"#
-            : #"{"preload_defaults":true,"retain_export_metadata":false,"query_logging_enabled":false}"#
+        // never buffer queried domains in RAM, while propagating persisted `upstream_id` and
+        // optional `custom_sdns_stamp` at initial engine creation.
+        let initConfigJson = Self.buildInitConfigJson(sharedDir: sharedDir, hasManifest: hasManifest)
 
         let handle: OpaquePointer? = initConfigJson.withCString { cstr in
             adshield_engine_new(cstr)
@@ -286,6 +285,45 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return nil
         }
         return Data(bytes: outBuf, count: written)
+    }
+
+    private static func buildInitConfigJson(sharedDir: URL?, hasManifest: Bool) -> String {
+        var payload: [String: Any] = [
+            "preload_defaults": !hasManifest,
+            "retain_export_metadata": false,
+            "query_logging_enabled": false,
+        ]
+        if let dir = sharedDir {
+            let configURL = dir.appendingPathComponent("resolver-config.json")
+            if let data = try? Data(contentsOf: configURL),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            {
+                if let enabled = obj["protection_enabled"] as? Bool {
+                    payload["protection_enabled"] = enabled
+                }
+                if let blockMode = obj["block_mode"] as? String {
+                    payload["block_mode"] = blockMode
+                }
+                if let cname = obj["cname_uncloaking"] as? Bool {
+                    payload["cname_uncloaking"] = cname
+                }
+                if let cache = obj["cache_enabled"] as? Bool {
+                    payload["cache_enabled"] = cache
+                }
+                if let upstreamId = obj["upstream_id"] as? String, !upstreamId.isEmpty {
+                    payload["upstream_id"] = upstreamId
+                }
+                if let customStamp = obj["custom_sdns_stamp"] as? String, !customStamp.isEmpty {
+                    payload["custom_sdns_stamp"] = customStamp
+                }
+            }
+        }
+        guard let encoded = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: encoded, encoding: .utf8)
+        else {
+            return #"{"preload_defaults":false,"retain_export_metadata":false,"query_logging_enabled":false}"#
+        }
+        return json
     }
 
     private func reloadEngine(engine: OpaquePointer, fromDir dir: URL) -> Int32 {

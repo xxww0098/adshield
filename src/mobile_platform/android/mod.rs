@@ -1,27 +1,47 @@
 //! Shared Android JNI context, intent dispatch, and class-loading primitives.
 
+#[cfg(target_os = "android")]
 pub(super) mod system_ui;
 pub(super) mod vpn;
 
+#[cfg(target_os = "android")]
 use jni::{
     JNIEnv, JavaVM,
     objects::{JClass, JObject, JValue},
     sys::jobject,
 };
 
+#[cfg(target_os = "android")]
 pub(super) const VPN_SERVICE_CLASS: &str = "com.adshield.app.vpn.AdShieldVpnService";
+#[cfg(target_os = "android")]
 pub(super) const ACTION_START: &str = "com.adshield.app.vpn.START";
+#[cfg(target_os = "android")]
 pub(super) const ACTION_STOP: &str = "com.adshield.app.vpn.STOP";
+#[cfg(target_os = "android")]
+pub(super) const ACTION_UPDATE_CONFIG: &str = "com.adshield.app.vpn.UPDATE_CONFIG";
+#[cfg(target_os = "android")]
 pub(super) const ACTION_UPDATE_STATUS: &str = "com.adshield.app.vpn.UPDATE_STATUS";
+#[cfg(target_os = "android")]
 pub(super) const ACTION_UPDATE_BYPASS: &str = "com.adshield.app.vpn.UPDATE_BYPASS";
+#[cfg(target_os = "android")]
 pub(super) const ACTION_CLEAR_DATA: &str = "com.adshield.app.vpn.CLEAR_DATA";
+#[cfg(target_os = "android")]
 pub(super) const EXTRA_BYPASS_PACKAGES: &str = "bypass_packages";
+#[cfg(target_os = "android")]
 pub(super) const EXTRA_STATUS_TITLE: &str = "status_title";
+#[cfg(target_os = "android")]
 pub(super) const EXTRA_STATUS_BODY: &str = "status_body";
+#[cfg(target_os = "android")]
+pub(super) const EXTRA_UPSTREAM_ID: &str = "upstream_id";
+#[cfg(target_os = "android")]
+pub(super) const EXTRA_CUSTOM_SDNS_STAMP: &str = "custom_sdns_stamp";
 
+#[cfg(target_os = "android")]
 pub(super) const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
+#[cfg(target_os = "android")]
 pub(super) const FLAG_ACTIVITY_SINGLE_TOP: i32 = 0x2000_0000;
 
+#[cfg(target_os = "android")]
 pub(super) fn with_android_context<T>(
     f: impl for<'local> FnOnce(&mut JNIEnv<'local>, &JObject<'local>) -> jni::errors::Result<T>,
 ) -> Option<T> {
@@ -46,18 +66,21 @@ pub(super) fn with_android_context<T>(
     res.ok()
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn clear_jni_exception(env: &mut JNIEnv<'_>) {
     if env.exception_check().unwrap_or(false) {
         let _ = env.exception_clear();
     }
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn sdk_int(env: &mut JNIEnv<'_>) -> i32 {
     env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
         .and_then(|v| v.i())
         .unwrap_or(26)
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn load_app_class<'local>(
     env: &mut JNIEnv<'local>,
     context: &JObject<'_>,
@@ -78,6 +101,7 @@ pub(super) fn load_app_class<'local>(
     Ok(JClass::from(cls_obj))
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn build_string_array_list<'local>(
     env: &mut JNIEnv<'local>,
     items: &[String],
@@ -99,6 +123,7 @@ pub(super) fn build_string_array_list<'local>(
     Ok(list)
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn put_string_extra<'local>(
     env: &mut JNIEnv<'local>,
     intent: &JObject<'local>,
@@ -117,13 +142,35 @@ pub(super) fn put_string_extra<'local>(
 }
 
 /// Canonical dispatcher for all `AdShieldVpnService` service intents (`START`, `STOP`,
-/// `CLEAR_DATA`, `UPDATE_BYPASS`, `UPDATE_STATUS`).
+/// `CLEAR_DATA`, `UPDATE_BYPASS`, `UPDATE_STATUS`, `UPDATE_CONFIG`).
+#[cfg(target_os = "android")]
 pub(super) fn dispatch_vpn_service_intent<'local>(
     env: &mut JNIEnv<'local>,
     context: &JObject<'local>,
     action: &str,
     bypass_packages: Option<&[String]>,
     status_copy: Option<(&str, &str)>,
+    foreground: bool,
+) -> jni::errors::Result<()> {
+    dispatch_vpn_service_intent_full(
+        env,
+        context,
+        action,
+        bypass_packages,
+        status_copy,
+        None,
+        foreground,
+    )
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn dispatch_vpn_service_intent_full<'local>(
+    env: &mut JNIEnv<'local>,
+    context: &JObject<'local>,
+    action: &str,
+    bypass_packages: Option<&[String]>,
+    status_copy: Option<(&str, &str)>,
+    upstream_update: Option<(&str, Option<&str>)>,
     foreground: bool,
 ) -> jni::errors::Result<()> {
     let cls = load_app_class(env, context, VPN_SERVICE_CLASS)?;
@@ -154,6 +201,16 @@ pub(super) fn dispatch_vpn_service_intent<'local>(
     if let Some((title, body)) = status_copy {
         put_string_extra(env, &intent, EXTRA_STATUS_TITLE, title)?;
         put_string_extra(env, &intent, EXTRA_STATUS_BODY, body)?;
+    }
+
+    if let Some((upstream_id, custom_sdns_stamp)) = upstream_update {
+        put_string_extra(env, &intent, EXTRA_UPSTREAM_ID, upstream_id)?;
+        put_string_extra(
+            env,
+            &intent,
+            EXTRA_CUSTOM_SDNS_STAMP,
+            custom_sdns_stamp.unwrap_or(""),
+        )?;
     }
 
     let method = if foreground && sdk_int(env) >= 26 {

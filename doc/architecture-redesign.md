@@ -137,15 +137,17 @@ adshield/
 │   │                                    #   纯 BYOL、ETag/Expires/Diff Updates/Checksum、Smart GitHub Mirror、
 │   │                                    #   增量编译只读平坦快照 rules.stage.bin
 │   ├── adshield-dns/                    # [全平台]
-│   │                                    #   default: ring + RFC 1035/DoH(H1/H2)/DoT/UDP/TCP/SystemDefault/sdns://
-│   │                                    #   feature="doq": quinn DoQ + DoH3（桌面/SysExt）
-│   │                                    #   feature="dnscrypt": DNSCrypt v2（纯 Rust）
+│   │                                    #   default (slim/WASM): ring + RFC 1035/DoH(H1)/DoT/UDP/TCP/SystemDefault/sdns://
+│   │                                    #   feature="doh-h2": HTTP/2 多路复用 DoH（桌面/SysExt）
+│   │                                    #   feature="doq": quinn DoQ（仅桌面/SysExt，移动端不启用）
+│   │                                    #   feature="dnscrypt": DNSCrypt v2（纯 Rust 复用 ring，桌面与移动端 `adshield-ffi` 均启用）
 │   │                                    #   feature="ech-aws-lc": aws-lc-rs ECH/PQ（桌面/SysExt）
 │   ├── adshield-tls/                    # [桌面/SysExt] rustls (+ 可选 ech-aws-lc) + rcgen + 两阶段异步验签 + PQ QUIC Initial 重组
 │   ├── adshield-proxy/                  # [桌面/SysExt] ProxyPeelStage、Peel→Filter→Wrap 管线、AntiDpiWriter、DoH 代答、
 │   │                                    #   10 级流过滤器 (lol_html + adshield-scriptlets + ExtendedCss 注入)、
 │   │                                    #   虚拟 HTTPS 拦截域 LocalAPI、NE 规则计算器、可选 smoltcp TUN
-│   ├── adshield-ffi/                    # [仅移动端 C-ABI + JNI] 保持精简，绝不引入桌面代理/TLS 依赖
+│   ├── adshield-ffi/                    # [仅移动端 C-ABI + JNI] 仅启用 `adshield-dns/dnscrypt`（复用 ring，严禁引入 quinn/代理/TLS）
+│   │                                    #   支持 DoH / DoT / DNSCrypt v2 与 `custom_sdns_stamp` 同步（移动 TUN 仅路由虚拟 DNS 流量）
 │   ├── adshield-netext-ffi/             # [独立 crate: macOS SysExt 静态库] 异步 Flow C-ABI + 非 macOS 编译桩保 Linux CI 全绿
 │   ├── adshield-macos-helper/           # [独立 bin crate] SMAppService.daemon（非 macOS 下空壳桩保 Linux CI 全绿）
 │   └── adshield-nm/                     # [独立 bin crate] 跨平台浏览器 Native Messaging Host (~1 MB)
@@ -201,8 +203,9 @@ flowchart LR
 ```
 
 - **Tier 1 vs Tier 3 分工明确、零冲突**：
-  - **Tier 1（NE SysExt 模式）**：**绝不修改 macOS 系统代理设置**，也不启动现有 `system_proxy.rs` 改写 `networksetup`；浏览器继续直连用户的 FlClash (`127.0.0.1:7890`)，由 SysExt 透明接管并在 `ProxyPeelStage` 完成内外双侧代理隧道对接；SysExt 自身出站拨号 `127.0.0.1:7890` 由 NE 内核天然排除，永不成环。
-  - **Tier 3（零特权开发/降级模式）**：复用并升级现有 [system_proxy.rs](/Users/xxww/Code/REPO/adshield/src/system_proxy.rs)（快照备份 + 崩溃恢复 + 链式上游 `127.0.0.1:7890`），将后端从单请求 [http_proxy.rs](/Users/xxww/Code/REPO/adshield/crates/adshield-dns/src/http_proxy.rs) 替换为共享的 `adshield-proxy` 管线。
+  - **Tier 1（NE SysExt 模式）**：**绝不修改 macOS 系统代理设置**，也不启动现有 `system_proxy.rs` 改写 `networksetup`；仅在 `macos_netext::is_tier1_eligible()` 确认已签名安装且扩展可用时激活，否则强制安全回落至 Tier 3。浏览器继续直连用户的 FlClash (`127.0.0.1:7890`)，由 SysExt 透明接管并在 `ProxyPeelStage` 完成内外双侧代理隧道对接；SysExt 自身出站拨号 `127.0.0.1:7890` 由 NE 内核天然排除，永不成环。
+  - **Tier 3（零特权开发/降级模式）**：复用并升级 [system_proxy.rs](/Users/xxww/Code/REPO/adshield/src/system_proxy.rs)（快照备份 + 崩溃恢复 + 合并保留用户原有 `networksetup` 绕过域与本地/私网绕过段并在停用时精准还原 + 链式上游 `127.0.0.1:7890`）；代理直连目标通过已配置的加密 `DnsResolver` 解析（串联上游代理时保持域名透传），本地 UDP/TCP DNS 优先绑定 `127.0.0.1:5353` 并在端口冲突时回退到 `:0` 动态端口，Windows/Linux 在设置页提供可复制的 DNS（`nslookup -port=...` / `dig` / `resolvectl`）与 `HTTP_PROXY`/`NO_PROXY` 配置命令；Layer 2 根证书在应用数据目录以 `0600` 私钥持久化并实时同步至 `/cert.cer`（需用户手动在系统/浏览器中信任，并在「清除所有本地数据」时彻底销毁）。
+- **Anti-DPI 物理边界说明**：`AntiDpiWriter` 仅针对出站 TCP TLS `ClientHello` SNI 做记录分片与明文 HTTP 首包混淆，仅可对抗无状态浅层报文检测，**无法**绕过 IP/端口封锁、有状态 TCP 流重组 DPI 或 UDP/QUIC 阻断；在 DNS 污染网络中必须配合加密 DNS 上游（DoH/DoT/DoQ/DNSCrypt）使用。
 - **用户显式 OutboundProxy 支持**：完整支持 HTTP / HTTPS / SOCKS4 / SOCKS5（含用户名密码认证）及可配 TCP Keepalive（`interval_secs` / `timeout_secs`，对齐 Ch 12.1 L1029）。
 
 #### 5.2.2 修正后的 TCP 双趟管线（Peel → Filter → Wrap）
@@ -421,10 +424,11 @@ pub struct FilteringEvent {
   6. `activity.rs`：订阅 `FilteringEvent` 实时流，扩展过滤维度（按应用 / 协议 / 规则类型 / 资源类型）、一键加白与可选 HAR 导出。
 - **DeepLink 扩展**：在 [nsh.json](/Users/xxww/Code/REPO/adshield/nsh.json#L20) 注册 `schemes: ["adshield", "abp", "sdns"]`，并在 [desktop_shell.rs:214](/Users/xxww/Code/REPO/adshield/src/desktop_shell.rs#L214) 扩展 `sanitize_deep_link_action` 覆盖 `abp:`（订阅规则确认）与 `sdns:`（自定义 DNS 印记确认），所有状态变更一律走现有 `PendingDeepLink` 确认弹窗。
 
-### 7.3 跨平台三档运行时策略与 macOS 发行打包管线
-- **macOS Tier 1（正式签名发行版，位于 `/Applications`）**：`NETransparentProxyProvider` + `SMAppService` Helper，全功能对标 AdGuard for Mac。
-- **macOS / Windows / Linux Tier 3（`./dev.sh` / 未签名本地开发 / 零特权便携模式）**：复用 `adshield-proxy` 的零特权 System Proxy + UDP/TCP Local DNS（支持 Keep-Alive、`$network` IP、链式上游代理及可选 HTTPS MITM）。
+### 7.3 跨平台三档运行时策略、移动端边界与 macOS 发行打包管线
+- **macOS Tier 1（正式签名发行版，位于 `/Applications` 且 SysExt 已激活可用）**：`NETransparentProxyProvider` + `SMAppService` Helper，全功能对标 AdGuard for Mac；若未满足资格条件，`detect_preferred_tier` 防御性回退至 Tier 3，绝不落入未激活桩后端。
+- **macOS / Windows / Linux Tier 3（`./dev.sh` / 未签名本地开发 / 零特权便携模式）**：复用 `adshield-proxy` 的零特权 System Proxy（直连加密 DNS 解析、macOS 绕过域合并与精准还原、链式上游代理及可选本地持久化 Root CA HTTPS MITM）+ 优先 `:5353`（冲突回退 `:0`）的 UDP/TCP Local DNS；桌面端编译启用 `adshield-dns` 的 `doh-h2` / `doq` / `dnscrypt` 特性。
 - **Linux / Windows Tier 2（系统级透明模式）**：基于 `tun`/`Wintun` + `smoltcp` + 可配置 Fake-DNS（默认池 `198.19.0.0/16`，主动避让 Clash `198.18.0.0/15`）。
+- **iOS / Android 移动端防火墙边界**：仅通过本地 TUN 路由虚拟 DNS 流量（非 DNS 业务连接直出保持原生性能），编译支持 **DoH / DoT / DNSCrypt v2** 与 `custom_sdns_stamp` 同步（为守住 iOS 15 MiB 扩展内存与 Android 单 ABI APK 体积上限，不包含 DoQ/`quinn` 与 HTTPS MITM）。
 - **macOS 全量打包管线（`scripts/package-macos-full.sh`）**：
   1. 编译 Safari `.appex`（利用 `nsh 0.7.0` 原生支持的 `nsh.json` `macos.extensions`、`macos.infoPlist`、`macos.entitlements`），执行 `nsh package --target macos --arch <arm64|x86_64|universal>` 生成主 `AdShield.app`；
   2. 编译 `libadshield_netext.a`、`adshield-helper`、`adshield-nm` 与 Swift `com.adshield.app.network-extension.systemextension`；

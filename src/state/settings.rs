@@ -27,17 +27,14 @@ pub fn summarize_dns_stamp(stamp: &adshield_dns::DnsStamp) -> String {
     }
 }
 
-/// Parses and validates an `sdns://` stamp string against fallback bootstrap IPs and build
-/// transport support, returning `(summary_label, UpstreamProtocol)` on success.
-pub(super) fn parse_validated_sdns_stamp(
+/// Parses and validates an `sdns://` stamp string against compiled transport support without
+/// injecting unrelated fallback IPs (letting `adshield-dns` handle embedded IPs or hostname-only
+/// stamps cleanly), returning `(summary_label, UpstreamProtocol)` on success.
+pub(crate) fn parse_validated_sdns_stamp(
     raw: &str,
 ) -> Option<(String, adshield_dns::UpstreamProtocol)> {
-    let fallback_ips = [
-        std::net::IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1)),
-        std::net::IpAddr::V4(std::net::Ipv4Addr::new(9, 9, 9, 9)),
-    ];
     let parsed = adshield_dns::DnsStamp::parse(raw.trim()).ok()?;
-    let proto = parsed.to_upstream_protocol(&fallback_ips).ok()?;
+    let proto = parsed.to_upstream_protocol(&[]).ok()?;
     if !proto.is_supported_in_this_build() {
         return None;
     }
@@ -452,10 +449,21 @@ impl AppController {
         let seq = self.toggle_seq.get().wrapping_add(1);
         self.toggle_seq.set(seq);
         self.protection_enabled.set(false);
+        self.https_mitm_enabled.set(false);
+        self.https_mitm_consent_accepted.set(false);
+        self.https_ca_cert_path.set(None);
         self.vpn_error.set(None);
         self.resolver.update_config(|cfg| {
             cfg.protection_enabled = false;
+            cfg.strip_ech_param = false;
+            cfg.strip_h3_alpn = false;
         });
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            self.tls_mitm_engine.clear_intermediate_ca();
+            self.control_plane.borrow_mut().set_root_ca_der(None);
+            persistence::clear_desktop_root_ca();
+        }
         self.persist();
         if self.platform.is_desktop {
             self.sync_desktop_system_proxy(false);
@@ -672,6 +680,7 @@ impl AppController {
         self.https_mitm_consent_accepted
             .set(defaults.https_mitm_consent_accepted);
         self.show_https_mitm_wizard_modal.set(false);
+        self.https_ca_cert_path.set(None);
         self.https_filter_http3.set(defaults.https_filter_http3);
         self.https_strip_ech.set(defaults.https_strip_ech);
         self.ssl_exclusions.set(defaults.ssl_exclusions);
@@ -697,7 +706,11 @@ impl AppController {
         self.har_recording_enabled
             .set(defaults.har_recording_enabled);
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        self.tls_mitm_engine.clear_intermediate_ca();
+        {
+            self.tls_mitm_engine.clear_intermediate_ca();
+            self.control_plane.borrow_mut().set_root_ca_der(None);
+            persistence::clear_desktop_root_ca();
+        }
 
         self.subscriptions.set(Vec::new());
         self.resolver.update_config(|cfg| {
@@ -810,4 +823,54 @@ fn read_plist_bundle_id(plist_path: &std::path::Path) -> Option<String> {
     let end = after[start..].find("</string>")?;
     let id = after[start..start + end].trim();
     (!id.is_empty()).then(|| id.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALID_DOH_STAMP: &str =
+        "sdns://AgAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3QKL2Rucy1xdWVyeQ";
+    const VALID_DNSCRYPT_STAMP: &str =
+        "sdns://AQAAAAAAAAAADTEyNy4wLjAuMTo0NDMgEREREREREREREREREREREREREREREREREREREREREREcMi5kbnNjcnlwdC1jZXJ0LmV4YW1wbGUudGVzdA";
+    const VALID_DOQ_STAMP: &str =
+        "sdns://BAAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3Q";
+    const HOSTNAME_ONLY_DOH_STAMP: &str =
+        "sdns://AgAAAAAAAAAAAAAPZG5zLmN1c3RvbS50ZXN0Ci9kbnMtcXVlcnk";
+
+    #[test]
+    fn desktop_sdns_validation_supports_compiled_protocols_and_avoids_hardcoded_fallback_ips() {
+        let (doh_label, _) =
+            parse_validated_sdns_stamp(VALID_DOH_STAMP).expect("DoH stamp must be valid");
+        assert_eq!(doh_label, "DoH · dns.example.test");
+
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            let (doq_label, _) = parse_validated_sdns_stamp(VALID_DOQ_STAMP)
+                .expect("Desktop builds must compile and accept DoQ sdns:// stamps");
+            assert_eq!(doq_label, "DoQ · dns.example.test");
+
+            let (dnscrypt_label, _) = parse_validated_sdns_stamp(VALID_DNSCRYPT_STAMP)
+                .expect("Desktop builds must compile and accept DNSCrypt sdns:// stamps");
+            assert_eq!(
+                dnscrypt_label,
+                "DNSCrypt · 2.dnscrypt-cert.example.test (127.0.0.1:443)"
+            );
+
+            let label = Lang::En.desktop_sdns_label();
+            assert!(
+                label.contains("DoQ") && label.contains("DNSCrypt"),
+                "desktop sdns label should reflect compiled protocols: {label}"
+            );
+        }
+
+        // Hostname-only stamps must never silently hijack traffic onto hardcoded 1.1.1.1 / 9.9.9.9.
+        if let Some((_, proto)) = parse_validated_sdns_stamp(HOSTNAME_ONLY_DOH_STAMP) {
+            let debug_repr = format!("{proto:?}");
+            assert!(
+                !debug_repr.contains("1.1.1.1") && !debug_repr.contains("9.9.9.9"),
+                "hostname-only stamp must not inject hardcoded fallback IPs: {debug_repr}"
+            );
+        }
+    }
 }

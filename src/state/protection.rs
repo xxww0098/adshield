@@ -163,7 +163,10 @@ impl AppController {
         if currently_on {
             self.https_mitm_enabled.set(false);
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            self.tls_mitm_engine.clear_intermediate_ca();
+            {
+                self.tls_mitm_engine.clear_intermediate_ca();
+                self.control_plane.borrow_mut().set_root_ca_der(None);
+            }
             self.persist();
             self.push_desktop_service_config();
             self.show_status_toast(self.lang_untracked().notice_https_mitm_disabled());
@@ -192,12 +195,21 @@ impl AppController {
     fn activate_https_mitm_layer2(&self) {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
-            if !self.tls_mitm_engine.is_mitm_ready()
-                && !crate::system_proxy::is_headless_fake()
-                && let Ok(root_ca) = RootCaMaterial::generate_local_personal_ca()
-                && let Ok(inter) = root_ca.mint_intermediate_ca(DEFAULT_INTERMEDIATE_CA_TTL)
+            if !crate::system_proxy::is_headless_fake()
+                && let Some(persisted_ca) = persistence::load_or_create_desktop_root_ca()
             {
-                self.tls_mitm_engine.install_intermediate_ca(inter);
+                if !self.tls_mitm_engine.is_mitm_ready()
+                    && let Ok(inter) = persisted_ca
+                        .material
+                        .mint_intermediate_ca(DEFAULT_INTERMEDIATE_CA_TTL)
+                {
+                    self.tls_mitm_engine.install_intermediate_ca(inter);
+                }
+                self.control_plane
+                    .borrow_mut()
+                    .set_root_ca_der(Some(persisted_ca.cert_der));
+                self.https_ca_cert_path
+                    .set(persisted_ca.cert_path.map(|p| p.display().to_string()));
             }
             self.tls_mitm_engine
                 .set_exclusion_policy(SslExclusionPolicy::from_rules(
@@ -362,6 +374,8 @@ impl AppController {
     pub(super) fn start_embedded_android_vpn(&self, seq: u64, revert_to: bool, delay_consent: bool) {
         let bypass = self.bypassed_apps.get_untracked();
         let (title, body) = self.build_mobile_status_notif_copy();
+        let upstream_id = self.upstream_id.get_untracked();
+        let custom_sdns_stamp = self.custom_sdns_stamp.get_untracked();
         let ctrl = self.clone();
         drop(self.spawn_root(async move {
             #[cfg(not(target_arch = "wasm32"))]
@@ -374,8 +388,14 @@ impl AppController {
             let _ = delay_consent;
 
             let rejection_reason: Option<String> =
-                match crate::mobile_platform::android_prepare_and_start_vpn(bypass, title, body)
-                    .await
+                match crate::mobile_platform::android_prepare_and_start_vpn(
+                    bypass,
+                    title,
+                    body,
+                    upstream_id,
+                    custom_sdns_stamp,
+                )
+                .await
                 {
                     Ok(true) => None,
                     Ok(false) => Some(
@@ -717,7 +737,7 @@ impl AppController {
         self.pending_deep_link.set(None);
     }
 
-    /// Returns an OS-specific command to point desktop system DNS at the running local proxy.
+    /// Returns an OS-specific command to verify/configure desktop DNS against the local DNS server.
     #[must_use]
     pub fn system_dns_command(&self) -> Option<(&'static str, String)> {
         let addr = self
@@ -727,21 +747,21 @@ impl AppController {
         let port = addr.rsplit_once(':').map_or("5353", |(_, p)| p);
         match self.platform.os {
             Os::MacOs => Some((
-                "macOS (dig / scutil)",
+                "macOS (dig)",
                 format!(
-                    "dig @127.0.0.1 -p {port} tracker-test.example.invalid  # or set Wi-Fi DNS to 127.0.0.1"
+                    "dig @127.0.0.1 -p {port} tracker-test.example.invalid  # local DNS on 127.0.0.1:{port}"
                 ),
             )),
             Os::Windows => Some((
                 "Windows (PowerShell)",
                 format!(
-                    "Resolve-DnsName tracker-test.example.invalid -Server 127.0.0.1  # local proxy on :{port}"
+                    "nslookup -port={port} tracker-test.example.invalid 127.0.0.1  # Resolve-DnsName only queries port 53"
                 ),
             )),
             Os::Linux => Some((
                 "Linux (dig / resolvectl)",
                 format!(
-                    "dig @127.0.0.1 -p {port} tracker-test.example.invalid  # resolvectl dns eth0 127.0.0.1"
+                    "dig @127.0.0.1 -p {port} tracker-test.example.invalid  # resolvectl dns eth0 127.0.0.1:{port}"
                 ),
             )),
             _ => None,
@@ -754,6 +774,40 @@ impl AppController {
             drop(set_clipboard(cmd));
             haptic(Haptic::Notification(HapticNotification::Success));
             self.show_status_toast(self.lang_untracked().notice_copied_dns_cmd(label));
+        }
+    }
+
+    /// Returns an OS-specific one-line command to configure HTTP/HTTPS proxy environment variables
+    /// pointing at AdShield's local desktop proxy (shown on Windows & Linux manual proxy mode).
+    #[must_use]
+    pub fn system_proxy_command(&self) -> Option<(&'static str, String)> {
+        let addr = self
+            .system_proxy_addr
+            .get()
+            .unwrap_or_else(|| format!("127.0.0.1:{}", adshield_proto::DEFAULT_SYSTEM_PROXY_PORT));
+        match self.platform.os {
+            Os::Windows => Some((
+                "Windows (PowerShell)",
+                format!(
+                    "$env:HTTP_PROXY=\"http://{addr}\"; $env:HTTPS_PROXY=\"http://{addr}\"; $env:NO_PROXY=\"localhost,127.0.0.1,::1,.local,.lan,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16\""
+                ),
+            )),
+            Os::Linux => Some((
+                "Linux (Shell)",
+                format!(
+                    "export HTTP_PROXY=http://{addr} HTTPS_PROXY=http://{addr} NO_PROXY=localhost,127.0.0.1,::1,.local,.lan,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+                ),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Copies the Windows/Linux local proxy setup command to the clipboard.
+    pub fn copy_system_proxy_command(&self) {
+        if let Some((label, cmd)) = self.system_proxy_command() {
+            drop(set_clipboard(cmd));
+            haptic(Haptic::Notification(HapticNotification::Success));
+            self.show_status_toast(self.lang_untracked().notice_copied_proxy_cmd(label));
         }
     }
 

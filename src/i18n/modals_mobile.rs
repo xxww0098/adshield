@@ -1144,15 +1144,15 @@ impl Lang {
     pub const fn dialog_clear_all_data_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "This immediately wipes in-memory query logs, DNS cache, diagnostic disk logs, and local mobile tunnel files."
+                "This immediately wipes in-memory query logs, DNS cache, diagnostic disk logs, persisted local HTTPS Root CA files, and local mobile tunnel files."
             }
-            Self::ZhHans => "将立即清除内存查询日志、DNS 缓存、本地诊断日志文件及移动端隧道数据。",
-            Self::ZhHant => "將立即清除記憶體查詢日誌、DNS 快取、本機診斷日誌檔及行動端通道資料。",
+            Self::ZhHans => "将立即清除内存查询日志、DNS 缓存、本地诊断日志文件、本地持久化的 HTTPS 根证书及移动端隧道数据。",
+            Self::ZhHant => "將立即清除記憶體查詢日誌、DNS 快取、本機診斷日誌檔、本機持久化的 HTTPS 根憑證及行動端通道資料。",
             Self::Ja => {
-                "メモリ内クエリログ・DNS キャッシュ・診断ログ・モバイルトンネルデータがすべて消去されます。"
+                "メモリ内クエリログ・DNS キャッシュ・診断ログ・保存済みローカル HTTPS ルート CA・モバイルトンネルデータがすべて消去されます。"
             }
             Self::Ko => {
-                "메모리 쿼리 기록, DNS 캐시, 진단 로그 파일 및 모바일 터널 데이터가 즉시 삭제됩니다."
+                "메모리 쿼리 기록, DNS 캐시, 진단 로그 파일, 저장된 로컬 HTTPS 루트 CA 및 모바일 터널 데이터가 즉시 삭제됩니다."
             }
         }
     }
@@ -1271,12 +1271,12 @@ impl Lang {
     pub const fn https_mitm_wizard_bullet_local_ca(self) -> &'static str {
         match self {
             Self::En => {
-                "On-Device Root Certificate: A unique CA is generated on this device and never leaves it."
+                "On-Device Root Certificate (Manual Trust Required): A unique CA is generated and stored locally (0600 private key) and never leaves this device. In zero-privilege proxy mode, AdShield does not modify your OS trust store automatically — install and trust the exported certificate (`http://local.adshield.internal/cert.cer` or the saved `root_ca.cer` file) in your OS or browser first."
             }
-            Self::ZhHans => "本地专属根证书：仅在本机生成唯一根证书，永不上传或共享。",
-            Self::ZhHant => "本機專屬根憑證：僅於本機產生唯一根憑證，永不上傳或共用。",
-            Self::Ja => "端末内生成の個人用 CA：この端末専用に生成され、外部へ送信されません。",
-            Self::Ko => "기기 내 개인 CA: 이 기기에서만 생성되며 외부로 전송되지 않습니다.",
+            Self::ZhHans => "本地专属根证书（需手动信任）：仅在本机生成并持久化唯一根证书（私钥 0600 权限），永不上传。零特权系统代理模式下 AdShield 不会自动修改系统受信任根证书库，开启后请先通过 http://local.adshield.internal/cert.cer 或本地 root_ca.cer 文件手动安装并信任。",
+            Self::ZhHant => "本機專屬根憑證（需手動信任）：僅於本機產生並持久化唯一根憑證（私鑰 0600 權限），永不上傳。零特權系統代理模式下 AdShield 不會自動修改系統受信任根憑證庫，開啟後請先透過 http://local.adshield.internal/cert.cer 或本機 root_ca.cer 檔案手動安裝並信任。",
+            Self::Ja => "端末内生成の個人用 CA（手動信頼が必要）：この端末専用に生成・保存され（秘密鍵 0600）、外部へ送信されません。ローカルプロキシモードでは OS 信頼ストアを自動変更しないため、http://local.adshield.internal/cert.cer または保存された root_ca.cer を OS／ブラウザへ手動インストールしてください。",
+            Self::Ko => "기기 내 개인 CA(수동 신뢰 필요): 이 기기에서만 생성·저장되며(개인키 0600) 외부로 전송되지 않습니다. 로컬 프록시 모드에서는 OS 신뢰 저장소를 자동 수정하지 않으므로 http://local.adshield.internal/cert.cer 또는 저장된 root_ca.cer 파일을 OS나 브라우저에 직접 설치·신뢰해 주세요.",
         }
     }
 

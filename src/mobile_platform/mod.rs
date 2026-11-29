@@ -17,7 +17,7 @@
 //! - **iOS / Desktop / Web**: clean no-op fallbacks so [`crate::state::AppController`] uses NSH's
 //!   native `UserNotifications`, `open_app_settings()`, and `host_call`/`host_post("vpn.*", ...)`.
 
-#[cfg(target_os = "android")]
+#[cfg(all(not(target_arch = "wasm32"), any(target_os = "android", test)))]
 mod android;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -101,14 +101,29 @@ pub async fn android_prepare_and_start_vpn(
     bypass_packages: Vec<String>,
     title: String,
     body: String,
+    upstream_id: String,
+    custom_sdns_stamp: Option<String>,
 ) -> Result<bool, String> {
     #[cfg(target_os = "android")]
     {
-        android::vpn::prepare_and_start_vpn(bypass_packages, title, body).await
+        android::vpn::prepare_and_start_vpn(
+            bypass_packages,
+            title,
+            body,
+            upstream_id,
+            custom_sdns_stamp,
+        )
+        .await
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (bypass_packages, title, body);
+        let _ = (
+            bypass_packages,
+            title,
+            body,
+            upstream_id,
+            custom_sdns_stamp,
+        );
         Ok(false)
     }
 }
@@ -176,10 +191,11 @@ pub fn android_vpn_subscriptions_dir() -> Option<std::path::PathBuf> {
 }
 
 /// Persists compact Android VPN fallback config & user rules so `START_STICKY` background restarts
-/// (when Android recreates `AdShieldVpnService` without launching UI) preserve user upstream DNS,
-/// block mode, custom rules, and cached subscription payloads.
+/// (when Android recreates `AdShieldVpnService` without launching UI) preserve user upstream DNS
+/// (including optional `custom_sdns_stamp`), block mode, custom rules, and cached subscription payloads.
 pub fn android_persist_vpn_fallback_state(
     upstream_id: &str,
+    custom_sdns_stamp: Option<&str>,
     block_mode: adshield_dns::BlockMode,
     cname_uncloaking: bool,
     cache_enabled: bool,
@@ -189,6 +205,7 @@ pub fn android_persist_vpn_fallback_state(
     #[cfg(target_os = "android")]
     android::vpn::persist_vpn_fallback_state(
         upstream_id,
+        custom_sdns_stamp,
         block_mode,
         cname_uncloaking,
         cache_enabled,
@@ -198,12 +215,28 @@ pub fn android_persist_vpn_fallback_state(
     #[cfg(not(target_os = "android"))]
     let _ = (
         upstream_id,
+        custom_sdns_stamp,
         block_mode,
         cname_uncloaking,
         cache_enabled,
         user_rules,
         active_list_ids,
     );
+}
+
+/// Pushes updated upstream preset / optional `custom_sdns_stamp` to `AdShieldVpnService` so
+/// `SharedPreferences` and any running Java/JNI VPN service stay synchronized.
+#[must_use]
+pub fn android_update_vpn_upstream(upstream_id: &str, custom_sdns_stamp: Option<&str>) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::vpn::update_vpn_upstream(upstream_id, custom_sdns_stamp)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (upstream_id, custom_sdns_stamp);
+        false
+    }
 }
 
 /// Checks whether Android Strict Private DNS (custom DNS-over-TLS hostname) is currently active

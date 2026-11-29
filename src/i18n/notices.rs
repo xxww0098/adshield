@@ -603,6 +603,17 @@ impl Lang {
     }
 
     #[must_use]
+    pub fn notice_copied_proxy_cmd(self, os_label: &str) -> String {
+        match self {
+            Self::En => format!("Copied {os_label} proxy command"),
+            Self::ZhHans => format!("已复制 {os_label} 代理配置命令"),
+            Self::ZhHant => format!("已複製 {os_label} 代理設定指令"),
+            Self::Ja => format!("{os_label} のプロキシ設定コマンドをコピーしました"),
+            Self::Ko => format!("{os_label} 프록시 설정 명령을 복사했습니다"),
+        }
+    }
+
+    #[must_use]
     pub const fn notice_proxy_stopped(self) -> &'static str {
         match self {
             Self::En => "Stopped local UDP DNS proxy",
@@ -1066,11 +1077,11 @@ impl Lang {
     #[must_use]
     pub const fn notice_https_mitm_enabled(self) -> &'static str {
         match self {
-            Self::En => "HTTPS content filtering enabled (24h ephemeral CA)",
-            Self::ZhHans => "已开启 HTTPS 内容过滤（24 小时临时中间证书）",
-            Self::ZhHant => "已開啟 HTTPS 內容過濾（24 小時臨時中繼憑證）",
-            Self::Ja => "HTTPS コンテンツフィルタリングを有効化（24時間一時 CA）",
-            Self::Ko => "HTTPS 콘텐츠 필터링 활성화됨 (24시간 임시 CA)",
+            Self::En => "HTTPS filtering enabled — install & trust the local Root CA to avoid browser TLS warnings",
+            Self::ZhHans => "已开启 HTTPS 内容过滤 — 请手动安装并信任本地根证书（/cert.cer）以避免浏览器 TLS 告警",
+            Self::ZhHant => "已開啟 HTTPS 內容過濾 — 請手動安裝並信任本機根憑證（/cert.cer）以避免瀏覽器 TLS 警告",
+            Self::Ja => "HTTPS フィルタリング有効 — ブラウザの TLS 警告を防ぐためローカルルート CA を手動で信頼してください",
+            Self::Ko => "HTTPS 필터링 활성화됨 — 브라우저 TLS 경고를 방지하려면 로컬 루트 CA를 수동으로 신뢰하세요",
         }
     }
 

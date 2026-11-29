@@ -625,3 +625,102 @@ fn jni_handle_roundtrip_preserves_arm64_tagged_pointers() {
     let jnormal = jni_bridge::handle_to_jlong(normal_addr as *mut AdShieldEngineHandle);
     assert_eq!(jni_bridge::handle_from_jlong(jnormal) as usize, normal_addr);
 }
+
+#[test]
+fn ffi_applies_custom_sdns_stamp_and_falls_back_cleanly_to_upstream_id() {
+    const VALID_DOH_STAMP: &str =
+        "sdns://AgAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3QKL2Rucy1xdWVyeQ";
+    const VALID_DNSCRYPT_STAMP: &str =
+        "sdns://AQAAAAAAAAAADTEyNy4wLjAuMTo0NDMgEREREREREREREREREREREREREREREREREREREREREREcMi5kbnNjcnlwdC1jZXJ0LmV4YW1wbGUudGVzdA";
+    const VALID_DOQ_STAMP: &str =
+        "sdns://BAAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3Q";
+
+    // 1. Valid DoH custom_sdns_stamp at init overrides `upstream_id`.
+    let init_doh = CString::new(format!(
+        r#"{{"upstream_id":"quad9-doh","custom_sdns_stamp":"{VALID_DOH_STAMP}"}}"#
+    ))
+    .unwrap();
+    // SAFETY: Valid C string and handle managed strictly inside this test.
+    unsafe {
+        let handle = adshield_engine_new(init_doh.as_ptr());
+        assert!(!handle.is_null());
+        assert_eq!((*handle).resolver.config().upstream_label, "DoH · dns.example.test");
+
+        // 2. Live config update switches to DNSCrypt stamp (enabled in `adshield-ffi`).
+        let upd_dnscrypt = CString::new(format!(
+            r#"{{"upstream_id":"quad9-doh","custom_sdns_stamp":"{VALID_DNSCRYPT_STAMP}"}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            adshield_engine_update_config(handle, upd_dnscrypt.as_ptr()),
+            ADSHIELD_OK
+        );
+        assert_eq!(
+            (*handle).resolver.config().upstream_label,
+            "DNSCrypt · 2.dnscrypt-cert.example.test (127.0.0.1:443)"
+        );
+
+        // 3. DoQ stamp applies when `adshield-dns/doq` is unified into the build, or falls back
+        //    cleanly to `upstream_id` in slim mobile FFI builds (default features without `doq`).
+        let upd_doq = CString::new(format!(
+            r#"{{"upstream_id":"quad9-doh","custom_sdns_stamp":"{VALID_DOQ_STAMP}"}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            adshield_engine_update_config(handle, upd_doq.as_ptr()),
+            ADSHIELD_OK
+        );
+        let doq_supported = adshield_dns::parse_upstream_uri("quic://127.0.0.1:853", &[])
+            .is_ok_and(|p| p.is_supported_in_this_build());
+        let expected_after_doq = if doq_supported {
+            "DoQ · dns.example.test"
+        } else {
+            "Quad9 Security DoH"
+        };
+        assert_eq!(
+            (*handle).resolver.config().upstream_label,
+            expected_after_doq
+        );
+
+        // 4. Malformed stamp falls back cleanly to `upstream_id`.
+        let upd_bad = CString::new(
+            r#"{"upstream_id":"google-doh","custom_sdns_stamp":"sdns://not-valid!!!"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            adshield_engine_update_config(handle, upd_bad.as_ptr()),
+            ADSHIELD_OK
+        );
+        assert_eq!(
+            (*handle).resolver.config().upstream_label,
+            "Google Public DoH"
+        );
+
+        // 5. Reload from dir applies custom_sdns_stamp and clearing it reverts to `upstream_id`.
+        let dir = std::env::temp_dir().join(format!(
+            "adshield-ffi-sdns-reload-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("resolver-config.json"),
+            format!(r#"{{"upstream_id":"quad9-doh","custom_sdns_stamp":"{VALID_DOH_STAMP}"}}"#),
+        )
+        .unwrap();
+        let dir_c = CString::new(dir.to_str().unwrap()).unwrap();
+        assert_eq!(adshield_engine_reload_from_dir(handle, dir_c.as_ptr()), ADSHIELD_OK);
+        assert_eq!((*handle).resolver.config().upstream_label, "DoH · dns.example.test");
+
+        fs::write(
+            dir.join("resolver-config.json"),
+            r#"{"upstream_id":"cloudflare-dot","custom_sdns_stamp":null}"#,
+        )
+        .unwrap();
+        assert_eq!(adshield_engine_reload_from_dir(handle, dir_c.as_ptr()), ADSHIELD_OK);
+        assert_eq!((*handle).resolver.config().upstream_label, "Cloudflare DoT");
+
+        let _ = fs::remove_dir_all(&dir);
+        adshield_engine_free(handle);
+    }
+}

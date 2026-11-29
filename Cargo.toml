@@ -114,9 +114,14 @@ tracing-subscriber.workspace = true
 # Desktop-only native dependencies (strictly excluded from iOS, Android, and Web/WASM builds
 # to preserve mobile RAM/APK budgets and fast `.nsh/rust/describe` probing).
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+adshield-dns = { workspace = true, features = ["doh-h2", "doq", "dnscrypt"] }
 adshield-flm.workspace = true
 adshield-proxy.workspace = true
 adshield-tls.workspace = true
+
+# Mobile targets enable lightweight `dnscrypt` (reuses `ring`, zero `quinn`/QUIC bloat) matching `adshield-ffi`.
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+adshield-dns = { workspace = true, features = ["dnscrypt"] }
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"

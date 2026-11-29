@@ -261,6 +261,17 @@ impl Lang {
     }
 
     #[must_use]
+    pub const fn system_proxy_cmd_label(self) -> &'static str {
+        match self {
+            Self::En => "HTTP/HTTPS proxy setup command",
+            Self::ZhHans => "HTTP/HTTPS 代理配置命令",
+            Self::ZhHant => "HTTP/HTTPS 代理設定指令",
+            Self::Ja => "HTTP/HTTPS プロキシ設定コマンド",
+            Self::Ko => "HTTP/HTTPS 프록시 설정 명령",
+        }
+    }
+
+    #[must_use]
     pub const fn btn_copy(self) -> &'static str {
         match self {
             Self::En => "Copy",
@@ -743,6 +754,49 @@ impl Lang {
     }
 
     #[must_use]
+    pub const fn desktop_https_ca_guide_title(self) -> &'static str {
+        match self {
+            Self::En => "Local Root CA trust setup required",
+            Self::ZhHans => "需要手动安装并信任本地根证书",
+            Self::ZhHant => "需要手動安裝並信任本機根憑證",
+            Self::Ja => "ローカルルート CA の手動信頼設定が必要です",
+            Self::Ko => "로컬 루트 CA 수동 신뢰 설정 필요",
+        }
+    }
+
+    #[must_use]
+    pub const fn desktop_https_ca_guide_body(self) -> &'static str {
+        match self {
+            Self::En => {
+                "In local proxy mode, AdShield persists your personal Root CA locally (0600 private key) and does NOT automatically modify your OS trust store. Download http://local.adshield.internal/cert.cer while the proxy is active (or import the saved root_ca.cer file) and mark it trusted in your OS/browser. Clearing All Local Data deletes the persisted Root CA."
+            }
+            Self::ZhHans => {
+                "在本地系统代理模式下，AdShield 仅在本机持久化您的专属根证书（私钥 0600 权限），不会自动修改系统信任库。请在代理运行期间访问 http://local.adshield.internal/cert.cer 下载（或直接导入下方保存的 root_ca.cer 文件）并在系统/浏览器中设为始终信任。执行「清除所有本地数据」会一并删除该根证书。"
+            }
+            Self::ZhHant => {
+                "在本機系統代理模式下，AdShield 僅於本機持久化您的專屬根憑證（私鑰 0600 權限），不會自動修改系統信任庫。請於代理執行期間存取 http://local.adshield.internal/cert.cer 下載（或直接匯入下方儲存的 root_ca.cer 檔案）並於系統/瀏覽器設為永遠信任。執行「清除所有本機資料」會一併刪除此根憑證。"
+            }
+            Self::Ja => {
+                "ローカルプロキシモードでは個人用ルート CA を端末内のみに保存（秘密鍵 0600）し、OS 信頼ストアは自動変更しません。プロキシ稼働中に http://local.adshield.internal/cert.cer を取得するか下の root_ca.cer を OS／ブラウザにインポートして信頼してください。「すべてのローカルデータを消去」で削除されます。"
+            }
+            Self::Ko => {
+                "로컬 프록시 모드에서 AdShield는 개인 루트 CA를 기기에만 저장(개인키 0600)하며 OS 신뢰 저장소를 자동 수정하지 않습니다. 프록시 활성 상태에서 http://local.adshield.internal/cert.cer 를 받거나 아래 root_ca.cer 파일을 OS/브라우저에 가져와 신뢰하세요. 모든 로컬 데이터 삭제 시 함께 제거됩니다."
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn desktop_https_ca_file_label(self, path: &str) -> String {
+        match self {
+            Self::En => format!("Certificate file: {path}"),
+            Self::ZhHans => format!("本地证书路径：{path}"),
+            Self::ZhHant => format!("本機憑證路徑：{path}"),
+            Self::Ja => format!("証明書ファイル：{path}"),
+            Self::Ko => format!("인증서 파일: {path}"),
+        }
+    }
+
+    #[must_use]
     pub const fn desktop_https_h3_title(self) -> &'static str {
         match self {
             Self::En => "Filter HTTP/3 (QUIC)",
@@ -1007,13 +1061,14 @@ impl Lang {
     }
 
     #[must_use]
-    pub const fn desktop_sdns_label(self) -> &'static str {
+    pub fn desktop_sdns_label(self) -> String {
+        let protos = compiled_sdns_protocols_label();
         match self {
-            Self::En => "Custom sdns:// DNS Stamp (DoH / DoT / DoQ / DNSCrypt)",
-            Self::ZhHans => "自定义 sdns:// DNS Stamp（支持 DoH / DoT / DoQ / DNSCrypt）",
-            Self::ZhHant => "自訂 sdns:// DNS Stamp（支援 DoH / DoT / DoQ / DNSCrypt）",
-            Self::Ja => "カスタム sdns:// DNS スタンプ（DoH / DoT / DoQ / DNSCrypt）",
-            Self::Ko => "사용자 지정 sdns:// DNS 스탬프 (DoH / DoT / DoQ / DNSCrypt)",
+            Self::En => format!("Custom sdns:// DNS Stamp ({protos})"),
+            Self::ZhHans => format!("自定义 sdns:// DNS Stamp（支持 {protos}）"),
+            Self::ZhHant => format!("自訂 sdns:// DNS Stamp（支援 {protos}）"),
+            Self::Ja => format!("カスタム sdns:// DNS スタンプ（{protos}）"),
+            Self::Ko => format!("사용자 지정 sdns:// DNS 스탬프 ({protos})"),
         }
     }
 
@@ -1140,5 +1195,27 @@ impl Lang {
             (Self::Ko, true) => "켜짐",
             (Self::Ko, false) => "꺼짐",
         }
+    }
+}
+
+/// Returns the accurate list of `sdns://` upstream protocols compiled into the active build target.
+#[must_use]
+fn compiled_sdns_protocols_label() -> &'static str {
+    let has_doq = adshield_dns::parse_upstream_uri("quic://127.0.0.1:853", &[])
+        .is_ok_and(|p| p.is_supported_in_this_build());
+    let has_dnscrypt = adshield_dns::DnsStamp::Dnscrypt {
+        props: adshield_dns::StampProps::default(),
+        addr: "127.0.0.1:443".to_owned(),
+        provider_pk: [0u8; 32],
+        provider_name: "2.dnscrypt-cert.example".to_owned(),
+    }
+    .to_upstream_protocol(&[])
+    .is_ok_and(|p| p.is_supported_in_this_build());
+
+    match (has_doq, has_dnscrypt) {
+        (true, true) => "DoH / DoT / DoQ / DNSCrypt",
+        (true, false) => "DoH / DoT / DoQ",
+        (false, true) => "DoH / DoT / DNSCrypt",
+        (false, false) => "DoH / DoT",
     }
 }

@@ -67,7 +67,27 @@ pub struct ServiceProxySnapshot {
     pub web: ProxyEndpoint,
     pub secure_web: ProxyEndpoint,
     pub socks: ProxyEndpoint,
+    /// Original `networksetup -getproxybypassdomains` entries prior to AdShield takeover.
+    /// `None` only when deserializing a legacy backup or if reading bypass domains failed.
+    #[serde(default)]
+    pub bypass_domains: Option<Vec<String>>,
 }
+
+/// Required loopback and private/LAN bypass entries merged into macOS `ExceptionsList` while
+/// AdShield's system proxy is active so local targets do not hit the proxy with
+/// `allow_private_targets = false` and fail with HTTP 502.
+pub const REQUIRED_LOCAL_BYPASS_DOMAINS: &[&str] = &[
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "*.local",
+    "*.lan",
+    "169.254/16",
+    "fe80::/10",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+];
 
 /// Persisted crash-recovery backup of OS proxy state prior to AdShield activation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -436,6 +456,119 @@ pub fn is_valid_proxy_host(host: &str) -> bool {
     })
 }
 
+/// Validates that a proxy bypass domain/CIDR entry is safe to pass to `networksetup`
+/// (non-empty, bounded length, no leading `-`, no whitespace/control or shell characters).
+#[must_use]
+pub fn is_valid_bypass_domain(entry: &str) -> bool {
+    !entry.is_empty()
+        && entry.len() <= 253
+        && !entry.starts_with('-')
+        && entry.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'.' | b'-' | b'_' | b'*' | b'/' | b':' | b'[' | b']')
+        })
+}
+
+/// Parses `networksetup -getproxybypassdomains <service>` stdout into deduplicated valid entries.
+///
+/// Returns an empty `Vec` when macOS reports `"There aren't any bypass domains..."` or empty output.
+#[must_use]
+pub fn parse_networksetup_bypass_domains(stdout: &str) -> Vec<String> {
+    let trimmed = stdout.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .to_ascii_lowercase()
+            .contains("there aren't any bypass domains")
+    {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for line in stdout.lines() {
+        let entry = line.trim();
+        if entry.is_empty()
+            || entry.eq_ignore_ascii_case("empty")
+            || !is_valid_bypass_domain(entry)
+        {
+            continue;
+        }
+        if !out.iter().any(|existing| existing.eq_ignore_ascii_case(entry)) {
+            out.push(entry.to_owned());
+        }
+    }
+    out
+}
+
+/// Merges `existing` OS bypass domains with `required` local/private bypass entries,
+/// preserving user-configured entries and order while deduplicating case-insensitively.
+#[must_use]
+pub fn merge_bypass_domains(existing: &[String], required: &[&str]) -> Vec<String> {
+    let mut merged: Vec<String> = Vec::with_capacity(existing.len() + required.len());
+    for entry in existing {
+        let clean = entry.trim();
+        if is_valid_bypass_domain(clean)
+            && !clean.eq_ignore_ascii_case("empty")
+            && !merged.iter().any(|e| e.eq_ignore_ascii_case(clean))
+        {
+            merged.push(clean.to_owned());
+        }
+    }
+    for &req in required {
+        let clean = req.trim();
+        if is_valid_bypass_domain(clean)
+            && !clean.eq_ignore_ascii_case("empty")
+            && !merged.iter().any(|e| e.eq_ignore_ascii_case(clean))
+        {
+            merged.push(clean.to_owned());
+        }
+    }
+    merged
+}
+
+/// Builds the exact `networksetup -setproxybypassdomains` argument list for `service`.
+///
+/// Uses macOS's documented `"Empty"` sentinel when `domains` contains no valid entries so
+/// restoring an originally empty bypass list clears all entries cleanly.
+#[must_use]
+pub fn build_networksetup_set_bypass_args(service: &str, domains: &[String]) -> Vec<String> {
+    let mut args = vec!["-setproxybypassdomains".to_owned(), service.to_owned()];
+    let mut added: Vec<String> = Vec::new();
+    for entry in domains {
+        let clean = entry.trim();
+        if is_valid_bypass_domain(clean)
+            && !clean.eq_ignore_ascii_case("empty")
+            && !added.iter().any(|e| e.eq_ignore_ascii_case(clean))
+        {
+            added.push(clean.to_owned());
+        }
+    }
+    if added.is_empty() {
+        args.push("Empty".to_owned());
+    } else {
+        args.extend(added);
+    }
+    args
+}
+
+/// Determines whether saved original bypass domains should be restored for `orig`,
+/// avoiding clobbering manual or third-party proxy changes made while AdShield was active.
+#[must_use]
+pub fn should_restore_bypass_domains<'a>(
+    adshield_port: u16,
+    orig: &'a ServiceProxySnapshot,
+    current: Option<&ServiceProxySnapshot>,
+) -> Option<&'a [String]> {
+    let saved = orig.bypass_domains.as_deref()?;
+    if let Some(cur) = current {
+        let still_owned = cur.web.points_to_local_port(adshield_port)
+            || cur.secure_web.points_to_local_port(adshield_port)
+            || cur.socks.points_to_local_port(adshield_port);
+        if !still_owned {
+            return None;
+        }
+    }
+    Some(saved)
+}
+
 /// Validates that a proxy endpoint has a safe hostname/IP and a valid TCP port (`1..=65535`).
 #[must_use]
 pub fn is_valid_proxy_endpoint(host: &str, port: u16) -> bool {
@@ -610,11 +743,15 @@ fn snapshot_service(service: &str) -> Result<ServiceProxySnapshot, String> {
     let web_out = run_networksetup(&["-getwebproxy", service])?;
     let secure_out = run_networksetup(&["-getsecurewebproxy", service])?;
     let socks_out = run_networksetup(&["-getsocksfirewallproxy", service])?;
+    let bypass_domains = run_networksetup(&["-getproxybypassdomains", service])
+        .ok()
+        .map(|out| parse_networksetup_bypass_domains(&out));
     Ok(ServiceProxySnapshot {
         service: service.to_owned(),
         web: parse_networksetup_proxy(&web_out),
         secure_web: parse_networksetup_proxy(&secure_out),
         socks: parse_networksetup_proxy(&socks_out),
+        bypass_domains,
     })
 }
 
@@ -726,24 +863,19 @@ fn enable_macos_system_proxy(
             if svc_snap.socks.enabled {
                 run_networksetup(&["-setsocksfirewallproxy", svc, "127.0.0.1", &port_str])?;
             }
-            // Only seed local bypass domains when none exist; never overwrite existing ExceptionsList.
-            if let Ok(bypass) = run_networksetup(&["-getproxybypassdomains", svc])
-                && (bypass.trim().is_empty() || bypass.contains("There aren't any bypass domains"))
-            {
-                let _ = run_networksetup(&[
-                    "-setproxybypassdomains",
-                    svc,
-                    "localhost",
-                    "127.0.0.1",
-                    "::1",
-                    "*.local",
-                    "*.lan",
-                    "169.254/16",
-                    "fe80::/10",
-                    "10.0.0.0/8",
-                    "172.16.0.0/12",
-                    "192.168.0.0/16",
-                ]);
+            // Always merge required local/private bypass entries with the service's existing
+            // ExceptionsList (never skipping just because defaults like `*.local` exist).
+            let existing_bypass = svc_snap.bypass_domains.clone().unwrap_or_else(|| {
+                run_networksetup(&["-getproxybypassdomains", svc])
+                    .map(|out| parse_networksetup_bypass_domains(&out))
+                    .unwrap_or_default()
+            });
+            let merged_bypass =
+                merge_bypass_domains(&existing_bypass, REQUIRED_LOCAL_BYPASS_DOMAINS);
+            let bypass_args = build_networksetup_set_bypass_args(svc, &merged_bypass);
+            let bypass_arg_refs: Vec<&str> = bypass_args.iter().map(String::as_str).collect();
+            if let Err(err) = run_networksetup(&bypass_arg_refs) {
+                tracing::warn!(error = %err, "Failed updating macOS proxy bypass domains");
             }
             Ok(())
         })();
@@ -849,6 +981,15 @@ fn restore_macos_system_proxy() {
             "-setsocksfirewallproxystate",
             "SOCKS",
         );
+        if let Some(orig_bypass) =
+            should_restore_bypass_domains(backup.adshield_port, orig, current.as_ref())
+        {
+            let args = build_networksetup_set_bypass_args(svc, orig_bypass);
+            let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            if let Err(err) = run_networksetup(&arg_refs) {
+                tracing::warn!(error = %err, "Failed restoring macOS proxy bypass domains");
+            }
+        }
     }
 
     if let Some(ref path) = backup_path {
@@ -911,6 +1052,7 @@ Authenticated Proxy Enabled: 0
                 web: parsed.clone(),
                 secure_web: parsed.clone(),
                 socks: parsed,
+                bypass_domains: Some(vec!["*.local".to_owned(), "169.254/16".to_owned()]),
             }],
         };
         assert_eq!(
@@ -977,6 +1119,11 @@ Authenticated Proxy Enabled: 0
                 },
                 secure_web: ProxyEndpoint::default(),
                 socks: ProxyEndpoint::default(),
+                bypass_domains: Some(vec![
+                    "*.local".to_owned(),
+                    "169.254/16".to_owned(),
+                    "*.corp.example".to_owned(),
+                ]),
             }],
         };
 
@@ -1011,5 +1158,126 @@ Authenticated Proxy Enabled: 0
         }
 
         let _ = std::fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn bypass_domains_parse_merge_deduplicate_and_restore_cleanly() {
+        // 1. Parsing empty / macOS sentinel output returns empty Vec.
+        assert!(parse_networksetup_bypass_domains("").is_empty());
+        assert!(
+            parse_networksetup_bypass_domains("There aren't any bypass domains set on Wi-Fi.\n")
+                .is_empty()
+        );
+
+        // 2. Parsing default macOS output + custom corporate domain deduplicates & rejects unsafe entries.
+        let parsed = parse_networksetup_bypass_domains(
+            "*.local\n169.254/16\n*.CORP.example\n*.corp.example\n-malicious-flag\nbad;cmd\nEmpty\n",
+        );
+        assert_eq!(parsed, vec!["*.local", "169.254/16", "*.CORP.example"]);
+
+        // 3. Merging preserves existing user domains in order AND appends all missing private/local ranges
+        //    without duplicating `*.local` or `169.254/16` (even case-insensitively).
+        let existing = vec![
+            "*.local".to_owned(),
+            "169.254/16".to_owned(),
+            "*.corp.example".to_owned(),
+            "LOCALHOST".to_owned(),
+        ];
+        let merged = merge_bypass_domains(&existing, REQUIRED_LOCAL_BYPASS_DOMAINS);
+        assert_eq!(
+            merged,
+            vec![
+                "*.local",
+                "169.254/16",
+                "*.corp.example",
+                "LOCALHOST",
+                "127.0.0.1",
+                "::1",
+                "*.lan",
+                "fe80::/10",
+                "10.0.0.0/8",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+            ]
+        );
+        // Re-merging an already merged list is idempotent.
+        assert_eq!(
+            merge_bypass_domains(&merged, REQUIRED_LOCAL_BYPASS_DOMAINS),
+            merged
+        );
+
+        // 4. Restore argument builder restores exact original list or `"Empty"` if originally empty.
+        assert_eq!(
+            build_networksetup_set_bypass_args("Wi-Fi", &[]),
+            vec!["-setproxybypassdomains", "Wi-Fi", "Empty"]
+        );
+        assert_eq!(
+            build_networksetup_set_bypass_args(
+                "Wi-Fi",
+                &["*.local".to_owned(), "169.254/16".to_owned(), "-bad".to_owned()]
+            ),
+            vec!["-setproxybypassdomains", "Wi-Fi", "*.local", "169.254/16"]
+        );
+
+        // 5. Restore eligibility checks: restore when AdShield still owns proxy, skip if another app took over.
+        let orig_with_bypass = ServiceProxySnapshot {
+            service: "Wi-Fi".to_owned(),
+            web: ProxyEndpoint::default(),
+            secure_web: ProxyEndpoint::default(),
+            socks: ProxyEndpoint::default(),
+            bypass_domains: Some(vec!["*.local".to_owned(), "169.254/16".to_owned()]),
+        };
+        let cur_adshield = ServiceProxySnapshot {
+            service: "Wi-Fi".to_owned(),
+            web: ProxyEndpoint {
+                enabled: true,
+                host: "127.0.0.1".to_owned(),
+                port: 17890,
+            },
+            secure_web: ProxyEndpoint {
+                enabled: true,
+                host: "127.0.0.1".to_owned(),
+                port: 17890,
+            },
+            socks: ProxyEndpoint::default(),
+            bypass_domains: Some(merged),
+        };
+        let cur_other_app = ServiceProxySnapshot {
+            service: "Wi-Fi".to_owned(),
+            web: ProxyEndpoint {
+                enabled: true,
+                host: "127.0.0.1".to_owned(),
+                port: 7890,
+            },
+            secure_web: ProxyEndpoint {
+                enabled: true,
+                host: "127.0.0.1".to_owned(),
+                port: 7890,
+            },
+            socks: ProxyEndpoint::default(),
+            bypass_domains: Some(vec!["*.other.local".to_owned()]),
+        };
+        assert_eq!(
+            should_restore_bypass_domains(17890, &orig_with_bypass, Some(&cur_adshield)),
+            Some(["*.local".to_owned(), "169.254/16".to_owned()].as_slice())
+        );
+        assert_eq!(
+            should_restore_bypass_domains(17890, &orig_with_bypass, None),
+            Some(["*.local".to_owned(), "169.254/16".to_owned()].as_slice())
+        );
+        assert_eq!(
+            should_restore_bypass_domains(17890, &orig_with_bypass, Some(&cur_other_app)),
+            None
+        );
+
+        // Legacy backup JSON without `bypass_domains` deserializes to `None` and does not overwrite.
+        let legacy_json = r#"{"service":"Wi-Fi","web":{"enabled":false,"host":"","port":0},"secure_web":{"enabled":false,"host":"","port":0},"socks":{"enabled":false,"host":"","port":0}}"#;
+        let legacy_snap: ServiceProxySnapshot =
+            serde_json::from_str(legacy_json).expect("legacy snapshot");
+        assert!(legacy_snap.bypass_domains.is_none());
+        assert_eq!(
+            should_restore_bypass_domains(17890, &legacy_snap, Some(&cur_adshield)),
+            None
+        );
     }
 }
