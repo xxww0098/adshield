@@ -26,6 +26,10 @@ A rule edit owns a proposed list selection, user rules and cheap references to s
 
 The native mobile VPN reads one atomic text file per ID. Mobile refresh keeps the successful files from a partially failed download batch and compiles that subset once. Newly created remote IDs include the source URL digest, while stored IDs and filenames remain valid. A request is current only while its subscription owns its token. A full reset commits an empty membership before removing mobile cache files.
 
+### Desktop snapshot handoff
+
+Cold startup on the selected macOS extension republishes the existing FLM contents. It does not reconstruct or delete a list on startup. FLM owns the default stage path. The app pins its atomically replaced file with a short-lived hard link, verifies its length, header, generation, count and digest, and sends that same file through the existing authenticated XPC selector. Failure preserves the prior status counters. The signed system extension must have read access to the file. Changing this boundary to transfer a file descriptor requires coordinated deployment and device acceptance.
+
 > **Scope**: `adshield-arch-refactor` (branch `refactor/arch-de-entropy`)  
 > **Principles**: SSOT · Canonical Implementation · Deep Modules · High Cohesion / Low Coupling · Locality of Change · Deletion over Accumulation · Enforceable Architecture.
 

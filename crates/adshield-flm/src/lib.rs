@@ -930,6 +930,12 @@ pub fn default_desktop_db_path() -> Option<PathBuf> {
     }
 }
 
+/// File the desktop app stages for the existing macOS XPC reload protocol.
+#[must_use]
+pub fn default_desktop_snapshot_path() -> Option<PathBuf> {
+    Some(default_desktop_db_path()?.with_file_name("rules.stage.bin"))
+}
+
 fn init_connection(conn: &Connection, enable_wal: bool) -> Result<(), FlmError> {
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     if enable_wal {

@@ -7,7 +7,7 @@
 | NSH measurement fixtures | Ten Rust app fixtures implemented the same text engine with two measurement policies. All callers now select their original policy on one test engine. | Verified |
 | Test data isolation | Cargo tests opened the app storage path; NSH registration initialized file logging before installing its fake. The data owner now isolates FLM, CA and logs for both test entry points. | Verified |
 | Durable rule edits | FLM and the app used different input revisions. All edit, undo and refresh paths now publish committed inputs, with crash recovery for the NSH preference mirror. | Verified |
-| Signed extension reload | NetExt used to lose the staged file before XPC. Check cold startup, the existing file-path contract and real signed receipt. | Open |
+| Signed extension reload | Cold startup and edits pass a pinned, verified file. Validate readability and responsiveness on a signed installation, including login without a visible window. If sandbox access fails, select read-only descriptor transfer or an entitled shared location with mixed-version coverage. | Signed deployment decision |
 | Local DNS lifecycle | Three backends share a pending start; stopping or abandoning the request must release its reservation and keep stale callbacks from installing a listener. | Verified |
 | DNS cache FIFO | Insert and prune rebuild the eviction queue independently; test expired entries and repeated reinsertion through the public cache. | Verified |
 | DNS response synthesis | Blocking and rewrite build headers, records and negative SOA separately. Both public functions use one encoder. Golden bytes and equivalent policies across QTYPE, RCODE and TTL pass. | Verified |

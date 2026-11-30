@@ -279,6 +279,88 @@ impl MacOsNetExtBackend {
         self.staged_snapshot_path = Some(staged_path.to_owned());
         self.reload_snapshot(snapshot)
     }
+
+    #[cfg(target_os = "macos")]
+    fn reload_file(
+        &mut self,
+        snapshot: &SnapshotDescriptor,
+        deliver: impl FnOnce(&str) -> Result<(), ControlError>,
+    ) -> Result<(), ControlError> {
+        let path = self
+            .staged_snapshot_path
+            .as_deref()
+            .map(std::path::PathBuf::from)
+            .or_else(adshield_flm::default_desktop_snapshot_path);
+        let result = path
+            .as_deref()
+            .ok_or_else(|| ControlError::InvalidConfig("staged snapshot path unavailable".into()))
+            .and_then(|path| deliver_verified_snapshot(path, snapshot, deliver));
+        if let Err(err) = result {
+            self.status.last_error = Some(err.to_string());
+            return Err(err);
+        }
+        self.status.active_snapshot_generation = snapshot.generation;
+        self.status.active_rule_count = usize::try_from(snapshot.rule_count).unwrap_or(usize::MAX);
+        self.status.last_error = None;
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn deliver_verified_snapshot(
+    path: &std::path::Path,
+    descriptor: &SnapshotDescriptor,
+    deliver: impl FnOnce(&str) -> Result<(), ControlError>,
+) -> Result<(), ControlError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // The writer replaces its stage by rename. Pin that inode for the duration of the legacy XPC call.
+    let source = std::fs::canonicalize(path)
+        .map_err(|err| ControlError::OperationFailed(err.to_string()))?;
+    let pinned = loop {
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let candidate = path.with_file_name(format!(
+            ".adshield-handoff-{}-{seq}.bin",
+            std::process::id()
+        ));
+        match std::fs::hard_link(&source, &candidate) {
+            Ok(()) => break candidate,
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(ControlError::OperationFailed(err.to_string())),
+        }
+    };
+    let result = (|| {
+        let meta = std::fs::symlink_metadata(&pinned)
+            .map_err(|err| ControlError::OperationFailed(err.to_string()))?;
+        if !meta.is_file() || meta.len() != descriptor.byte_len {
+            return Err(ControlError::InvalidConfig(
+                "staged snapshot is not a regular file of the expected length".into(),
+            ));
+        }
+        let bytes =
+            std::fs::read(&pinned).map_err(|err| ControlError::OperationFailed(err.to_string()))?;
+        let header = adshield_filter::RuleSnapshotView::open(&bytes)
+            .map_err(|err| ControlError::InvalidConfig(err.to_string()))?
+            .header();
+        if descriptor.generation != header.generation
+            || descriptor.rule_count != header.total_rule_count
+            || descriptor.byte_len != bytes.len() as u64
+            || descriptor.blake3_hex != header.blake3_hex()
+        {
+            return Err(ControlError::InvalidConfig(
+                "staged snapshot differs from its descriptor".into(),
+            ));
+        }
+        drop(bytes);
+        let path = pinned.to_str().ok_or_else(|| {
+            ControlError::InvalidConfig("staged snapshot path is not UTF-8".into())
+        })?;
+        deliver(path)
+    })();
+    if let Err(err) = std::fs::remove_file(&pinned) {
+        tracing::warn!(error = %err, "Could not remove snapshot handoff file");
+    }
+    result
 }
 
 impl ControlPlaneBackend for MacOsNetExtBackend {
@@ -341,35 +423,37 @@ impl ControlPlaneBackend for MacOsNetExtBackend {
     }
 
     fn reload_snapshot(&mut self, snapshot: &SnapshotDescriptor) -> Result<(), ControlError> {
-        if !is_tier1_eligible() {
-            return Err(ControlError::Unsupported(
-                "macOS Tier 1 SystemExtension not active or unreachable over XPC",
-            ));
-        }
         #[cfg(target_os = "macos")]
-        if let Some(ref staged_path) = self.staged_snapshot_path {
-            let path_c = CString::new(staged_path.as_str()).map_err(|_| {
-                ControlError::InvalidConfig("staged snapshot path contains NUL byte".into())
-            })?;
-            let mut err_buf = [0u8; 512];
-            // SAFETY: Valid NUL-terminated C string and writable error buffer.
-            let rc = unsafe {
-                adshield_macos_xpc_reload_snapshot(
-                    path_c.as_ptr(),
-                    err_buf.as_mut_ptr().cast(),
-                    err_buf.len(),
-                )
-            };
-            if rc != 0 {
-                let msg = c_buf_to_string(&err_buf, "Failed to reload snapshot over SysExt XPC");
-                self.status.last_error = Some(msg.clone());
-                return Err(ControlError::OperationFailed(msg));
-            }
+        if is_tier1_eligible() {
+            return self.reload_file(snapshot, |path| {
+                let path_c = CString::new(path).map_err(|_| {
+                    ControlError::InvalidConfig("staged snapshot path contains NUL byte".into())
+                })?;
+                let mut err_buf = [0u8; 512];
+                // SAFETY: The path is NUL terminated and the error buffer is writable for its length.
+                let rc = unsafe {
+                    adshield_macos_xpc_reload_snapshot(
+                        path_c.as_ptr(),
+                        err_buf.as_mut_ptr().cast(),
+                        err_buf.len(),
+                    )
+                };
+                if rc != 0 {
+                    return Err(ControlError::OperationFailed(c_buf_to_string(
+                        &err_buf,
+                        "Failed to reload snapshot over SysExt XPC",
+                    )));
+                }
+                Ok(())
+            });
         }
-        self.status.active_snapshot_generation = snapshot.generation;
-        self.status.active_rule_count = usize::try_from(snapshot.rule_count).unwrap_or(usize::MAX);
-        self.status.last_error = None;
-        Ok(())
+        #[cfg(not(target_os = "macos"))]
+        let _ = snapshot;
+        let err = ControlError::Unsupported(
+            "macOS Tier 1 SystemExtension not active or reachable over XPC",
+        );
+        self.status.last_error = Some(err.to_string());
+        Err(err)
     }
 
     fn stop(&mut self) -> Result<(), ControlError> {
@@ -413,6 +497,57 @@ mod tests {
         assert!(!evaluate_tier1_eligibility(true, true, true, true));
         // Only eligible when ALL three checks succeed and not opted out.
         assert!(evaluate_tier1_eligibility(true, true, true, false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reload_delivers_the_staged_file_before_reporting_its_generation() {
+        let folder =
+            std::env::temp_dir().join(format!("adshield-handoff-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let stage = folder.join("rules.stage.bin");
+        let flm = adshield_flm::FilterListManager::open_in_memory().unwrap();
+        flm.replace_user_rules(&["||blocked.test^".into()]).unwrap();
+        let first = flm.compile_snapshot_to_file(&stage).unwrap();
+        let mut backend = MacOsNetExtBackend::new();
+        backend.set_staged_snapshot_path(Some(stage.to_str().unwrap().into()));
+        assert!(
+            backend
+                .reload_file(&first, |_| Err(ControlError::OperationFailed(
+                    "denied".into()
+                )))
+                .is_err()
+        );
+        assert_eq!(backend.status().active_snapshot_generation, 0);
+        assert!(backend.status().last_error.is_some());
+        backend
+            .reload_file(&first, |pinned| {
+                let next = flm.compile_snapshot_to_file(&stage).unwrap();
+                assert_ne!(next.generation, first.generation);
+                let bytes = std::fs::read(pinned).unwrap();
+                assert_eq!(
+                    adshield_filter::RuleSnapshotView::open(&bytes)
+                        .unwrap()
+                        .header()
+                        .generation,
+                    first.generation
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            backend
+                .reload_file(&first, |_| panic!("stale descriptor must not be sent"))
+                .is_err()
+        );
+        assert_eq!(
+            backend.status().active_snapshot_generation,
+            first.generation
+        );
+        assert_eq!(backend.status().active_rule_count, 1);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        std::fs::remove_file(stage).unwrap();
+        std::fs::remove_dir(folder).unwrap();
     }
 
     #[test]

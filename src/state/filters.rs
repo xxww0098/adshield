@@ -1757,11 +1757,7 @@ impl AppController {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             self.sync_desktop_proxy_rules();
-            if let Some(desc) = self.stage_desktop_snapshot()
-                && let Err(err) = self.control_plane.borrow_mut().reload_snapshot(&desc)
-            {
-                tracing::warn!(error = %err, "Failed reloading control-plane snapshot");
-            }
+            self.publish_desktop_snapshot();
         }
         true
     }

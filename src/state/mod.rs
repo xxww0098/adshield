@@ -1434,6 +1434,15 @@ impl AppController {
                 }));
             }
 
+            // An upgraded install may still have a stage from before its last rule edit.
+            #[cfg(target_os = "macos")]
+            if controller.is_tier1_netext() {
+                let publisher = controller.clone();
+                drop(controller.spawn_root(async move {
+                    publisher.publish_desktop_snapshot();
+                }));
+            }
+
             if controller.platform.is_desktop
                 && persisted.privacy_consent_accepted
                 && initial_protection_enabled

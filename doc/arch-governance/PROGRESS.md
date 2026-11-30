@@ -22,6 +22,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - Rule edits. The first-import generation test failed on the baseline. Import, toggle, user override, deletion, undo and reset now publish their current generation. In-memory SQL rejection, a genuine NSH quota refusal, an explicitly read-only NSH backend, and a failed file rename exercise rollback and recovery. Independent review also identified same-URL download races, delayed reset callbacks and a lost reset when the next edit followed a failed preference save. These now have ownership checks or regression coverage.
 
+- macOS snapshot handoff. A real staged-file test rotates the stage during delivery and verifies which generation the recipient opens. A stale descriptor and a rejected delivery preserve the prior counters. Independent review found that cold startup must avoid rewriting source membership. Signed sandbox reachability and extension activation still require a packaged host.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  

@@ -8,14 +8,7 @@ pub mod headless_fake;
 pub mod macos_netext;
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::{
-    cell::OnceCell,
-    future::Future,
-    net::SocketAddr,
-    pin::Pin,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{cell::OnceCell, future::Future, net::SocketAddr, pin::Pin, rc::Rc, sync::Arc};
 
 use adshield_proto::{ControlError, RuntimeStatus, RuntimeTier, ServiceConfig, SnapshotDescriptor};
 

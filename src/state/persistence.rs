@@ -728,6 +728,15 @@ impl AppController {
         Ok(())
     }
 
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub(super) fn publish_desktop_snapshot(&self) {
+        if let Some(desc) = self.stage_desktop_snapshot()
+            && let Err(err) = self.control_plane.borrow_mut().reload_snapshot(&desc)
+        {
+            tracing::warn!(error = %err, "Failed reloading control-plane snapshot");
+        }
+    }
+
     /// Compiles and atomically stages `rules.stage.bin` from the desktop SQLite WAL store.
     ///
     /// Returns [`adshield_proto::SnapshotDescriptor`] ready to be handed off over XPC to the
@@ -739,8 +748,7 @@ impl AppController {
         if crate::uses_ephemeral_storage() {
             return flm.compile_snapshot_bytes().ok().map(|(_, desc)| desc);
         }
-        let db_path = adshield_flm::default_desktop_db_path()?;
-        let stage_path = db_path.parent()?.join("rules.stage.bin");
+        let stage_path = adshield_flm::default_desktop_snapshot_path()?;
         match flm.compile_snapshot_to_file(&stage_path) {
             Ok(desc) => Some(desc),
             Err(err) => {
