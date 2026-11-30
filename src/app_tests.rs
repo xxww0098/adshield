@@ -24,6 +24,35 @@ use crate::{
     },
 };
 
+use nsh_core::{AttributedText, Points, Size, TextEngine, TextLayout, geometry::size};
+use std::sync::Arc;
+
+pub(crate) enum TestTextEngine {
+    Intrinsic,
+    Constrained,
+}
+
+impl TextEngine for TestTextEngine {
+    type Prepared = usize;
+
+    fn prepare(&self, text: &AttributedText) -> usize {
+        text.text.chars().count()
+    }
+
+    fn measure(&self, &chars: &usize, max_width: Option<Points>) -> Size<Points> {
+        let width = Points(chars as f32 * 8.0);
+        let width = match (self, max_width) {
+            (Self::Constrained, Some(limit)) if limit.0 > 0.0 && width.0 > limit.0 => limit,
+            _ => width,
+        };
+        size(width, Points(16.0))
+    }
+
+    fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
+        TextLayout(Arc::new(()))
+    }
+}
+
 #[test]
 fn formats_bare_domains_and_preserves_explicit_rules() {
     assert_eq!(
@@ -371,32 +400,15 @@ fn migrates_persisted_state_presets_upstreams_and_consent_defaults() {
 #[test]
 fn emits_layout_animation_on_every_desktop_window_resize_step() {
     use nsh_core::{
-        AttributedText, Core, LayoutAnimation, MountItem, Points, Size, TextEngine, TextLayout,
+        Core, LayoutAnimation, MountItem, Points,
         element::{Environment, Root},
         geometry::size,
     };
-    use std::sync::Arc;
 
-    struct DummyEngine;
-    struct DummyLayout;
-    impl TextEngine for DummyEngine {
-        type Prepared = usize;
-        fn prepare(&self, text: &AttributedText) -> usize {
-            text.text.chars().count()
-        }
-        fn measure(&self, &chars: &usize, max_w: Option<Points>) -> Size<Points> {
-            let w = chars as f32 * 8.0;
-            match max_w {
-                Some(m) if w > m.0 && m.0 > 0.0 => size(m, Points(16.0)),
-                _ => size(Points(w), Points(16.0)),
-            }
-        }
-        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
-            TextLayout(Arc::new(DummyLayout))
-        }
-    }
-
-    let mut core = Core::new(DummyEngine, size(Points(1040.0), Points(720.0)));
+    let mut core = Core::new(
+        TestTextEngine::Constrained,
+        size(Points(1040.0), Points(720.0)),
+    );
     core.set_environment(Environment {
         os: nsh_core::platform::Os::MacOs,
         window: size(Points(1040.0), Points(720.0)),
@@ -442,26 +454,10 @@ fn emits_layout_animation_on_every_desktop_window_resize_step() {
 fn quiet_background_mode_releases_ui_buffers_and_restores_on_foreground() {
     use crate::state::{AppController, AppTab};
     use nsh_core::{
-        AttributedText, Core, Points, Size, TextEngine, TextLayout,
+        Core, Points,
         element::{Environment, Root},
         geometry::size,
     };
-    use std::sync::Arc;
-
-    struct DummyEngine;
-    struct DummyLayout;
-    impl TextEngine for DummyEngine {
-        type Prepared = usize;
-        fn prepare(&self, text: &AttributedText) -> usize {
-            text.text.chars().count()
-        }
-        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
-            size(Points(chars as f32 * 8.0), Points(16.0))
-        }
-        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
-            TextLayout(Arc::new(DummyLayout))
-        }
-    }
 
     thread_local! {
         static CAPTURED: std::cell::RefCell<Option<AppController>> =
@@ -516,7 +512,10 @@ fn quiet_background_mode_releases_ui_buffers_and_restores_on_foreground() {
         nsh_core::prelude::view()
     }
 
-    let mut core = Core::new(DummyEngine, size(Points(1040.0), Points(720.0)));
+    let mut core = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(1040.0), Points(720.0)),
+    );
     core.set_environment(Environment {
         os: nsh_core::platform::Os::MacOs,
         window: size(Points(1040.0), Points(720.0)),
@@ -531,26 +530,10 @@ fn quiet_background_mode_releases_ui_buffers_and_restores_on_foreground() {
 fn enforces_consent_gating_logging_toggle_deep_link_confirmation_and_full_clear_reset() {
     use crate::state::{AppController, AppTab};
     use nsh_core::{
-        AttributedText, Core, Points, Size, TextEngine, TextLayout,
+        Core, Points,
         element::{Environment, Root},
         geometry::size,
     };
-    use std::sync::Arc;
-
-    struct DummyEngine;
-    struct DummyLayout;
-    impl TextEngine for DummyEngine {
-        type Prepared = usize;
-        fn prepare(&self, text: &AttributedText) -> usize {
-            text.text.chars().count()
-        }
-        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
-            size(Points(chars as f32 * 8.0), Points(16.0))
-        }
-        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
-            TextLayout(Arc::new(DummyLayout))
-        }
-    }
 
     thread_local! {
         static COMPLETED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -745,7 +728,10 @@ fn enforces_consent_gating_logging_toggle_deep_link_confirmation_and_full_clear_
         nsh_core::prelude::view()
     }
 
-    let mut core = Core::new(DummyEngine, size(Points(390.0), Points(844.0)));
+    let mut core = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(390.0), Points(844.0)),
+    );
     core.set_environment(Environment {
         os: nsh_core::platform::Os::Ios,
         window: size(Points(390.0), Points(844.0)),
@@ -1006,12 +992,11 @@ fn mobile_motion_primitives_respect_tab_direction_accordion_layout_and_reduce_mo
         },
     };
     use nsh_core::{
-        AttributedText, Core, MountItem, Points, Size, TextEngine, TextLayout,
+        Core, MountItem, Points,
         element::{Environment, Root},
         geometry::size,
         prelude::*,
     };
-    use std::sync::Arc;
 
     assert_eq!(AppTab::Protection.index(), 0);
     assert_eq!(AppTab::Filters.index(), 1);
@@ -1020,21 +1005,6 @@ fn mobile_motion_primitives_respect_tab_direction_accordion_layout_and_reduce_mo
     assert_eq!(FilterSubTab::Subscriptions.index(), 0);
     assert_eq!(FilterSubTab::CustomRules.index(), 1);
     assert_eq!(FilterSubTab::Export.index(), 2);
-
-    struct DummyEngine;
-    struct DummyLayout;
-    impl TextEngine for DummyEngine {
-        type Prepared = usize;
-        fn prepare(&self, text: &AttributedText) -> usize {
-            text.text.chars().count()
-        }
-        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
-            size(Points(chars as f32 * 8.0), Points(16.0))
-        }
-        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
-            TextLayout(Arc::new(DummyLayout))
-        }
-    }
 
     #[component]
     fn MotionProbe() -> impl IntoElement {
@@ -1073,7 +1043,10 @@ fn mobile_motion_primitives_respect_tab_direction_accordion_layout_and_reduce_mo
             )
     }
 
-    let mut core = Core::new(DummyEngine, size(Points(390.0), Points(844.0)));
+    let mut core = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(390.0), Points(844.0)),
+    );
     core.set_environment(Environment {
         os: nsh_core::platform::Os::Ios,
         window: size(Points(390.0), Points(844.0)),
@@ -1090,7 +1063,10 @@ fn mobile_motion_primitives_respect_tab_direction_accordion_layout_and_reduce_mo
         "expected native LayoutAnimation when expanding disclosure on mobile"
     );
 
-    let mut reduced_core = Core::new(DummyEngine, size(Points(412.0), Points(915.0)));
+    let mut reduced_core = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(412.0), Points(915.0)),
+    );
     reduced_core.set_environment(Environment {
         os: nsh_core::platform::Os::Android,
         window: size(Points(412.0), Points(915.0)),
@@ -1149,26 +1125,10 @@ fn persisted_state_defaults_and_preserves_battery_unrestricted_confirmed() {
 fn phase5_abp_sdns_deep_links_and_layer2_https_mitm_wizard_gate() {
     use crate::state::AppController;
     use nsh_core::{
-        AttributedText, Core, Points, Size, TextEngine, TextLayout,
+        Core, Points,
         element::{Environment, Root},
         geometry::size,
     };
-    use std::sync::Arc;
-
-    struct DummyEngine;
-    struct DummyLayout;
-    impl TextEngine for DummyEngine {
-        type Prepared = usize;
-        fn prepare(&self, text: &AttributedText) -> usize {
-            text.text.chars().count()
-        }
-        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
-            size(Points(chars as f32 * 8.0), Points(16.0))
-        }
-        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
-            TextLayout(Arc::new(DummyLayout))
-        }
-    }
 
     thread_local! {
         static OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1259,7 +1219,10 @@ fn phase5_abp_sdns_deep_links_and_layer2_https_mitm_wizard_gate() {
         nsh_core::prelude::view()
     }
 
-    let mut core = Core::new(DummyEngine, size(Points(1040.0), Points(720.0)));
+    let mut core = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(1040.0), Points(720.0)),
+    );
     core.set_environment(Environment {
         os: nsh_core::platform::Os::MacOs,
         window: size(Points(1040.0), Points(720.0)),
@@ -1274,27 +1237,11 @@ fn phase5_abp_sdns_deep_links_and_layer2_https_mitm_wizard_gate() {
 fn delight_medallion_and_hero_hover_respect_reduce_motion() {
     use crate::ui::motion::{HeroShieldMotion, MEDALLION_LOCK_DEGREES, scallop_medallion_rotate};
     use nsh_core::{
-        AttributedText, Core, Points, Size, TextEngine, TextLayout,
+        Core, Points,
         element::{Environment, Root},
         geometry::size,
         prelude::*,
     };
-    use std::sync::Arc;
-
-    struct DummyEngine;
-    struct DummyLayout;
-    impl TextEngine for DummyEngine {
-        type Prepared = usize;
-        fn prepare(&self, text: &AttributedText) -> usize {
-            text.text.chars().count()
-        }
-        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
-            size(Points(chars as f32 * 8.0), Points(16.0))
-        }
-        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
-            TextLayout(Arc::new(DummyLayout))
-        }
-    }
 
     assert_eq!(MEDALLION_LOCK_DEGREES, 45.0);
 
@@ -1313,7 +1260,10 @@ fn delight_medallion_and_hero_hover_respect_reduce_motion() {
             .bind_rotate(&medallion)
     }
 
-    let mut normal = Core::new(DummyEngine, size(Points(1040.0), Points(720.0)));
+    let mut normal = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(1040.0), Points(720.0)),
+    );
     normal.set_environment(Environment {
         os: nsh_core::platform::Os::MacOs,
         window: size(Points(1040.0), Points(720.0)),
@@ -1323,7 +1273,10 @@ fn delight_medallion_and_hero_hover_respect_reduce_motion() {
     normal.mount_root(&Root::of::<DelightMotionProbe>());
     let _ = normal.commit().expect("normal delight motion");
 
-    let mut reduced = Core::new(DummyEngine, size(Points(1040.0), Points(720.0)));
+    let mut reduced = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(1040.0), Points(720.0)),
+    );
     reduced.set_environment(Environment {
         os: nsh_core::platform::Os::MacOs,
         window: size(Points(1040.0), Points(720.0)),
@@ -1338,26 +1291,10 @@ fn delight_medallion_and_hero_hover_respect_reduce_motion() {
 fn rule_inspector_quick_override_and_undo_sync_verdict_without_inflating_stats() {
     use crate::state::AppController;
     use nsh_core::{
-        AttributedText, Core, Points, Size, TextEngine, TextLayout,
+        Core, Points,
         element::{Environment, Root},
         geometry::size,
     };
-    use std::sync::Arc;
-
-    struct DummyEngine;
-    struct DummyLayout;
-    impl TextEngine for DummyEngine {
-        type Prepared = usize;
-        fn prepare(&self, text: &AttributedText) -> usize {
-            text.text.chars().count()
-        }
-        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
-            size(Points(chars as f32 * 8.0), Points(16.0))
-        }
-        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
-            TextLayout(Arc::new(DummyLayout))
-        }
-    }
 
     thread_local! {
         static VERIFIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1398,7 +1335,10 @@ fn rule_inspector_quick_override_and_undo_sync_verdict_without_inflating_stats()
         nsh_core::prelude::view()
     }
 
-    let mut core = Core::new(DummyEngine, size(Points(1040.0), Points(720.0)));
+    let mut core = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(1040.0), Points(720.0)),
+    );
     core.set_environment(Environment {
         os: nsh_core::platform::Os::MacOs,
         window: size(Points(1040.0), Points(720.0)),
@@ -1417,26 +1357,10 @@ fn first_run_onboarding_checklist_flow_and_render() {
         ui::protection::protection_screen,
     };
     use nsh_core::{
-        AttributedText, Core, Points, Size, TextEngine, TextLayout,
+        Core, Points,
         element::{Environment, Root},
         geometry::size,
     };
-    use std::sync::Arc;
-
-    struct DummyEngine;
-    struct DummyLayout;
-    impl TextEngine for DummyEngine {
-        type Prepared = usize;
-        fn prepare(&self, text: &AttributedText) -> usize {
-            text.text.chars().count()
-        }
-        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
-            size(Points(chars as f32 * 8.0), Points(16.0))
-        }
-        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
-            TextLayout(Arc::new(DummyLayout))
-        }
-    }
 
     assert!(!PersistedState::default().onboarding_dismissed);
     assert!(parse_persisted_state(r#"{"onboarding_dismissed":true}"#).onboarding_dismissed);
@@ -1525,7 +1449,7 @@ fn first_run_onboarding_checklist_flow_and_render() {
         (nsh_core::platform::Os::MacOs, 1200.0, 800.0),
     ] {
         FLOW_OK.with(|f| f.set(false));
-        let mut core = Core::new(DummyEngine, size(Points(w), Points(h)));
+        let mut core = Core::new(TestTextEngine::Intrinsic, size(Points(w), Points(h)));
         core.set_environment(Environment {
             os,
             window: size(Points(w), Points(h)),
@@ -1549,11 +1473,10 @@ fn overdrive_telemetry_wave_and_hero_field_render_and_scrub_cleanly() {
         },
     };
     use nsh_core::{
-        AttributedText, Core, Points, Size, TextEngine, TextLayout,
+        Core, Points,
         element::{Environment, Root},
         geometry::size,
     };
-    use std::sync::Arc;
 
     // 1. TelemetryWaveHistory bucket ring semantics
     let mut history = TelemetryWaveHistory::default();
@@ -1576,21 +1499,6 @@ fn overdrive_telemetry_wave_and_hero_field_render_and_scrub_cleanly() {
     assert_eq!(history.buckets[TELEMETRY_WAVE_BUCKETS - 1].allowed, 4);
 
     // 2. Canvas motion + scrub + Protection screen mount on Desktop & Mobile (normal & reduced motion)
-    struct DummyEngine;
-    struct DummyLayout;
-    impl TextEngine for DummyEngine {
-        type Prepared = usize;
-        fn prepare(&self, text: &AttributedText) -> usize {
-            text.text.chars().count()
-        }
-        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
-            size(Points(chars as f32 * 8.0), Points(16.0))
-        }
-        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
-            TextLayout(Arc::new(DummyLayout))
-        }
-    }
-
     std::thread_local! {
         static VERIFIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
@@ -1632,7 +1540,7 @@ fn overdrive_telemetry_wave_and_hero_field_render_and_scrub_cleanly() {
         (nsh_core::platform::Os::MacOs, 1200.0, 800.0, true),
     ] {
         VERIFIED.with(|v| v.set(false));
-        let mut core = Core::new(DummyEngine, size(Points(w), Points(h)));
+        let mut core = Core::new(TestTextEngine::Intrinsic, size(Points(w), Points(h)));
         core.set_environment(Environment {
             os,
             window: size(Points(w), Points(h)),
@@ -1665,28 +1573,12 @@ fn adaptive_screens_commit_cleanly_across_phone_landscape_tablet_and_narrow_desk
         },
     };
     use nsh_core::{
-        AttributedText, Core, EdgeInsets, Points, Size, TextEngine, TextLayout,
+        Core, EdgeInsets, Points,
         element::{Environment, Root},
         geometry::size,
         platform::Os,
         prelude::*,
     };
-    use std::sync::Arc;
-
-    struct DummyEngine;
-    struct DummyLayout;
-    impl TextEngine for DummyEngine {
-        type Prepared = usize;
-        fn prepare(&self, text: &AttributedText) -> usize {
-            text.text.chars().count()
-        }
-        fn measure(&self, &chars: &usize, _: Option<Points>) -> Size<Points> {
-            size(Points(chars as f32 * 8.0), Points(16.0))
-        }
-        fn layout(&self, _: &usize, _: Size<Points>) -> TextLayout {
-            TextLayout(Arc::new(DummyLayout))
-        }
-    }
 
     std::thread_local! {
         static PASS_FLAGS: std::cell::Cell<(bool, bool, bool, bool, bool, bool, f32)> =
@@ -1802,7 +1694,7 @@ fn adaptive_screens_commit_cleanly_across_phone_landscape_tablet_and_narrow_desk
 
     for (name, os, w, h, fscale, kb_h, sa, expected) in cases {
         PASS_FLAGS.with(|f| f.set((false, false, false, false, false, false, 0.0)));
-        let mut core = Core::new(DummyEngine, size(Points(w), Points(h)));
+        let mut core = Core::new(TestTextEngine::Intrinsic, size(Points(w), Points(h)));
         core.set_environment(Environment {
             os,
             window: size(Points(w), Points(h)),

@@ -4,6 +4,7 @@
 
 | Work item | Evidence and acceptance condition | State |
 |---|---|---|
+| NSH measurement fixtures | Ten Rust app fixtures implemented the same text engine with two measurement policies. All callers now select their original policy on one test engine. | Verified |
 | Test data isolation | Cargo tests opened the app storage path; NSH registration initialized file logging before installing its fake. The data owner now isolates FLM, CA and logs for both test entry points. | Verified |
 | Desktop rule publication | FLM was staged before new bodies, enables and user rules reached SQLite. The NetExt path was lost before XPC. Verify the descriptor actually installed for an edit and for a reset. | Open |
 | Local DNS lifecycle | Three backends share a pending start; stopping or abandoning the request must release its reservation and keep stale callbacks from installing a listener. | Verified |

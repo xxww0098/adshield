@@ -12,6 +12,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - Test storage. A read-only path check failed on the baseline. It passes with the isolated store. Independent review traced NSH registry initialization through fake installation and app mount. The first workspace baseline was taken before this fix and its effect on pre-existing application data cannot be reconstructed.
 
+- NSH app fixtures. One test engine covers all twelve constructions. Independent review checked the resize case and intrinsic sizing. All 24 app tests passed.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  
