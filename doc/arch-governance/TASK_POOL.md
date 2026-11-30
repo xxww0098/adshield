@@ -17,6 +17,14 @@
 | Subscription deep links | ABP and native routes repeat decoding, consent, list naming and error presentation. Verified per-scheme precedence, consent and missing inputs. | Verified |
 | Architecture checks | Rust tests mirror Cargo membership/dependencies and hand-parse manifests. Cargo metadata enumerates all members. Typed manifests check inheritance and seven resolved product graphs check native-only dependencies and features. | Verified |
 
+### Open acceptance and product decisions
+
+| Item | Evidence needed to close |
+|---|---|
+| Signed macOS file transport | Verify actual installation from the app's stage directory using a signed app and extension. The legacy selector returns a Boolean. The app pins and verifies the current artifact, and a normally completed handoff unlinks its temporary name. A killed sender can leave that name on disk. Include sandbox read access, cleanup after interruption and launch latency in the release test before choosing a shared-container or read-only file-descriptor protocol. |
+| Native host compatibility | Run the arm64 iOS simulator and Android NDK builds on SDK-equipped hosts. Exercise VPN lifecycle on a device and the privileged macOS commit branch in private preferences. Build and launch the signed macOS package on its minimum supported OS and resolve the local NEON deployment-target warning. |
+| Existing public compatibility | The standalone Android bridge, both JNI major versions, old on-disk subscription IDs and the empty BYOL preset sentinel have real consumers. A future removal needs a consumer migration and compatibility decision. |
+
 The earlier waves below remain as the decision history.
 
 > **Execution Rule**: Every batch must form a **closed loop** (implement canonical replacement -> migrate 100% of callers -> delete legacy code -> verify tests/clippy/wasm/E2E). No batch may leave parallel paths or unowned helper files behind.

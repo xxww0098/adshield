@@ -32,6 +32,42 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - CI documentation. Four broken Rustdoc links surfaced during the workspace documentation build. CI now checks formatting and denies broken API references. The desktop adapter documentation also resolves on WebAssembly.
 
+### Verification of the integrated worktree
+
+The code through `c2729cc` was checked on Apple Silicon. The worktree has 250 tracked files and 132 Rust files. Cargo metadata confirms all 26 edges in the architecture diagram and an acyclic union of normal and build dependencies across the 11 workspace packages.
+
+| Check | Observed result |
+|---|---|
+| `cargo test --locked --workspace --all-features` | 205 passed across 34 test and doc-test invocations, zero failed or ignored. The baseline passed 195. |
+| `nsh test` | 87 passed, including 18 TypeScript application scenarios. The runner also executes Rust tests included in the workspace count. |
+| Formatting, Clippy, API docs | `cargo fmt --all -- --check` and workspace Clippy across all features and targets with `-D warnings` passed. Workspace Rustdoc and the WASM app docs both passed with broken intra-doc links denied. |
+| Build and dependency isolation | The strict WASM app check, no-default-features filter build and standalone FFI host build passed. Seven resolved Cargo graphs covered the web app and mobile app/FFI on iOS arm64, Android arm64 and Android ARMv7. |
+| Native fixture tests | The Swift VPN command-order test, Android Java/JNI race test and the unprivileged macOS private-preferences rollback test passed. Android JAR compilation used the repository's SDK stubs. |
+| macOS release tooling | The NetExt static library with `ech-aws-lc`, helper and native messaging host built in release mode. The Swift provider type-checked and linked to an arm64 Mach-O. With a macOS 13 deployment target, the local SDK linker still reported one BLAKE3 NEON object marked for macOS 27.2. Compatibility on the oldest supported macOS requires a clean release build and a run there. |
+| Mobile native cross-builds | The arm64 iOS simulator build stopped in the native dependency build because the iPhone Simulator SDK is absent. The Android build stopped because its NDK clang is absent. The Rust targets themselves are installed. |
+| Isolation and test tooling | The original checkout's worktree content matched the baseline tree `8697b14e` and its index matched the original release tree `52269802`. The host toolchain occasionally warned that optional debug stripping via `rust-objcopy` could not locate its LLVM library. The relevant verification commands exited successfully. |
+
+The signed extension activation, its sandbox file access, the privileged macOS preferences commit branch and on-device mobile VPN behavior require their respective host environments. The current results cover isolated fixtures and unsigned compilation. The initial baseline test predates the user-storage isolation change. No prior snapshot exists from which to establish any effect on pre-existing app data.
+
+### Commit index
+
+| Change | Commit |
+|---|---|
+| Current architecture and baseline | `b69f471` |
+| Cancellable DNS listener ownership | `8ffdea8` |
+| DNS and ECH cache eviction | `dd93f70` |
+| Host and unit-test storage isolation | `85faeba` |
+| NSH measurement fixtures | `5cd913b` |
+| Subscription link validation and consent | `ba8a1c8` |
+| Shared DNS wire encoder | `c081c4c` |
+| Cargo and target dependency contracts | `c69b993` |
+| Durable rule edits and preference recovery | `de37c7d` |
+| Verified file handoff to macOS | `5424023` |
+| Verdict attribution | `4097f03` |
+| Concurrent snapshot publication | `fb167e6` |
+| Rule module ownership and form failure handling | `bdeaf34` |
+| Formatting and API link checks in CI | `c2729cc` |
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  
