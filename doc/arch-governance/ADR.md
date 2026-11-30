@@ -30,6 +30,10 @@ The native mobile VPN reads one atomic text file per ID. Mobile refresh keeps th
 
 Cold startup on the selected macOS extension republishes the existing FLM contents. It does not reconstruct or delete a list on startup. FLM owns the default stage path. The app pins its atomically replaced file with a short-lived hard link, verifies its length, header, generation, count and digest, and sends that same file through the existing authenticated XPC selector. Failure preserves the prior status counters. The signed system extension must have read access to the file. Changing this boundary to transfer a file descriptor requires coordinated deployment and device acceptance.
 
+### Snapshot generation and recovery
+
+Connections targeting one FLM database reserve its write transaction before reading sources and keep it until publication completes. Memory and file compilation share verification and metadata registration. Competing writers can reach the existing SQLite busy timeout. The staged file is rebuildable. A failure between rename and SQLite commit can leave the file ahead of committed history. Readers publish only a returned, verified descriptor. Independent databases should have separate output paths.
+
 > **Scope**: `adshield-arch-refactor` (branch `refactor/arch-de-entropy`)  
 > **Principles**: SSOT · Canonical Implementation · Deep Modules · High Cohesion / Low Coupling · Locality of Change · Deletion over Accumulation · Enforceable Architecture.
 

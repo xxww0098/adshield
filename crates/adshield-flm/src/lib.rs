@@ -14,7 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use adshield_filter::{OwnedSnapshot, SnapshotBuilder, SnapshotError};
+use adshield_filter::{RuleSnapshotView, SnapshotBuilder, SnapshotError};
 use adshield_proto::SnapshotDescriptor;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -507,15 +507,7 @@ impl FilterListManager {
     ///
     /// Returns [`FlmError::Sqlite`] if querying fails.
     pub fn list_user_rules(&self) -> Result<Vec<String>, FlmError> {
-        let conn = self.lock_conn();
-        let mut stmt = conn
-            .prepare("SELECT rule_text FROM user_rules WHERE enabled != 0 ORDER BY ordinal ASC")?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row?);
-        }
-        Ok(out)
+        read_user_rules(&self.lock_conn())
     }
 
     /// Inserts or updates a locally stored userscript.
@@ -586,113 +578,100 @@ impl FilterListManager {
     ///
     /// Returns [`FlmError`] if database querying or snapshot verification fails.
     pub fn compile_snapshot_bytes(&self) -> Result<(Vec<u8>, SnapshotDescriptor), FlmError> {
-        let (next_gen, bodies, user_rules) = {
-            let conn = self.lock_conn();
-            let last_gen: i64 = conn
-                .query_row(
-                    "SELECT COALESCE(MAX(generation), 0) FROM snapshot_meta",
-                    [],
-                    |row| row.get(0),
-                )
-                .unwrap_or(0);
-            let next_gen = u64::try_from(last_gen.max(0))
-                .unwrap_or(0)
-                .saturating_add(1);
-
-            let mut sub_stmt = conn.prepare(
-                "SELECT raw_body FROM filter_lists WHERE enabled != 0 AND raw_body IS NOT NULL ORDER BY id ASC",
-            )?;
-            let sub_rows = sub_stmt.query_map([], |row| row.get::<_, String>(0))?;
-            let mut bodies = Vec::new();
-            for row in sub_rows {
-                bodies.push(row?);
-            }
-
-            let mut user_stmt = conn.prepare(
-                "SELECT rule_text FROM user_rules WHERE enabled != 0 ORDER BY ordinal ASC",
-            )?;
-            let user_rows = user_stmt.query_map([], |row| row.get::<_, String>(0))?;
-            let mut user_rules = Vec::new();
-            for row in user_rows {
-                user_rules.push(row?);
-            }
-            (next_gen, bodies, user_rules)
-        };
-
-        let mut builder = SnapshotBuilder::new(next_gen);
-        for body in &bodies {
-            builder.add_rules_text(body, false);
-        }
-        if !user_rules.is_empty() {
-            let joined = user_rules.join("\n");
-            builder.add_rules_text(&joined, true);
-        }
-
-        let bytes = builder.build_bytes();
-        let verified = OwnedSnapshot::from_bytes(bytes.clone())?;
-        let hdr = verified.header();
-        let descriptor = SnapshotDescriptor {
-            generation: hdr.generation,
-            blake3_hex: hdr.blake3_hex(),
-            byte_len: bytes.len() as u64,
-            rule_count: hdr.total_rule_count,
-        };
-
-        let conn = self.lock_conn();
-        conn.execute(
-            r#"
-            INSERT INTO snapshot_meta (generation, blake3_hex, rule_count, byte_len, snapshot_path, compiled_at)
-            VALUES (?1, ?2, ?3, ?4, NULL, ?5)
-            "#,
-            params![
-                descriptor.generation as i64,
-                &descriptor.blake3_hex,
-                descriptor.rule_count as i64,
-                descriptor.byte_len as i64,
-                unix_now_secs() as i64,
-            ],
-        )?;
-
-        Ok((bytes, descriptor))
+        self.compile_snapshot(None)
     }
 
-    /// Compiles and atomically writes `rules.stage.bin` to `out_path` (`temp + sync_all + rename`).
+    /// Compiles and atomically writes the verified snapshot to `out_path`.
+    /// Connections sharing a database serialize generation allocation and staged-file replacement.
+    /// SQLite owns source data and committed history. A crash or failed commit after rename may
+    /// leave a newer staged file; callers publish only a returned descriptor and can rebuild on retry.
     ///
     /// # Errors
     ///
-    /// Returns [`FlmError`] on database, snapshot, or filesystem errors.
+    /// Returns an error if reading, verifying, writing or recording the snapshot fails.
     pub fn compile_snapshot_to_file(
         &self,
         out_path: impl AsRef<Path>,
     ) -> Result<SnapshotDescriptor, FlmError> {
-        use std::io::Write;
+        self.compile_snapshot(Some(out_path.as_ref()))
+            .map(|(_, descriptor)| descriptor)
+    }
 
-        let out_path = out_path.as_ref();
-        if let Some(parent) = out_path.parent()
-            && !parent.as_os_str().is_empty()
+    fn compile_snapshot(
+        &self,
+        out_path: Option<&Path>,
+    ) -> Result<(Vec<u8>, SnapshotDescriptor), FlmError> {
+        let mut conn = self.lock_conn();
+        // Serialize generation allocation and rename across independent FLM connections.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let generation: i64 = tx.query_row(
+            "SELECT MAX(COALESCE(MAX(generation), 0), 0) + 1 FROM snapshot_meta",
+            [],
+            |row| row.get(0),
+        )?;
+        let mut builder = SnapshotBuilder::new(generation as u64);
         {
-            std::fs::create_dir_all(parent)?;
+            let mut lists = tx.prepare("SELECT raw_body FROM filter_lists WHERE enabled != 0 AND raw_body IS NOT NULL ORDER BY id ASC")?;
+            for body in lists.query_map([], |row| row.get::<_, String>(0))? {
+                builder.add_rules_text(&body?, false);
+            }
         }
-
-        let (bytes, descriptor) = self.compile_snapshot_bytes()?;
-        let tmp_path = out_path.with_extension(format!("gen{}.tmp", descriptor.generation));
-        {
-            let mut file = std::fs::File::create(&tmp_path)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
+        let user_rules = read_user_rules(&tx)?;
+        if !user_rules.is_empty() {
+            builder.add_rules_text(&user_rules.join("\n"), true);
         }
-        std::fs::rename(&tmp_path, out_path)?;
-
-        let conn = self.lock_conn();
-        conn.execute(
-            "UPDATE snapshot_meta SET snapshot_path = ?2 WHERE generation = ?1",
+        let bytes = builder.build_bytes();
+        let header = RuleSnapshotView::open(&bytes)?.header();
+        let descriptor = SnapshotDescriptor {
+            generation: header.generation,
+            blake3_hex: header.blake3_hex(),
+            byte_len: bytes.len() as u64,
+            rule_count: header.total_rule_count,
+        };
+        tx.execute(
+            "INSERT INTO snapshot_meta (generation, blake3_hex, rule_count, byte_len, snapshot_path, compiled_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
-                descriptor.generation as i64,
-                out_path.to_string_lossy().as_ref()
+                generation,
+                &descriptor.blake3_hex,
+                descriptor.rule_count as i64,
+                descriptor.byte_len as i64,
+                out_path.map(Path::to_string_lossy),
+                unix_now_secs() as i64,
             ],
         )?;
-
-        Ok(descriptor)
+        if let Some(path) = out_path {
+            use std::io::Write;
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut attempt = 0u64;
+            let (tmp, mut file) = loop {
+                let tmp = path.with_extension(format!(
+                    "gen{generation}.{}.{attempt}.tmp",
+                    std::process::id()
+                ));
+                match std::fs::File::create_new(&tmp) {
+                    Ok(file) => break (tmp, file),
+                    Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
+                    Err(err) => return Err(err.into()),
+                }
+            };
+            let write = (|| -> std::io::Result<()> {
+                file.write_all(&bytes)?;
+                file.sync_all()?;
+                drop(file);
+                std::fs::rename(&tmp, path)
+            })();
+            if let Err(err) = write {
+                let _ = std::fs::remove_file(tmp);
+                return Err(err.into());
+            }
+        }
+        tx.commit()?;
+        Ok((bytes, descriptor))
     }
 
     /// Returns metadata for the most recently compiled snapshot, if any.
@@ -881,6 +860,14 @@ fn record_pending_preferences(conn: &Connection, value: &str) -> Result<i64, Flm
     )?)
 }
 
+fn read_user_rules(conn: &Connection) -> Result<Vec<String>, FlmError> {
+    let mut stmt =
+        conn.prepare("SELECT rule_text FROM user_rules WHERE enabled != 0 ORDER BY ordinal ASC")?;
+    Ok(stmt
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 fn write_user_rules(conn: &Connection, rules: &[String]) -> Result<(), FlmError> {
     conn.execute("DELETE FROM user_rules", [])?;
     let now = unix_now_secs() as i64;
@@ -1016,6 +1003,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn concurrent_stagers_publish_in_generation_order_and_rollback_failed_writes() {
+        use std::sync::{Arc, Barrier};
+        let dir = std::env::temp_dir().join(format!("adshield-flm-stagers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let database = dir.join("test.sqlite");
+        let stage = dir.join("rules.stage.bin");
+        let flm = FilterListManager::open(&database).unwrap();
+        let not_a_file = dir.join("directory");
+        std::fs::create_dir_all(&not_a_file).unwrap();
+        assert!(flm.compile_snapshot_to_file(&not_a_file).is_err());
+        assert!(
+            flm.latest_snapshot_meta().unwrap().is_none(),
+            "failed stage must not consume a generation"
+        );
+        flm.replace_user_rules(&["||tracker.test^".into()]).unwrap();
+        let start = Arc::new(Barrier::new(3));
+        let mut generations = std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            for _ in 0..3 {
+                let manager = FilterListManager::open(&database).unwrap();
+                let stage = &stage;
+                let start = Arc::clone(&start);
+                workers.push(scope.spawn(move || {
+                    start.wait();
+                    manager.compile_snapshot_to_file(stage).unwrap().generation
+                }));
+            }
+            workers
+                .into_iter()
+                .map(|worker| worker.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        generations.sort();
+        assert_eq!(generations, [1, 2, 3]);
+        let bytes = std::fs::read(&stage).unwrap();
+        let header = adshield_filter::RuleSnapshotView::open(&bytes)
+            .unwrap()
+            .header();
+        let latest = flm.latest_snapshot_meta().unwrap().unwrap();
+        assert_eq!(latest.generation, header.generation);
+        assert_eq!(latest.blake3_hex, header.blake3_hex());
+        flm.lock_conn().execute_batch("
+            CREATE TABLE fail_parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE fail_child(id INTEGER REFERENCES fail_parent(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER fail_commit AFTER INSERT ON snapshot_meta BEGIN INSERT INTO fail_child VALUES (17); END;
+        ").unwrap();
+        assert!(flm.compile_snapshot_to_file(&stage).is_err());
+        assert_eq!(flm.latest_snapshot_meta().unwrap().unwrap().generation, 3);
+        flm.lock_conn()
+            .execute_batch("DROP TRIGGER fail_commit")
+            .unwrap();
+        let retried = flm.compile_snapshot_to_file(&stage).unwrap();
+        let bytes = std::fs::read(&stage).unwrap();
+        assert_eq!(retried.generation, 4);
+        assert_eq!(
+            retried.blake3_hex,
+            RuleSnapshotView::open(&bytes)
+                .unwrap()
+                .header()
+                .blake3_hex()
+        );
+        drop(flm);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn failed_rule_revision_preserves_sources_and_cached_body() {
         let flm = FilterListManager::open_in_memory().unwrap();
         let source = SubscriptionSource {
@@ -1125,7 +1178,7 @@ mod tests {
             assert!(snap_path.exists());
 
             let bytes = std::fs::read(&snap_path).expect("read snapshot");
-            let snap = OwnedSnapshot::from_bytes(bytes).expect("verify snapshot");
+            let snap = adshield_filter::OwnedSnapshot::from_bytes(bytes).expect("verify snapshot");
             assert!(
                 snap.evaluate_domain("tracker-b.example.invalid")
                     .is_blocked()

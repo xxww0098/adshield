@@ -26,6 +26,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - Verdict projection. The DNS crate maps a filter decision to its log outcome and rule attribution in one place. Domain and proxy queries still record once. Offline URL inspection and quiet reinspection keep their prior telemetry behavior. Independent review verified pause handling, explicit exceptions and unmatched allows.
 
+- Snapshot generation. A forced rename failure demonstrated that the old compiler recorded an undelivered generation. Three independent SQLite connections now publish in generation order. A deferred-constraint test forces failure after rename and confirms that a retry rebuilds from the committed database. The compiler verifies borrowed bytes and reads list bodies one at a time.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  
