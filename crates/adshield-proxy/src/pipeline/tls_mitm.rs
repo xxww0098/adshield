@@ -23,10 +23,7 @@ use super::{
     http_session::{UpstreamTransport, handle_filtered_http_request},
 };
 use crate::{
-    ProxyError,
-    antidpi::AntiDpiWriter,
-    filters::VIRTUAL_LOCAL_API_HOST,
-    peel::OutboundDialer,
+    ProxyError, antidpi::AntiDpiWriter, filters::VIRTUAL_LOCAL_API_HOST, peel::OutboundDialer,
 };
 
 /// Executes the full two-leg TLS MITM handshake:
@@ -61,16 +58,17 @@ pub(super) async fn run_two_leg_tls_mitm<S: AsyncRead + AsyncWrite + Unpin + Sen
 
     // Special case: virtual LocalAPI domain (`https://local.adshield.internal`) is served 100% locally!
     if effective_host.eq_ignore_ascii_case(VIRTUAL_LOCAL_API_HOST) {
-        let Ok(srv_cfg) = ctx
-            .tls
-            .build_client_server_config(&effective_host, None, Some(b"http/1.1"))
+        let Ok(srv_cfg) =
+            ctx.tls
+                .build_client_server_config(&effective_host, None, Some(b"http/1.1"))
         else {
             return;
         };
         let Ok(client_tls) = start_handshake.into_stream(srv_cfg).await else {
             return;
         };
-        serve_local_api_https_connection(session_id, client_tls, effective_host, ctx, app_name).await;
+        serve_local_api_https_connection(session_id, client_tls, effective_host, ctx, app_name)
+            .await;
         return;
     }
 
@@ -92,8 +90,11 @@ pub(super) async fn run_two_leg_tls_mitm<S: AsyncRead + AsyncWrite + Unpin + Sen
                 .filters
                 .is_anti_dpi_exempt(&connect_host, app_name.as_deref()));
     let anti_dpi_exempt = Arc::new(AtomicBool::new(is_exempt));
-    let wrapped_up =
-        AntiDpiWriter::new(raw_up, cfg.stealth.anti_dpi.clone(), Arc::clone(&anti_dpi_exempt));
+    let wrapped_up = AntiDpiWriter::new(
+        raw_up,
+        cfg.stealth.anti_dpi.clone(),
+        Arc::clone(&anti_dpi_exempt),
+    );
 
     let desired_alpns: Vec<Vec<u8>> = if ch_summary.alpns.iter().any(|a| a == "h2") {
         vec![b"h2".to_vec(), b"http/1.1".to_vec()]
@@ -165,11 +166,7 @@ pub(super) async fn run_two_leg_tls_mitm<S: AsyncRead + AsyncWrite + Unpin + Sen
         }
     }
 
-    let negotiated_alpn = upstream_tls
-        .get_ref()
-        .1
-        .alpn_protocol()
-        .map(<[u8]>::to_vec);
+    let negotiated_alpn = upstream_tls.get_ref().1.alpn_protocol().map(<[u8]>::to_vec);
     let is_h2 = negotiated_alpn.as_deref() == Some(b"h2");
 
     // Step 4: Mint/fetch leaf cert and finish client-side TLS handshake.

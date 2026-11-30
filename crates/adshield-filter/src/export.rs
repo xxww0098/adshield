@@ -1,17 +1,182 @@
-//! Exporters targeting iOS Safari Content Blocker JSON and Apple `.mobileconfig` encrypted DNS
-//! profiles.
+//! Exporters for DNS filters, Safari Content Blocker JSON and Apple encrypted DNS profiles.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 use crate::{
-    engine::{FilterEngine, is_core_preset_origin},
+    engine::{FilterEngine, RulePriority, is_core_preset_origin},
     error::FilterError,
-    rule::{MatcherPattern, RuleKind, RuleOrigin},
+    rule::{DnsRecordType, MatcherPattern, ParsedRule, RuleKind, RuleOrigin},
 };
 
 /// Apple Safari Content Blocker maximum rule limit per extension (iOS 15+).
 pub const SAFARI_MAX_RULES: usize = 150_000;
+
+/// Prefix of a comment describing loss of fidelity when importing into another DNS filter.
+pub const DNS_EXPORT_WARNING: &str = "! AdShield: ";
+
+fn dns_type_name(qtype: DnsRecordType) -> Option<String> {
+    // AdGuard accepts DNS mnemonics, including for types the local parser represents numerically.
+    let DnsRecordType::Other(code) = qtype else {
+        return Some(qtype.to_string());
+    };
+    Some(
+        match code {
+            35 => "NAPTR",
+            39 => "DNAME",
+            43 => "DS",
+            44 => "SSHFP",
+            46 => "RRSIG",
+            47 => "NSEC",
+            48 => "DNSKEY",
+            50 => "NSEC3",
+            51 => "NSEC3PARAM",
+            52 => "TLSA",
+            59 => "CDS",
+            60 => "CDNSKEY",
+            99 => "SPF",
+            256 => "URI",
+            257 => "CAA",
+            _ => return None,
+        }
+        .into(),
+    )
+}
+
+// None means the rule cannot match. Err means its scope cannot be expressed safely.
+fn dns_scope(rule: &ParsedRule) -> Result<Option<String>, ()> {
+    let mods = &rule.modifiers;
+    let mut types = Vec::new();
+    if mods.dnstypes.is_empty() {
+        for &t in &mods.excluded_dnstypes {
+            types.push(format!("~{}", dns_type_name(t).ok_or(())?));
+        }
+    } else {
+        for &t in &mods.dnstypes {
+            if !mods.excluded_dnstypes.contains(&t) {
+                types.push(dns_type_name(t).ok_or(())?);
+            }
+        }
+        if types.is_empty() {
+            return Ok(None);
+        }
+    }
+    types.sort_unstable();
+    types.dedup();
+    let mut parts = Vec::new();
+    if !types.is_empty() {
+        parts.push(format!("dnstype={}", types.join("|")));
+    }
+    if rule.kind == RuleKind::Block && !mods.denyallow.is_empty() {
+        let mut exemptions: Vec<_> = mods.denyallow.iter().map(String::as_str).collect();
+        exemptions.sort_unstable();
+        exemptions.dedup();
+        parts.push(format!("denyallow={}", exemptions.join("|")));
+    }
+    Ok(Some(parts.join(",")))
+}
+
+/// Exports active DNS rules in AdGuard syntax, resolving equal-scope rules with local precedence.
+#[must_use]
+pub fn export_dns_filter_list(engine: &FilterEngine) -> String {
+    let mut winners = Vec::new();
+    let mut by_scope = FxHashMap::default();
+    let mut omitted = false;
+    for (rule, origin) in engine.exported_dns_rules_with_origin() {
+        let scope = match dns_scope(rule) {
+            Ok(Some(scope)) => scope,
+            Ok(None) => continue,
+            Err(()) => {
+                omitted = true;
+                continue;
+            }
+        };
+        let priority = RulePriority::from_rule(rule.kind, origin, rule.modifiers.important);
+        let index = *by_scope
+            .entry((&rule.pattern, scope.clone()))
+            .or_insert(winners.len());
+        if index == winners.len() {
+            winners.push((rule, priority, scope));
+        } else if priority > winners[index].1 {
+            winners[index] = (rule, priority, scope);
+        }
+    }
+    // AdGuard has four precedence levels. Promote only when all surviving local levels
+    // still fit in order; blindly promoting a user block can defeat an important exception.
+    let mut ranks = [None; 9];
+    for (rule, priority, _) in &winners {
+        ranks[*priority as usize] =
+            Some(2 * u8::from(rule.modifiers.important) + u8::from(rule.kind == RuleKind::Allow));
+    }
+    let mut highest = 0;
+    let mut representable = true;
+    for rank in ranks.iter_mut().flatten() {
+        if *rank < highest {
+            *rank += 2;
+        }
+        if *rank > 3 || *rank < highest {
+            representable = false;
+            break;
+        }
+        highest = *rank;
+    }
+    let mut promoted = false;
+    let mut list = String::new();
+    for (rule, priority, scope) in winners {
+        let important = rule.modifiers.important
+            || (representable && ranks[priority as usize].is_some_and(|r| r >= 2));
+        promoted |= important && !rule.modifiers.important;
+        let (prefix, pattern, suffix) = match &rule.pattern {
+            MatcherPattern::DomainSuffix(s) | MatcherPattern::SuffixWildcard(s) => ("||", s, "^"),
+            MatcherPattern::ExactDomain(s) | MatcherPattern::Wildcard(s) => ("|", s, "^"),
+            MatcherPattern::Regex(s) => ("/", s, "/"),
+            MatcherPattern::Keyword(s) => {
+                // Ruleset keywords are literals. Characters outside a DNS name can never match.
+                if !s
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+                {
+                    continue;
+                }
+                ("*", s, "*")
+            }
+        };
+        if rule.kind == RuleKind::Allow {
+            list.push_str("@@");
+        }
+        list.push_str(prefix);
+        list.push_str(pattern);
+        list.push_str(suffix);
+        if important || !scope.is_empty() {
+            list.push('$');
+            if important {
+                list.push_str("important");
+                if !scope.is_empty() {
+                    list.push(',');
+                }
+            }
+            list.push_str(&scope);
+        }
+        list.push('\n');
+    }
+    let mut warnings = String::new();
+    if !representable {
+        warnings.push_str(DNS_EXPORT_WARNING);
+        warnings.push_str("Where user blocks and subscription exceptions with different scopes overlap, the importing client may allow a locally blocked query.\n");
+    }
+    if promoted {
+        warnings.push_str(DNS_EXPORT_WARNING);
+        warnings.push_str("Some user rules use $important to preserve their local priority. Combining the export with other lists may change their precedence.\n");
+    }
+    if omitted {
+        warnings.push_str(DNS_EXPORT_WARNING);
+        warnings.push_str("Rules with unsupported DNS record types were omitted.\n");
+    }
+    if !warnings.is_empty() {
+        list.insert_str(0, &warnings);
+    }
+    list
+}
 
 /// Configuration for generating an Apple `.mobileconfig` encrypted DNS profile (`NEDNSSettings`).
 #[derive(Debug, Clone, PartialEq, Eq)]

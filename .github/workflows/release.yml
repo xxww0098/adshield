@@ -337,7 +337,6 @@ jobs:
 
   package-ios:
     needs: prepare
-    continue-on-error: true
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -361,14 +360,15 @@ jobs:
           # Keep App Store / iOS bundles free of desktop auto-updater metadata.
           python3 -c 'import json; p="nsh.json"; d=json.load(open(p)); d.pop("updater", None); json.dump(d, open(p,"w"), indent=2)'
           mkdir -p artifacts
+          if [[ "$(uname -m)" == x86_64 ]]; then rustup target add x86_64-apple-ios; fi
+          python3 scripts/ios-extensions.py build iphonesimulator
           nsh package --target ios-simulator --app-version "$VERSION" --out dist/ios-sim
-          if [ -d dist/ios-sim/AdShield.app ]; then
-            ditto -c -k --sequesterRsrc --keepParent dist/ios-sim/AdShield.app "artifacts/AdShield-${VERSION}-ios-simulator.zip"
-          fi
+          python3 scripts/ios-extensions.py verify dist/ios-sim/AdShield.app
+          ditto -c -k --sequesterRsrc --keepParent dist/ios-sim/AdShield.app "artifacts/AdShield-${VERSION}-ios-simulator.zip"
+          python3 scripts/ios-extensions.py build iphoneos
           nsh package --target ios --app-version "$VERSION" --out dist/ios
-          if [ -d dist/ios/AdShield.app ]; then
-            ditto -c -k --sequesterRsrc --keepParent dist/ios/AdShield.app "artifacts/AdShield-${VERSION}-ios-unsigned.zip"
-          fi
+          python3 scripts/ios-extensions.py verify dist/ios/AdShield.app
+          ditto -c -k --sequesterRsrc --keepParent dist/ios/AdShield.app "artifacts/AdShield-${VERSION}-ios-unsigned.zip"
           ls -lh artifacts/
 
       - uses: actions/upload-artifact@v4
@@ -385,7 +385,7 @@ jobs:
       - package-web
       - package-android
       - package-ios
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.package-ios.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

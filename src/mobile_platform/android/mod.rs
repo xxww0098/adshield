@@ -4,6 +4,22 @@
 pub(super) mod system_ui;
 pub(super) mod vpn;
 
+fn battery_settings_intents(package_uri: Option<&str>) -> Vec<(&'static str, Option<&str>)> {
+    let mut intents = Vec::new();
+    if let Some(uri) = package_uri {
+        intents.push((
+            "android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL",
+            Some(uri),
+        ));
+        intents.push(("android.settings.APPLICATION_DETAILS_SETTINGS", Some(uri)));
+    }
+    intents.push((
+        "android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS",
+        None,
+    ));
+    intents
+}
+
 #[cfg(target_os = "android")]
 use jni::{
     JNIEnv, JavaVM,
@@ -64,6 +80,28 @@ pub(super) fn with_android_context<T>(
         out
     });
     res.ok()
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn context_dir(method: &str) -> Option<std::path::PathBuf> {
+    with_android_context(|env, context| {
+        let files_dir = env
+            .call_method(context, method, "()Ljava/io/File;", &[])?
+            .l()?;
+        if files_dir.is_null() {
+            return Ok(None);
+        }
+        let path_obj = env
+            .call_method(&files_dir, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+            .l()?;
+        if path_obj.is_null() {
+            return Ok(None);
+        }
+        let jstr = jni::objects::JString::from(path_obj);
+        let s: String = env.get_string(&jstr)?.into();
+        Ok((!s.is_empty()).then(|| std::path::PathBuf::from(s)))
+    })
+    .flatten()
 }
 
 #[cfg(target_os = "android")]
@@ -225,4 +263,27 @@ pub(super) fn dispatch_vpn_service_intent_full<'local>(
         &[JValue::Object(&intent)],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::battery_settings_intents;
+
+    #[test]
+    fn battery_settings_prefer_the_current_app_and_keep_an_unscoped_fallback() {
+        let uri = Some("package:com.example.debug");
+        let list = (
+            "android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS",
+            None,
+        );
+        assert_eq!(
+            battery_settings_intents(uri),
+            [
+                ("android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL", uri),
+                ("android.settings.APPLICATION_DETAILS_SETTINGS", uri),
+                list,
+            ]
+        );
+        assert_eq!(battery_settings_intents(None), [list]);
+    }
 }

@@ -20,14 +20,14 @@ use adshield_tls::TlsMitmEngine;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use parking_lot::RwLock;
 
-pub use self::stores::{
-    HarRecorder, LocalApiTokenStore, LocalParentalStore, LocalSafebrowsingStore,
-};
 use self::stealth::{
     apply_cookie_rules, apply_remove_params_to_uri, apply_stealth_request_transforms,
-    apply_url_transforms_to_uri, build_block_page_response, build_full_url,
-    cap_set_cookie_max_age, enforce_safe_search_on_request, extract_referer_host,
-    infer_resource_type, is_same_site, remove_headers_safely,
+    apply_url_transforms_to_uri, build_block_page_response, build_full_url, cap_set_cookie_max_age,
+    enforce_safe_search_on_request, extract_referer_host, infer_resource_type, is_same_site,
+    remove_headers_safely,
+};
+pub use self::stores::{
+    HarRecorder, LocalApiTokenStore, LocalParentalStore, LocalSafebrowsingStore,
 };
 use crate::{
     content_transform::{
@@ -96,7 +96,6 @@ const PROTECTED_FRAMING_HEADERS: &[&str] = &[
     "upgrade",
 ];
 
-
 /// Immediate short-circuit HTTP response produced by the request-side filters (`#1`, `#2`, `#6`, `#9`).
 #[derive(Debug, Clone)]
 pub struct ImmediateHttpResponse {
@@ -118,9 +117,7 @@ pub enum RequestFilterAction {
         stealth_flags: u32,
     },
     /// Forward the (possibly modified) request upstream and carry `state` into [`FilterPipeline::process_response`].
-    Continue {
-        state: Box<RequestFilterState>,
-    },
+    Continue { state: Box<RequestFilterState> },
 }
 
 /// Per-request state carried from request filtering into response filtering.
@@ -286,7 +283,10 @@ impl FilterPipeline {
         port: u16,
         app_name: Option<&str>,
     ) -> NetworkDecision {
-        self.rules.read().network_engine().evaluate(ip, port, app_name)
+        self.rules
+            .read()
+            .network_engine()
+            .evaluate(ip, port, app_name)
     }
 
     /// Runs request-side stages (`#9 BrowserApiFilter`, `#1 Safebrowsing`, `#6 ParentalControl`,
@@ -376,7 +376,11 @@ impl FilterPipeline {
                     .local_api_tokens
                     .issue_token(&full_url, LOCAL_API_TOKEN_MAX_TTL);
                 return RequestFilterAction::Respond {
-                    response: build_block_page_response(&full_url, "Local Parental Control", &token),
+                    response: build_block_page_response(
+                        &full_url,
+                        "Local Parental Control",
+                        &token,
+                    ),
                     blocked: true,
                     redirected: false,
                     applied_rules: vec![AppliedRuleRef {
@@ -387,7 +391,8 @@ impl FilterPipeline {
                     stealth_flags: 0,
                 };
             }
-            if cfg.parental.enforce_safe_search && enforce_safe_search_on_request(host, uri, headers)
+            if cfg.parental.enforce_safe_search
+                && enforce_safe_search_on_request(host, uri, headers)
             {
                 modified_request = true;
             }
@@ -609,18 +614,20 @@ impl FilterPipeline {
             .and_then(|s| s.trim().parse::<u64>().ok())
             .is_some_and(|len| len > MAX_DECOMPRESSED_INSPECT_BYTES as u64);
 
-        let encoding = if (needs_html_rewrite || needs_content_transform) && !declared_len_exceeds_cap {
-            ContentEncodingKind::from_header(
-                resp_headers
-                    .get(header::CONTENT_ENCODING)
-                    .and_then(|v| v.to_str().ok()),
-            )
-        } else {
-            None
-        };
+        let encoding =
+            if (needs_html_rewrite || needs_content_transform) && !declared_len_exceeds_cap {
+                ContentEncodingKind::from_header(
+                    resp_headers
+                        .get(header::CONTENT_ENCODING)
+                        .and_then(|v| v.to_str().ok()),
+                )
+            } else {
+                None
+            };
 
-        let needs_body_rewrite =
-            (needs_html_rewrite || needs_content_transform) && !declared_len_exceeds_cap && encoding.is_some();
+        let needs_body_rewrite = (needs_html_rewrite || needs_content_transform)
+            && !declared_len_exceeds_cap
+            && encoding.is_some();
 
         ResponseBodyPlan {
             headers_modified: modified,
@@ -876,4 +883,3 @@ fn eval_exempts_anti_dpi(eval: &HttpEvalOutcome) -> bool {
     }
     false
 }
-

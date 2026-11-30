@@ -15,9 +15,10 @@ fn main() {
                 return;
             }
             "--print-chrome-manifest" => {
-                let exe = std::env::current_exe()
-                    .ok()
-                    .map_or_else(|| "/Applications/AdShield.app/Contents/MacOS/adshield-nm".to_owned(), |p| p.display().to_string());
+                let exe = std::env::current_exe().ok().map_or_else(
+                    || "/Applications/AdShield.app/Contents/MacOS/adshield-nm".to_owned(),
+                    |p| p.display().to_string(),
+                );
                 let ext_id = args
                     .get(2)
                     .map_or("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", String::as_str);
@@ -25,10 +26,13 @@ fn main() {
                 return;
             }
             "--print-firefox-manifest" => {
-                let exe = std::env::current_exe()
-                    .ok()
-                    .map_or_else(|| "/Applications/AdShield.app/Contents/MacOS/adshield-nm".to_owned(), |p| p.display().to_string());
-                let addon_id = args.get(2).map_or("assistant@adshield.local", String::as_str);
+                let exe = std::env::current_exe().ok().map_or_else(
+                    || "/Applications/AdShield.app/Contents/MacOS/adshield-nm".to_owned(),
+                    |p| p.display().to_string(),
+                );
+                let addon_id = args
+                    .get(2)
+                    .map_or("assistant@adshield.local", String::as_str);
                 println!("{}", build_firefox_manifest_json(&exe, &[addon_id]));
                 return;
             }

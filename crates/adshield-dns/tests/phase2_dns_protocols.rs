@@ -138,8 +138,12 @@ async fn configurable_ttl_nxdomain_soa_hosts_mode_sequoia_rewrite_and_fallback()
         "||adblock-domain.example.invalid^\n0.0.0.0 hosts-domain.example.invalid\n||router.asus.com^\n",
     );
     let engine = Arc::new(builder.build().unwrap());
-    let primary = Arc::new(CustomMockUpstream::new(MockMode::FixedA(Ipv4Addr::new(93, 184, 216, 34))));
-    let fallback = Arc::new(CustomMockUpstream::new(MockMode::FixedA(Ipv4Addr::new(192, 168, 1, 1))));
+    let primary = Arc::new(CustomMockUpstream::new(MockMode::FixedA(Ipv4Addr::new(
+        93, 184, 216, 34,
+    ))));
+    let fallback = Arc::new(CustomMockUpstream::new(MockMode::FixedA(Ipv4Addr::new(
+        192, 168, 1, 1,
+    ))));
 
     let resolver = DnsResolver::new(
         engine,
@@ -227,18 +231,30 @@ async fn negative_cache_optimistic_cache_and_svcb_ech_rewriting_work_end_to_end(
     let r2 = resolver.resolve_wire(&q2).await.unwrap();
     assert_eq!(parse_message(&r2.wire).unwrap().header.id, 11);
     assert!(r2.entry.cached);
-    assert_eq!(nx_mock.calls(), 1, "NXDOMAIN must be served from negative cache");
+    assert_eq!(
+        nx_mock.calls(),
+        1,
+        "NXDOMAIN must be served from negative cache"
+    );
 
     // 2. Optimistic cache returns Stale after TTL expiry within grace window
     let cache = DnsCache::new(16, Duration::from_secs(10), Duration::from_secs(60));
     let t0 = Instant::now();
     cache.insert_at("stale.example.test", DnsRecordType::A, vec![9, 9], 10, t0);
     assert_eq!(
-        cache.get_optimistic_at("stale.example.test", DnsRecordType::A, t0 + Duration::from_secs(5)),
+        cache.get_optimistic_at(
+            "stale.example.test",
+            DnsRecordType::A,
+            t0 + Duration::from_secs(5)
+        ),
         CacheLookup::Fresh(vec![9, 9])
     );
     assert_eq!(
-        cache.get_optimistic_at("stale.example.test", DnsRecordType::A, t0 + Duration::from_secs(20)),
+        cache.get_optimistic_at(
+            "stale.example.test",
+            DnsRecordType::A,
+            t0 + Duration::from_secs(20)
+        ),
         CacheLookup::Stale(vec![9, 9])
     );
 
@@ -257,7 +273,9 @@ async fn negative_cache_optimistic_cache_and_svcb_ech_rewriting_work_end_to_end(
     let r_https = resolver.resolve_wire(&q_https).await.unwrap();
     // Real ECHConfigList must be captured in EchConfigCache for upstream TLS!
     assert_eq!(
-        resolver.cached_ech_config("ech-site.example.test").as_deref(),
+        resolver
+            .cached_ech_config("ech-site.example.test")
+            .as_deref(),
         Some(fake_ech.as_slice())
     );
     // Client-visible response must have ECH and H3 stripped while preserving H2!
@@ -308,7 +326,9 @@ async fn local_dns_server_serves_both_udp_and_tcp_on_same_port_and_multi_upstrea
         MockMode::FixedA(Ipv4Addr::new(1, 1, 1, 1)),
         Duration::from_millis(250),
     ));
-    let fast = Arc::new(CustomMockUpstream::new(MockMode::FixedA(Ipv4Addr::new(8, 8, 8, 8))));
+    let fast = Arc::new(CustomMockUpstream::new(MockMode::FixedA(Ipv4Addr::new(
+        8, 8, 8, 8,
+    ))));
     let failing = Arc::new(CustomMockUpstream::new(MockMode::Fail("simulated down")));
 
     // ParallelRace picks fast upstream over slow/failing
@@ -324,9 +344,10 @@ async fn local_dns_server_serves_both_udp_and_tcp_on_same_port_and_multi_upstrea
         ResolverConfig::default(),
     ));
 
-    let server = LocalDnsServer::start(SocketAddr::from(([127, 0, 0, 1], 0)), Arc::clone(&resolver))
-        .await
-        .expect("start UDP+TCP local DNS server");
+    let server =
+        LocalDnsServer::start(SocketAddr::from(([127, 0, 0, 1], 0)), Arc::clone(&resolver))
+            .await
+            .expect("start UDP+TCP local DNS server");
     let udp_addr = server.local_addr();
     let tcp_addr = server.tcp_addr().expect("TCP listener bound on same port");
     assert_eq!(udp_addr, tcp_addr);
@@ -341,7 +362,10 @@ async fn local_dns_server_serves_both_udp_and_tcp_on_same_port_and_multi_upstrea
 
     // Query over TCP (2-byte length-prefixed frame, two queries on the same persistent TCP socket!)
     let mut tcp_client = TcpStream::connect(tcp_addr).await.unwrap();
-    for (txid, name) in [(0x2222u16, "race-tcp-1.example.test"), (0x3333, "race-tcp-2.example.test")] {
+    for (txid, name) in [
+        (0x2222u16, "race-tcp-1.example.test"),
+        (0x3333, "race-tcp-2.example.test"),
+    ] {
         let q_tcp = build_query_packet(txid, name, DnsRecordType::A).unwrap();
         tcp_client
             .write_all(&(q_tcp.len() as u16).to_be_bytes())
@@ -363,7 +387,9 @@ async fn local_dns_server_serves_both_udp_and_tcp_on_same_port_and_multi_upstrea
     server.stop().await;
 
     // Fallback when all primaries fail
-    let fb_up = Arc::new(CustomMockUpstream::new(MockMode::FixedA(Ipv4Addr::new(9, 9, 9, 9))));
+    let fb_up = Arc::new(CustomMockUpstream::new(MockMode::FixedA(Ipv4Addr::new(
+        9, 9, 9, 9,
+    ))));
     let failover = MultiUpstream::new(
         vec![failing],
         vec![fb_up],
@@ -471,8 +497,10 @@ async fn apply_upstream_from_service_config_switches_live_upstream_and_preserves
     });
 
     // Starts on default Cloudflare DoH.
-    let resolver =
-        DnsResolver::with_default_upstream(Arc::new(FilterEngine::empty()), ResolverConfig::default());
+    let resolver = DnsResolver::with_default_upstream(
+        Arc::new(FilterEngine::empty()),
+        ResolverConfig::default(),
+    );
     assert_eq!(resolver.config().upstream_label, "Cloudflare DoH");
 
     // 1. Switch to a built-in preset ID via ServiceConfig.
@@ -513,8 +541,7 @@ async fn apply_upstream_from_service_config_switches_live_upstream_and_preserves
     assert_eq!(still_ok, vec![IpAddr::V4(v4), IpAddr::V6(v6)]);
 
     // 4. Switch to a hostname-only sdns:// DoH stamp without hijacking to 1.1.1.1.
-    let cf_doh_stamp =
-        "sdns://AgcAAAAAAAAABzEuMS4xLjEAEmNsb3VkZmxhcmUtZG5zLmNvbQovZG5zLXF1ZXJ5";
+    let cf_doh_stamp = "sdns://AgcAAAAAAAAABzEuMS4xLjEAEmNsb3VkZmxhcmUtZG5zLmNvbQovZG5zLXF1ZXJ5";
     cfg.dns.upstreams = vec![cf_doh_stamp.to_owned()];
     let sdns_label = resolver
         .apply_upstream_from_service_config(&cfg)

@@ -6,6 +6,41 @@ use nsh_core::platform::Os;
 use super::Lang;
 
 impl Lang {
+    pub const fn ios_vpn_unavailable(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Could not confirm the iOS VPN status. To keep your VPN, export DNS Rules from Filters."
+            }
+            Self::ZhHans => {
+                "无法确认 iOS VPN 状态。要继续使用现有 VPN，可在过滤器中导出 DNS 规则。"
+            }
+            Self::ZhHant => {
+                "無法確認 iOS VPN 狀態。要繼續使用現有 VPN，可在過濾器中匯出 DNS 規則。"
+            }
+            Self::Ja => {
+                "iOS VPN の状態を確認できません。既存の VPN にはフィルターから DNS ルールを書き出せます。"
+            }
+            Self::Ko => {
+                "iOS VPN 상태를 확인할 수 없습니다. 기존 VPN에는 필터에서 DNS 규칙을 내보내세요."
+            }
+        }
+    }
+
+    pub const fn ios_vpn_transition(self, connecting: bool) -> &'static str {
+        match (self, connecting) {
+            (Self::En, true) => "Connecting VPN…",
+            (Self::En, false) => "Disconnecting VPN…",
+            (Self::ZhHans, true) => "正在连接 VPN…",
+            (Self::ZhHans, false) => "正在断开 VPN…",
+            (Self::ZhHant, true) => "正在連線 VPN…",
+            (Self::ZhHant, false) => "正在中斷 VPN…",
+            (Self::Ja, true) => "VPN 接続中…",
+            (Self::Ja, false) => "VPN 切断中…",
+            (Self::Ko, true) => "VPN 연결 중…",
+            (Self::Ko, false) => "VPN 연결 해제 중…",
+        }
+    }
+
     #[must_use]
     pub const fn status_pill(self, active: bool) -> &'static str {
         match (self, active) {
@@ -19,6 +54,26 @@ impl Lang {
             (Self::Ja, false) => "停止中",
             (Self::Ko, true) => "실행 중",
             (Self::Ko, false) => "일시정지",
+        }
+    }
+
+    #[must_use]
+    pub const fn manual_proxy_status(self) -> (&'static str, &'static str) {
+        match self {
+            Self::En => (
+                "Local Proxy Ready",
+                "Filters apps that use the AdShield proxy.",
+            ),
+            Self::ZhHans => ("本地代理已就绪", "仅过滤使用 AdShield 代理的应用。"),
+            Self::ZhHant => ("本機代理已就緒", "僅過濾使用 AdShield 代理的應用程式。"),
+            Self::Ja => (
+                "ローカルプロキシ準備完了",
+                "AdShield のプロキシを使うアプリを保護します。",
+            ),
+            Self::Ko => (
+                "로컬 프록시 준비됨",
+                "AdShield 프록시를 사용하는 앱을 필터링합니다.",
+            ),
         }
     }
 
@@ -109,28 +164,28 @@ impl Lang {
     }
 
     #[must_use]
-    pub fn fmt_desktop_proxy_active(self, addr: &str, chained_upstream: Option<&str>) -> String {
+    pub fn fmt_desktop_proxy_route(self, addr: &str, chained_upstream: Option<&str>) -> String {
         match (self, chained_upstream) {
             (Self::En, Some(up)) => format!(
-                "System proxy active ({addr}), chained to your existing local proxy ({up})."
+                "Your system proxy is {up}. Set your browser proxy to {addr} to filter before forwarding to {up}."
             ),
             (Self::En, None) => {
                 format!("System proxy active ({addr}) — filtering trackers and telemetry locally.")
             }
             (Self::ZhHans, Some(up)) => format!(
-                "已自动接管系统代理（{addr}），并串联现有本地代理（{up}），保持原有网络链路兼容。"
+                "系统代理由 {up} 管理。将浏览器代理设为 {addr}，过滤后的流量会转发至 {up}。"
             ),
             (Self::ZhHans, None) => {
                 format!("已自动接管系统代理（{addr}），本地隐私与追踪过滤正在实时运行。")
             }
             (Self::ZhHant, Some(up)) => format!(
-                "已自動接管系統代理（{addr}），並串聯現有本機代理（{up}），維持原有網路鏈路相容。"
+                "系統代理由 {up} 管理。將瀏覽器代理設為 {addr}，過濾後的流量會轉送至 {up}。"
             ),
             (Self::ZhHant, None) => {
                 format!("已自動接管系統代理（{addr}），本機隱私與追蹤過濾正在即時執行。")
             }
             (Self::Ja, Some(up)) => format!(
-                "システムプロキシ有効（{addr}）。既存のローカルプロキシ（{up}）へ自動連携しています。"
+                "システムプロキシは {up} です。ブラウザのプロキシを {addr} に設定すると、フィルタ後に {up} へ転送します。"
             ),
             (Self::Ja, None) => {
                 format!(
@@ -138,7 +193,7 @@ impl Lang {
                 )
             }
             (Self::Ko, Some(up)) => format!(
-                "시스템 프록시 활성({addr}). 기존 로컬 프록시({up})와 자동 연동되어 동작합니다."
+                "시스템 프록시는 {up}입니다. 브라우저 프록시를 {addr}로 설정하면 필터링 후 {up}로 전달합니다."
             ),
             (Self::Ko, None) => {
                 format!(
@@ -172,11 +227,11 @@ impl Lang {
     #[must_use]
     pub const fn desktop_proxy_paused_note(self) -> &'static str {
         match self {
-            Self::En => "Protection paused — original system proxy settings restored.",
-            Self::ZhHans => "防护已暂停，已自动还原原有系统代理设置。",
-            Self::ZhHant => "防護已暫停，已自動還原原有系統代理設定。",
-            Self::Ja => "保護を一時停止中 — 元のシステムプロキシ設定に復元しました。",
-            Self::Ko => "보호 일시정지 — 기존 시스템 프록시 설정으로 복원되었습니다.",
+            Self::En => "Proxy filtering is paused.",
+            Self::ZhHans => "代理过滤已暂停。",
+            Self::ZhHant => "代理過濾已暫停。",
+            Self::Ja => "プロキシフィルタは一時停止中です。",
+            Self::Ko => "프록시 필터링이 일시 정지되었습니다.",
         }
     }
 
@@ -194,32 +249,19 @@ impl Lang {
     #[must_use]
     pub fn notice_system_proxy_failed(self, addr: &str, err: &str) -> String {
         match self {
-            Self::En => format!(
-                "Auto system proxy failed ({err}). Local proxy ready at {addr}."
-            ),
-            Self::ZhHans => format!(
-                "未能自动接管系统代理（{err}），本地代理已就绪于 {addr}。"
-            ),
-            Self::ZhHant => format!(
-                "未能自動接管系統代理（{err}），本機代理已就緒於 {addr}。"
-            ),
-            Self::Ja => format!(
-                "システムプロキシの自動設定に失敗（{err}）。{addr} で待機中です。"
-            ),
-            Self::Ko => format!(
-                "시스템 프록시 자동 설정 실패({err}). {addr}에서 대기 중입니다."
-            ),
+            Self::En => format!("Proxy filtering at {addr} could not start. {err}"),
+            Self::ZhHans => format!("无法启动 {addr} 的代理过滤。{err}"),
+            Self::ZhHant => format!("無法啟動 {addr} 的代理過濾。{err}"),
+            Self::Ja => format!("{addr} のプロキシフィルタを開始できませんでした。{err}"),
+            Self::Ko => format!("{addr}에서 프록시 필터링을 시작할 수 없습니다. {err}"),
         }
     }
 
     #[must_use]
     pub const fn simple_platform_note(self, os: Os) -> &'static str {
         match (self, os) {
-            (Self::En, Os::Ios) => {
-                "Local encrypted DNS privacy firewall & Safari Content Blocker running 100% on-device."
-            }
-            (Self::En, Os::Android) => {
-                "Local non-root encrypted DNS privacy firewall filtering trackers on-device."
+            (Self::En, Os::Ios | Os::Android) => {
+                "Local protection uses the VPN connection. To keep your VPN, open Filters → Export → DNS Rules."
             }
             (Self::En, Os::MacOs | Os::Linux | Os::Windows) => {
                 "On-device encrypted DNS & tracker firewall ready with quiet system tray controls."
@@ -228,11 +270,8 @@ impl Lang {
                 "In-browser filter engine ready to inspect domains and export Safari / DNS profiles."
             }
 
-            (Self::ZhHans, Os::Ios) => {
-                "本地加密 DNS 隐私防火墙与 Safari 内容拦截器完全在设备端运行。"
-            }
-            (Self::ZhHans, Os::Android) => {
-                "免 Root 本机加密 DNS 隐私防火墙，在设备端本地过滤追踪器。"
+            (Self::ZhHans, Os::Ios | Os::Android) => {
+                "本地防护需要使用 VPN 连接。要继续使用自己的 VPN，请前往「规则 → 规则导出 → DNS 规则」。"
             }
             (Self::ZhHans, Os::MacOs | Os::Linux | Os::Windows) => {
                 "本机隐私过滤引擎已就绪，支持菜单栏 / 系统托盘一键开关。"
@@ -241,11 +280,8 @@ impl Lang {
                 "本地过滤引擎已就绪，可随时检测域名或导出 Safari / DNS 配置文件。"
             }
 
-            (Self::ZhHant, Os::Ios) => {
-                "本機加密 DNS 隱私防火牆與 Safari 內容封鎖器完全於裝置端執行。"
-            }
-            (Self::ZhHant, Os::Android) => {
-                "免 Root 本機加密 DNS 隱私防火牆，於裝置端本地過濾追蹤器。"
+            (Self::ZhHant, Os::Ios | Os::Android) => {
+                "本機防護需要使用 VPN 連線。若要繼續使用自己的 VPN，請前往「規則 → 規則匯出 → DNS 規則」。"
             }
             (Self::ZhHant, Os::MacOs | Os::Linux | Os::Windows) => {
                 "本機隱私過濾引擎已就緒，支援選單列 / 系統匣一鍵開關。"
@@ -254,11 +290,8 @@ impl Lang {
                 "本機過濾引擎已就緒，可隨時檢測網域或匯出 Safari / DNS 設定檔。"
             }
 
-            (Self::Ja, Os::Ios) => {
-                "ローカル暗号化 DNS プライバシー保護と Safari コンテンツブロッカーが端末内で動作します。"
-            }
-            (Self::Ja, Os::Android) => {
-                "Root 不要のローカル暗号化 DNS プライバシーファイアウォールが端末内で保護します。"
+            (Self::Ja, Os::Ios | Os::Android) => {
+                "端末の保護は VPN 接続を使用します。お使いの VPN を維持するには「フィルタ → エクスポート → DNS ルール」を開いてください。"
             }
             (Self::Ja, Os::MacOs | Os::Linux | Os::Windows) => {
                 "ローカルプライバシー保護エンジン準備完了。トレイからワンクリックで切替可能。"
@@ -267,11 +300,8 @@ impl Lang {
                 "ブラウザ上でルール検査と Safari / DNS プロファイル出力を利用できます。"
             }
 
-            (Self::Ko, Os::Ios) => {
-                "로컬 암호화 DNS 개인정보 방화벽과 Safari 콘텐츠 차단기가 기기 내에서 100% 동작합니다."
-            }
-            (Self::Ko, Os::Android) => {
-                "루팅 없는 로컬 암호화 DNS 개인정보 방화벽이 기기 내에서 추적기를 필터링합니다."
+            (Self::Ko, Os::Ios | Os::Android) => {
+                "로컬 보호는 VPN 연결을 사용합니다. 현재 VPN을 유지하려면 필터 → 내보내기 → DNS 규칙을 여세요."
             }
             (Self::Ko, Os::MacOs | Os::Linux | Os::Windows) => {
                 "로컬 개인정보 보호 엔진이 준비되었으며 시스템 트레이에서 간편하게 제어할 수 있습니다."
@@ -891,7 +921,9 @@ impl Lang {
                 "Zero rules are bundled. Add the low-breakage Starter Pack or your own HTTPS URL."
             }
             Self::ZhHans => "应用不内置规则。可一键订阅低误杀推荐组合，或添加自定义 HTTPS 规则源。",
-            Self::ZhHant => "應用程式不內建規則。可一鍵訂閱低誤殺推薦組合，或新增自訂 HTTPS 規則來源。",
+            Self::ZhHant => {
+                "應用程式不內建規則。可一鍵訂閱低誤殺推薦組合，或新增自訂 HTTPS 規則來源。"
+            }
             Self::Ja => {
                 "初期ルールは同梱されていません。おすすめセットまたは任意の HTTPS URL を追加します。"
             }

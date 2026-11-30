@@ -2,8 +2,7 @@
 
 use std::{
     collections::VecDeque,
-    fmt,
-    io,
+    fmt, io,
     net::SocketAddr,
     sync::{
         Arc,
@@ -36,7 +35,9 @@ use tokio_rustls::{TlsConnector, client::TlsStream};
 use super::{
     DEFAULT_TLS_POOL_IDLE_TIMEOUT, DEFAULT_UPSTREAM_TIMEOUT, ExchangeFuture,
     MAX_DNS_RESPONSE_BYTES, MAX_POOLED_TLS_CONNECTIONS, UpstreamProtocol, UpstreamTransport,
-    http_framing::{HttpDetailedStatus, parse_http_dns_response, try_parse_http_dns_response_detailed},
+    http_framing::{
+        HttpDetailedStatus, parse_http_dns_response, try_parse_http_dns_response_detailed,
+    },
 };
 use crate::{
     error::DnsError,
@@ -212,7 +213,9 @@ fn build_tls_client_config(
             Err(err) => builder
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(RejectAllVerifier {
-                    reason: format!("failed to build WebPKI verifier for certificate pinning: {err}"),
+                    reason: format!(
+                        "failed to build WebPKI verifier for certificate pinning: {err}"
+                    ),
                 }))
                 .with_no_client_auth(),
         }
@@ -268,7 +271,11 @@ impl DoqPool {
         None
     }
 
-    fn install(&self, endpoint: quinn::Endpoint, conn: quinn::Connection) -> (u64, quinn::Connection) {
+    fn install(
+        &self,
+        endpoint: quinn::Endpoint,
+        conn: quinn::Connection,
+    ) -> (u64, quinn::Connection) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let cloned = conn.clone();
         let mut guard = self.session.lock();
@@ -321,7 +328,6 @@ impl DoqAttemptError {
         }
     }
 }
-
 
 struct PooledTlsStream {
     stream: TlsStream<TcpStream>,
@@ -440,12 +446,7 @@ impl NetworkUpstream {
         root_store: RootCertStore,
         idle_timeout: Duration,
     ) -> Self {
-        Self::with_root_store_and_idle_timeout(
-            protocol,
-            timeout_duration,
-            root_store,
-            idle_timeout,
-        )
+        Self::with_root_store_and_idle_timeout(protocol, timeout_duration, root_store, idle_timeout)
     }
 
     fn with_root_store_and_idle_timeout(
@@ -711,10 +712,7 @@ impl NetworkUpstream {
         Err(last_err.unwrap_or_else(|| DnsError::Upstream("TLS connection failed".into())))
     }
 
-    async fn exchange_udp_single(
-        addr: SocketAddr,
-        query_wire: &[u8],
-    ) -> Result<Vec<u8>, DnsError> {
+    async fn exchange_udp_single(addr: SocketAddr, query_wire: &[u8]) -> Result<Vec<u8>, DnsError> {
         let expected_txid = [query_wire[0], query_wire[1]];
 
         let bind_addr: SocketAddr = if addr.is_ipv4() {
@@ -1042,8 +1040,7 @@ impl NetworkUpstream {
         {
             let existing = self.h2_sender.lock().await.clone();
             if let Some(mut sender) = existing {
-                match Self::doh_h2_roundtrip(&mut sender, server_name, port, path, query_wire)
-                    .await
+                match Self::doh_h2_roundtrip(&mut sender, server_name, port, path, query_wire).await
                 {
                     Ok(body) => return Ok(body),
                     Err(_) => {
@@ -1081,14 +1078,12 @@ impl NetworkUpstream {
                 let _ = conn.await;
             });
             *self.h2_sender.lock().await = Some(sender.clone());
-            return Self::doh_h2_roundtrip(&mut sender, server_name, port, path, query_wire)
-                .await;
+            return Self::doh_h2_roundtrip(&mut sender, server_name, port, path, query_wire).await;
         }
 
-        let (body, reusable) =
-            Self::doh_roundtrip(&mut tls, server_name, port, path, query_wire)
-                .await
-                .map_err(DohAttemptError::into_dns_error)?;
+        let (body, reusable) = Self::doh_roundtrip(&mut tls, server_name, port, path, query_wire)
+            .await
+            .map_err(DohAttemptError::into_dns_error)?;
         if reusable {
             self.tls_pool.push(tls);
         }
@@ -1135,10 +1130,7 @@ impl NetworkUpstream {
     }
 
     #[cfg(feature = "doq")]
-    async fn connect_doq(
-        &self,
-        server_name: &str,
-    ) -> Result<(u64, quinn::Connection), DnsError> {
+    async fn connect_doq(&self, server_name: &str) -> Result<(u64, quinn::Connection), DnsError> {
         let _connect_guard = self.doq_pool.connect_lock.lock().await;
         if let Some(existing) = self.doq_pool.checkout_fresh() {
             return Ok(existing);
@@ -1287,7 +1279,9 @@ impl NetworkUpstream {
         }
         let ordered = self.ordered_addrs();
         if ordered.is_empty() {
-            return Err(DnsError::Upstream("no system DNS servers discovered".into()));
+            return Err(DnsError::Upstream(
+                "no system DNS servers discovered".into(),
+            ));
         }
         self.exchange_udp_over_list(&ordered, query_wire).await
     }
@@ -1323,9 +1317,7 @@ impl UpstreamTransport for NetworkUpstream {
                     UpstreamProtocol::Doq { server_name, .. } => {
                         self.exchange_doq(server_name, query_wire).await
                     }
-                    UpstreamProtocol::Dnscrypt { .. } => {
-                        self.exchange_dnscrypt(query_wire).await
-                    }
+                    UpstreamProtocol::Dnscrypt { .. } => self.exchange_dnscrypt(query_wire).await,
                     UpstreamProtocol::SystemDefault { .. } => {
                         self.exchange_system_default(query_wire, original_dst).await
                     }

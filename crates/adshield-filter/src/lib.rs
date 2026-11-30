@@ -38,8 +38,8 @@ pub use crate::{
     },
     error::FilterError,
     export::{
-        IosDnsProfileConfig, IosDnsProtocol, SAFARI_MAX_RULES, export_ios_mobileconfig,
-        export_safari_content_blocker_json,
+        IosDnsProfileConfig, IosDnsProtocol, SAFARI_MAX_RULES, export_dns_filter_list,
+        export_ios_mobileconfig, export_safari_content_blocker_json,
     },
     mirror::{
         FetchCandidate, GithubMirrorMode, SmartChannelRanker, is_github_subscription_url,
@@ -56,7 +56,6 @@ pub use crate::{
         parse_rule_line, suffix_wildcard_matches,
     },
 };
-
 
 #[cfg(test)]
 mod tests;

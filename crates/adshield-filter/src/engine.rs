@@ -212,7 +212,7 @@ impl EngineStats {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum RulePriority {
+pub(crate) enum RulePriority {
     SubscriptionBlock = 1,
     SubscriptionAllow = 2,
     UserBlock = 3,
@@ -224,7 +224,7 @@ enum RulePriority {
 }
 
 impl RulePriority {
-    fn from_rule(kind: RuleKind, origin: &RuleOrigin, important: bool) -> Self {
+    pub(crate) fn from_rule(kind: RuleKind, origin: &RuleOrigin, important: bool) -> Self {
         match (origin, important, kind) {
             (RuleOrigin::Subscription { .. }, false, RuleKind::Block) => Self::SubscriptionBlock,
             (RuleOrigin::Subscription { .. }, false, RuleKind::Allow) => Self::SubscriptionAllow,

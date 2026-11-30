@@ -521,12 +521,9 @@ impl SnapshotBuilder {
                 );
                 payload.extend_from_slice(line.as_bytes());
             }
-            payload.extend_from_slice(
-                &u32::try_from(extra_off).unwrap_or(u32::MAX).to_le_bytes(),
-            );
-            payload.extend_from_slice(
-                &u32::try_from(extra_count).unwrap_or(u32::MAX).to_le_bytes(),
-            );
+            payload.extend_from_slice(&u32::try_from(extra_off).unwrap_or(u32::MAX).to_le_bytes());
+            payload
+                .extend_from_slice(&u32::try_from(extra_count).unwrap_or(u32::MAX).to_le_bytes());
             payload.extend_from_slice(EXTRA_RULES_FOOTER_MAGIC);
         }
 
@@ -713,7 +710,9 @@ impl<'a> RuleSnapshotView<'a> {
         check_range(payload.len(), http_off, http_count, HTTP_RECORD_LEN)?;
         check_range(payload.len(), tokens_off, tokens_count, TOKEN_RECORD_LEN)?;
         if postings_off > pool_off || pool_off > payload.len() {
-            return Err(SnapshotError::CorruptLayout("invalid postings/pool offsets"));
+            return Err(SnapshotError::CorruptLayout(
+                "invalid postings/pool offsets",
+            ));
         }
 
         let has_extra_rules = (header_flags & SNAPSHOT_FLAG_HAS_EXTRA_RULES) != 0;
@@ -723,12 +722,16 @@ impl<'a> RuleSnapshotView<'a> {
             }
             let footer_off = payload.len() - EXTRA_RULES_FOOTER_LEN;
             if &payload[footer_off + 8..footer_off + 12] != EXTRA_RULES_FOOTER_MAGIC {
-                return Err(SnapshotError::CorruptLayout("invalid extra rules footer magic"));
+                return Err(SnapshotError::CorruptLayout(
+                    "invalid extra rules footer magic",
+                ));
             }
             let e_off = read_u32_le(payload, footer_off) as usize;
             let e_count = read_u32_le(payload, footer_off + 4) as usize;
             if e_off < pool_off || e_off > footer_off {
-                return Err(SnapshotError::CorruptLayout("extra rules offset out of bounds"));
+                return Err(SnapshotError::CorruptLayout(
+                    "extra rules offset out of bounds",
+                ));
             }
             // Validate every extra rule record boundary and UTF-8 integrity upfront.
             let mut cursor = e_off;
@@ -742,7 +745,9 @@ impl<'a> RuleSnapshotView<'a> {
                     .checked_add(line_len)
                     .ok_or(SnapshotError::CorruptLayout("extra rule length overflow"))?;
                 if line_end > footer_off {
-                    return Err(SnapshotError::CorruptLayout("extra rule body out of bounds"));
+                    return Err(SnapshotError::CorruptLayout(
+                        "extra rule body out of bounds",
+                    ));
                 }
                 if std::str::from_utf8(&payload[line_start..line_end]).is_err() {
                     return Err(SnapshotError::CorruptLayout("non-UTF-8 extra rule"));
@@ -941,7 +946,8 @@ impl<'a> RuleSnapshotView<'a> {
                 }
                 let base = self.http_off + idx * HTTP_RECORD_LEN;
                 let rule_types = RuleTypeFlags::from_bits(read_u32_le(self.payload, base));
-                if !rule_types.intersects(RuleTypeFlags::URL_BLOCK.union(RuleTypeFlags::WHITELIST)) {
+                if !rule_types.intersects(RuleTypeFlags::URL_BLOCK.union(RuleTypeFlags::WHITELIST))
+                {
                     return;
                 }
                 let res_mask = ResourceTypeFlags::from_bits(read_u16_le(self.payload, base + 4));
@@ -1081,7 +1087,11 @@ impl<'a> RuleSnapshotView<'a> {
             let is_exact = (flags & DOMAIN_FLAG_EXACT) != 0;
             let is_user = (flags & DOMAIN_FLAG_USER) != 0;
             let is_hosts = (flags & DOMAIN_FLAG_HOSTS) != 0;
-            let target = if is_user { &mut user_rules } else { &mut sub_rules };
+            let target = if is_user {
+                &mut user_rules
+            } else {
+                &mut sub_rules
+            };
 
             if is_hosts && !is_allow && !important && is_exact {
                 let _ = writeln!(target, "0.0.0.0 {domain}");
@@ -1108,11 +1118,22 @@ impl<'a> RuleSnapshotView<'a> {
                 continue;
             }
             let rule_port = read_u16_le(self.payload, base + 6);
-            let allow_prefix = if (flags & NET_FLAG_ALLOW) != 0 { "@@" } else { "" };
-            let imp_suffix = if (flags & NET_FLAG_IMPORTANT) != 0 { ",important" } else { "" };
+            let allow_prefix = if (flags & NET_FLAG_ALLOW) != 0 {
+                "@@"
+            } else {
+                ""
+            };
+            let imp_suffix = if (flags & NET_FLAG_IMPORTANT) != 0 {
+                ",important"
+            } else {
+                ""
+            };
             if (flags & NET_FLAG_HAS_PORT) != 0 {
                 if prefix == 32 {
-                    let _ = writeln!(sub_rules, "{allow_prefix}{addr}:{rule_port}$network{imp_suffix}");
+                    let _ = writeln!(
+                        sub_rules,
+                        "{allow_prefix}{addr}:{rule_port}$network{imp_suffix}"
+                    );
                 } else {
                     let _ = writeln!(
                         sub_rules,
@@ -1122,7 +1143,10 @@ impl<'a> RuleSnapshotView<'a> {
             } else if prefix == 32 {
                 let _ = writeln!(sub_rules, "{allow_prefix}{addr}$network{imp_suffix}");
             } else {
-                let _ = writeln!(sub_rules, "{allow_prefix}{addr}/{prefix}$network{imp_suffix}");
+                let _ = writeln!(
+                    sub_rules,
+                    "{allow_prefix}{addr}/{prefix}$network{imp_suffix}"
+                );
             }
         }
 
@@ -1138,11 +1162,22 @@ impl<'a> RuleSnapshotView<'a> {
                 continue;
             }
             let rule_port = read_u16_le(self.payload, base + 18);
-            let allow_prefix = if (flags & NET_FLAG_ALLOW) != 0 { "@@" } else { "" };
-            let imp_suffix = if (flags & NET_FLAG_IMPORTANT) != 0 { ",important" } else { "" };
+            let allow_prefix = if (flags & NET_FLAG_ALLOW) != 0 {
+                "@@"
+            } else {
+                ""
+            };
+            let imp_suffix = if (flags & NET_FLAG_IMPORTANT) != 0 {
+                ",important"
+            } else {
+                ""
+            };
             if (flags & NET_FLAG_HAS_PORT) != 0 {
                 if prefix == 128 {
-                    let _ = writeln!(sub_rules, "{allow_prefix}[{addr}]:{rule_port}$network{imp_suffix}");
+                    let _ = writeln!(
+                        sub_rules,
+                        "{allow_prefix}[{addr}]:{rule_port}$network{imp_suffix}"
+                    );
                 } else {
                     let _ = writeln!(
                         sub_rules,
@@ -1152,7 +1187,10 @@ impl<'a> RuleSnapshotView<'a> {
             } else if prefix == 128 {
                 let _ = writeln!(sub_rules, "{allow_prefix}{addr}$network{imp_suffix}");
             } else {
-                let _ = writeln!(sub_rules, "{allow_prefix}{addr}/{prefix}$network{imp_suffix}");
+                let _ = writeln!(
+                    sub_rules,
+                    "{allow_prefix}{addr}/{prefix}$network{imp_suffix}"
+                );
             }
         }
 
@@ -1171,7 +1209,11 @@ impl<'a> RuleSnapshotView<'a> {
                     break;
                 }
                 if let Ok(line) = std::str::from_utf8(&self.payload[line_start..line_end]) {
-                    let target = if is_user { &mut user_rules } else { &mut sub_rules };
+                    let target = if is_user {
+                        &mut user_rules
+                    } else {
+                        &mut sub_rules
+                    };
                     let _ = writeln!(target, "{line}");
                 }
                 cursor = line_end;
@@ -1186,7 +1228,11 @@ impl<'a> RuleSnapshotView<'a> {
                 let Some(pattern) = self.read_pool_str(pat_off, pat_len) else {
                     continue;
                 };
-                let allow_prefix = if (flags & HTTP_FLAG_ALLOW) != 0 { "@@" } else { "" };
+                let allow_prefix = if (flags & HTTP_FLAG_ALLOW) != 0 {
+                    "@@"
+                } else {
+                    ""
+                };
                 let mut mods = Vec::new();
                 if (flags & HTTP_FLAG_IMPORTANT) != 0 {
                     mods.push("important");
@@ -1516,13 +1562,19 @@ mod tests {
         let bytes = builder.build_bytes();
         let snap = OwnedSnapshot::from_bytes(bytes.clone()).expect("valid snapshot");
         assert_eq!(snap.header().generation, 7);
-        assert!(snap.evaluate_domain("sub.tracker.example.invalid").is_blocked());
+        assert!(
+            snap.evaluate_domain("sub.tracker.example.invalid")
+                .is_blocked()
+        );
         assert!(
             !snap
                 .evaluate_domain("safe.tracker.example.invalid")
                 .is_blocked()
         );
-        assert!(snap.evaluate_domain("exact-only.example.invalid").is_blocked());
+        assert!(
+            snap.evaluate_domain("exact-only.example.invalid")
+                .is_blocked()
+        );
         assert!(
             !snap
                 .evaluate_domain("sub.exact-only.example.invalid")
@@ -1588,10 +1640,7 @@ mod tests {
         builder.add_rules_text(&bulk, false);
         let bytes = builder.build_bytes();
 
-        let dir = std::env::temp_dir().join(format!(
-            "adshield-snap-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("adshield-snap-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (snap, path) =
             OwnedSnapshot::stage_immutable_and_mmap(&bytes, &dir).expect("stage and mmap");
@@ -1601,11 +1650,7 @@ mod tests {
             snap.evaluate_domain("sub.tracker-49999.bulk.example.invalid")
                 .is_blocked()
         );
-        assert!(
-            !snap
-                .evaluate_domain("clean.example.invalid")
-                .is_blocked()
-        );
+        assert!(!snap.evaluate_domain("clean.example.invalid").is_blocked());
         // Compactness sanity check: 50,000 rules well under 4 MB serialized.
         assert!(bytes.len() < 4 * 1024 * 1024, "size={}", bytes.len());
 
@@ -1639,13 +1684,28 @@ shop.example.test#%#//scriptlet('abort-on-property-read', 'adCheck')
         assert!(sub_text.contains("||shop.example.test/ad.js$redirect=noopjs"));
         assert!(sub_text.contains("||shop.example.test^$removeparam=fbclid"));
         assert!(sub_text.contains("shop.example.test##.promo-banner"));
-        assert!(sub_text.contains("shop.example.test#%#//scriptlet('abort-on-property-read', 'adCheck')"));
+        assert!(
+            sub_text
+                .contains("shop.example.test#%#//scriptlet('abort-on-property-read', 'adCheck')")
+        );
         assert!(user_text.contains("@@||user-allowed.example.test^"));
 
         let engine = snap.build_filter_engine().expect("rebuild filter engine");
-        assert!(engine.evaluate("sub.dns-blocked.example.test", crate::DnsRecordType::A).is_blocked());
-        assert!(engine.evaluate("hosts-blocked.example.test", crate::DnsRecordType::A).is_blocked());
-        assert!(!engine.evaluate("user-allowed.example.test", crate::DnsRecordType::A).is_blocked());
+        assert!(
+            engine
+                .evaluate("sub.dns-blocked.example.test", crate::DnsRecordType::A)
+                .is_blocked()
+        );
+        assert!(
+            engine
+                .evaluate("hosts-blocked.example.test", crate::DnsRecordType::A)
+                .is_blocked()
+        );
+        assert!(
+            !engine
+                .evaluate("user-allowed.example.test", crate::DnsRecordType::A)
+                .is_blocked()
+        );
 
         // Tampering inside the trailing extra-rules section must still fail BLAKE3 verification.
         let mut tampered = bytes;

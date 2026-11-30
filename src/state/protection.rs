@@ -57,7 +57,7 @@ impl AppController {
         let pending = self.pending_consent_action.take();
         match pending {
             Some(ConsentPendingAction::EnableProtection { show_toast }) => {
-                if !self.protection_enabled.get_untracked() {
+                if !self.requested_protection() {
                     self.toggle_protection_inner(show_toast);
                 }
             }
@@ -65,7 +65,7 @@ impl AppController {
                 self.toggle_local_dns_proxy_inner(from_shell);
             }
             None => {
-                if !self.protection_enabled.get_untracked() {
+                if !self.requested_protection() {
                     self.toggle_protection_inner(false);
                 }
             }
@@ -256,9 +256,15 @@ impl AppController {
         }
     }
 
+    pub(super) fn requested_protection(&self) -> bool {
+        self.ios_requested
+            .get_untracked()
+            .unwrap_or_else(|| self.protection_enabled.get_untracked())
+    }
+
     fn toggle_protection_inner(&self, show_toast: bool) {
         let prev = self.protection_enabled.get_untracked();
-        let next = !prev;
+        let next = !self.requested_protection();
         if next && !self.privacy_consent_accepted.get_untracked() {
             self.pending_consent_action
                 .set(Some(ConsentPendingAction::EnableProtection { show_toast }));
@@ -274,11 +280,14 @@ impl AppController {
             "Protection state toggled"
         );
 
-        self.protection_enabled.set(next);
+        if self.platform.is_ios {
+            self.ios_requested.set(Some(next));
+        } else {
+            self.protection_enabled.set(next);
+            self.resolver
+                .update_config(|cfg| cfg.protection_enabled = next);
+        }
         self.vpn_error.set(None);
-        self.resolver.update_config(|cfg| {
-            cfg.protection_enabled = next;
-        });
         haptic(Haptic::Impact(if next {
             HapticImpact::Medium
         } else {
@@ -293,16 +302,17 @@ impl AppController {
         }
         self.sync_mobile_status_notification(false);
 
-        if show_toast {
+        if show_toast && !self.platform.is_ios {
             let lang = self.lang_untracked();
             self.show_status_toast(lang.notice_shield_toggled(next));
         }
 
         // On real Android APKs with the embedded in-process `AdShieldVpnService`, drive the
         // system VPN consent dialog and TUN lifecycle directly via JNI instead of `host_call`.
-        if crate::mobile_platform::is_embedded_android_vpn_supported() {
+        #[cfg(target_os = "android")]
+        if self.platform.is_android {
             if next {
-                self.start_embedded_android_vpn(seq, prev, false);
+                self.start_embedded_android_vpn(seq);
             } else {
                 let _ = crate::mobile_platform::android_stop_vpn();
             }
@@ -312,8 +322,17 @@ impl AppController {
         // Notify native iOS/Android embedding shell if present (standalone returns `Unavailable`).
         let ctrl = self.clone();
         drop(self.spawn_root(async move {
-            let call_res =
-                host_call("vpn.setEnabled", serde_json::json!({ "enabled": next })).await;
+            if seq != ctrl.toggle_seq.get() {
+                return;
+            }
+            #[cfg(target_os = "ios")]
+            let args = serde_json::json!({ "enabled": next, "request": seq });
+            #[cfg(not(target_os = "ios"))]
+            let args = serde_json::json!({ "enabled": next });
+            let call_res = host_call("vpn.setEnabled", args).await;
+            if seq != ctrl.toggle_seq.get() {
+                return;
+            }
             let rejection_reason: Option<String> = match call_res {
                 Ok(val) => {
                     let explicitly_failed =
@@ -335,11 +354,20 @@ impl AppController {
                                     .to_owned()
                             });
                         Some(detail)
+                    } else if ctrl.platform.is_ios {
+                        if let Some(active) = val["active"].as_bool() {
+                            ctrl.receive_ios_status(active, val["pending"].as_bool() == Some(true));
+                            None
+                        } else {
+                            Some(ctrl.lang_untracked().ios_vpn_unavailable().to_owned())
+                        }
                     } else {
                         None
                     }
                 }
-                // Standalone desktop / headless mode has no native embedding host; keep local toggle.
+                Err(HostError::Unavailable) if ctrl.platform.is_ios => {
+                    Some(ctrl.lang_untracked().ios_vpn_unavailable().to_owned())
+                }
                 Err(HostError::Unavailable) => None,
                 Err(err) => Some(err.to_string()),
             };
@@ -348,10 +376,14 @@ impl AppController {
                 && ctrl.toggle_seq.get() == seq
             {
                 tracing::warn!(reason = %reason, "Native host rejected protection toggle");
-                ctrl.protection_enabled.set(prev);
-                ctrl.resolver.update_config(|cfg| {
-                    cfg.protection_enabled = prev;
-                });
+                ctrl.ios_requested.set(None);
+                if ctrl.platform.is_ios {
+                    ctrl.refresh_ios_vpn_status();
+                } else {
+                    ctrl.protection_enabled.set(prev);
+                    ctrl.resolver
+                        .update_config(|cfg| cfg.protection_enabled = prev);
+                }
                 ctrl.persist();
                 ctrl.push_vpn_config_sync();
                 ctrl.sync_mobile_status_notification(false);
@@ -371,55 +403,48 @@ impl AppController {
     /// Requests Android VPN consent (if not already granted) and launches the embedded in-process
     /// `AdShieldVpnService`. If consent is denied or startup fails, truthfully reverts the shield
     /// state and surfaces an actionable error banner instead of falsely reporting "Running".
-    pub(super) fn start_embedded_android_vpn(&self, seq: u64, revert_to: bool, delay_consent: bool) {
-        let bypass = self.bypassed_apps.get_untracked();
-        let (title, body) = self.build_mobile_status_notif_copy();
-        let upstream_id = self.upstream_id.get_untracked();
-        let custom_sdns_stamp = self.custom_sdns_stamp.get_untracked();
+    #[cfg(target_os = "android")]
+    fn start_embedded_android_vpn(&self, seq: u64) {
+        use crate::mobile_platform::{AndroidVpnConsent, request_vpn_consent, start_prepared_vpn};
         let ctrl = self.clone();
         drop(self.spawn_root(async move {
-            #[cfg(not(target_arch = "wasm32"))]
-            if delay_consent && !crate::mobile_platform::android_is_vpn_prepared() {
-                // Give Android's `AppActivity` a brief moment to finish resuming before
-                // presenting the OS "Connection request" VPN consent dialog on cold launch.
-                tokio::time::sleep(Duration::from_millis(300)).await;
-            }
-            #[cfg(target_arch = "wasm32")]
-            let _ = delay_consent;
-
-            let rejection_reason: Option<String> =
-                match crate::mobile_platform::android_prepare_and_start_vpn(
-                    bypass,
-                    title,
-                    body,
-                    upstream_id,
-                    custom_sdns_stamp,
-                )
-                .await
-                {
-                    Ok(true) => None,
-                    Ok(false) => Some(
-                        ctrl.lang_untracked()
-                            .android_vpn_permission_denied_reason()
-                            .to_owned(),
-                    ),
-                    Err(err) => Some(err),
-                };
-
             if ctrl.toggle_seq.get() != seq {
                 return;
             }
-
+            let consent = request_vpn_consent().await;
+            if ctrl.toggle_seq.get() != seq {
+                return;
+            }
+            let lang = ctrl.lang_untracked();
+            let rejection_reason = match consent {
+                Ok(AndroidVpnConsent::Granted) => {
+                    let (title, body) = ctrl.build_mobile_status_notif_copy();
+                    let started = start_prepared_vpn(
+                        &ctrl.bypassed_apps.get_untracked(),
+                        (&title, &body),
+                        (
+                            &ctrl.upstream_id.get_untracked(),
+                            ctrl.custom_sdns_stamp.get_untracked().as_deref(),
+                        ),
+                    );
+                    (!started).then(|| lang.default_vpn_rejected_reason().to_owned())
+                }
+                Ok(AndroidVpnConsent::Declined) => {
+                    Some(lang.android_vpn_permission_denied_reason().to_owned())
+                }
+                Ok(AndroidVpnConsent::OtherVpnActive) => Some(lang.other_vpn_active().to_owned()),
+                Err(err) => Some(err),
+            };
             if let Some(reason) = rejection_reason {
                 tracing::warn!(reason = %reason, "Android embedded VpnService start rejected");
-                ctrl.protection_enabled.set(revert_to);
+                ctrl.protection_enabled.set(false);
                 ctrl.resolver.update_config(|cfg| {
-                    cfg.protection_enabled = revert_to;
+                    cfg.protection_enabled = false;
                 });
                 ctrl.persist();
+                ctrl.push_vpn_config_sync();
                 ctrl.sync_mobile_status_notification(false);
                 haptic(Haptic::Notification(HapticNotification::Error));
-                let lang = ctrl.lang_untracked();
                 let msg = lang.notice_vpn_rejected(&reason);
                 ctrl.vpn_error.set(Some(msg.clone()));
                 ctrl.send_os_notification_if_backgrounded(
@@ -516,7 +541,6 @@ impl AppController {
         self.inspect_domain_text(&input);
     }
 
-
     /// Toggles OS Launch-at-Login on desktop platforms (`SMAppService`, Windows `Run`, Linux XDG).
     pub fn toggle_launch_at_login(&self) {
         let prev = self.launch_at_login.get_untracked();
@@ -569,7 +593,10 @@ impl AppController {
             let rest = &trimmed[4..];
             let rest = rest.trim_start_matches('/');
             let (action, query) = rest.split_once('?').unwrap_or((rest, ""));
-            if !action.trim_end_matches('/').eq_ignore_ascii_case("subscribe") {
+            if !action
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case("subscribe")
+            {
                 return;
             }
             let params: BTreeMap<String, String> = query
@@ -620,19 +647,19 @@ impl AppController {
             "toggle" => {
                 self.pending_deep_link
                     .set(Some(PendingDeepLink::ToggleProtection {
-                        currently_enabled: self.protection_enabled.get_untracked(),
+                        currently_enabled: self.requested_protection(),
                     }));
                 self.show_main_window();
             }
             "pause" => {
-                if self.protection_enabled.get_untracked() {
+                if self.requested_protection() {
                     self.pending_deep_link
                         .set(Some(PendingDeepLink::PauseProtection));
                     self.show_main_window();
                 }
             }
             "resume" => {
-                if !self.protection_enabled.get_untracked() {
+                if !self.requested_protection() {
                     self.pending_deep_link
                         .set(Some(PendingDeepLink::ResumeProtection));
                     self.show_main_window();
@@ -702,12 +729,12 @@ impl AppController {
         match pending {
             PendingDeepLink::ToggleProtection { .. } => self.toggle_protection_from_shell(),
             PendingDeepLink::PauseProtection => {
-                if self.protection_enabled.get_untracked() {
+                if self.requested_protection() {
                     self.toggle_protection_from_shell();
                 }
             }
             PendingDeepLink::ResumeProtection => {
-                if !self.protection_enabled.get_untracked() {
+                if !self.requested_protection() {
                     self.toggle_protection_from_shell();
                 }
             }
@@ -886,11 +913,32 @@ impl AppController {
         }
     }
 
-    /// Retries automatic desktop system proxy takeover from the Home inline error banner.
+    pub(crate) fn refresh_proxy_ownership(&self) {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if self.platform.os == Os::MacOs
+            && self.system_proxy_addr.get_untracked().is_some()
+            && let Some(read) = self.control_plane.borrow().observe_proxy_ownership()
+        {
+            let active = self.system_proxy_active;
+            drop(self.spawn_root(async move {
+                if let Some(owned) = read.await
+                    && active.get_untracked() != owned
+                {
+                    active.set(owned);
+                }
+            }));
+        }
+    }
+
+    /// Retries desktop proxy activation from the Home error banner.
     pub fn retry_desktop_system_proxy(&self) {
-        if self.platform.is_desktop && self.protection_enabled.get_untracked() {
+        if self.platform.is_desktop && self.system_proxy_error.get_untracked().is_some() {
             self.system_proxy_error.set(None);
-            self.sync_desktop_system_proxy(true);
+            if self.protection_enabled.get_untracked() {
+                self.sync_desktop_system_proxy(true);
+            } else {
+                self.toggle_protection();
+            }
         }
     }
 
@@ -930,10 +978,18 @@ impl AppController {
                             ctrl.chained_upstream_proxy
                                 .set(status.chained_upstream_proxy);
                             ctrl.system_proxy_error.set(None);
+                            if status.running {
+                                ctrl.refresh_proxy_ownership();
+                            }
                         }
                         Some(Err((addr_str, err))) => {
+                            ctrl.system_proxy_addr.set(None);
                             ctrl.system_proxy_active.set(false);
                             ctrl.chained_upstream_proxy.set(None);
+                            ctrl.protection_enabled.set(false);
+                            ctrl.resolver
+                                .update_config(|cfg| cfg.protection_enabled = false);
+                            ctrl.persist();
                             let lang = ctrl.lang_untracked();
                             ctrl.system_proxy_error
                                 .set(Some(lang.notice_system_proxy_failed(&addr_str, &err)));
@@ -944,5 +1000,4 @@ impl AppController {
             }
         }
     }
-
 }

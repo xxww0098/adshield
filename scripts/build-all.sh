@@ -62,19 +62,20 @@ case "$TARGET" in
     ;;
 
   ios-sim)
-    echo "==> Building adshield-ffi for iOS Simulator (aarch64-apple-ios-sim)"
-    rustup target add aarch64-apple-ios-sim
-    cargo build -p adshield-ffi --release --target aarch64-apple-ios-sim
+    echo "==> Building AdShield iOS Simulator extensions"
+    if [[ "$(uname -m)" == "x86_64" ]]; then rustup target add x86_64-apple-ios; else rustup target add aarch64-apple-ios-sim; fi
+    python3 scripts/ios-extensions.py build iphonesimulator
     echo "==> Packaging NSH app for iOS Simulator"
     nsh component add ios || true
     nsh package --target ios-simulator
+    python3 scripts/ios-extensions.py verify .nsh/out/AdShield.app
     ;;
 
   ios)
     echo "==> Building adshield-ffi XCFramework (device + simulator)"
     rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-    cargo build -p adshield-ffi --release --target aarch64-apple-ios
-    cargo build -p adshield-ffi --release --target aarch64-apple-ios-sim
+    python3 scripts/ios-extensions.py build iphoneos
+    cargo build --locked -p adshield-ffi --release --target-dir target --target aarch64-apple-ios-sim
     rm -rf target/AdShieldFFI.xcframework
     xcodebuild -create-xcframework \
       -library target/aarch64-apple-ios/release/libadshield_ffi.a \
@@ -85,6 +86,7 @@ case "$TARGET" in
     echo "==> Packaging NSH app for iOS"
     nsh component add ios || true
     nsh package --target ios
+    python3 scripts/ios-extensions.py verify .nsh/out/AdShield.app
     ;;
 
   android)

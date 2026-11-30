@@ -1,0 +1,5 @@
+{
+  "name": "ClipboardDenied",
+  "id": "com.adshield.tests.clipboard",
+  "capabilities": { "clipboard": false, "host": ["vpn.*"] }
+}

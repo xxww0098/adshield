@@ -4,8 +4,20 @@
 use nsh_base::button;
 use nsh_core::prelude::*;
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 use crate::state::{APP_VERSION, GITHUB_REPO};
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
+use crate::ui::theme::{action_button, badge};
 use crate::{
     i18n::AppLanguage,
     state::{AppAppearance, AppController, ThemeAccent},
@@ -18,8 +30,6 @@ use crate::{
         },
     },
 };
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-use crate::ui::theme::{action_button, badge};
 
 /// Combined Appearance, Accent Seed Picker, and Language selector in one cohesive card.
 pub(super) fn appearance_and_language_card(ctrl: AppController) -> View {
@@ -167,25 +177,21 @@ pub(super) fn appearance_and_language_card(ctrl: AppController) -> View {
                 .child(card_header(ICON_GLOBE, move || {
                     SharedString::from(language.get().resolve().language_card_title())
                 }))
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(AppLanguage::ALL.into_iter().map(move |choice| {
-                            let set_ctrl = lang_ctrl.clone();
-                            pill_choice_button(
-                                move || {
-                                    let resolved = language.get().resolve();
-                                    SharedString::from(choice.chip_label(resolved))
-                                },
-                                format!("Language {}", choice.a11y_key()),
-                                move || language.get() == choice,
-                                accent,
-                                move || set_ctrl.select_language(choice),
-                            )
-                        })),
-                )
+                .child(view().flex_row().flex_wrap().gap_2().children(
+                    AppLanguage::ALL.into_iter().map(move |choice| {
+                        let set_ctrl = lang_ctrl.clone();
+                        pill_choice_button(
+                            move || {
+                                let resolved = language.get().resolve();
+                                SharedString::from(choice.chip_label(resolved))
+                            },
+                            format!("Language {}", choice.a11y_key()),
+                            move || language.get() == choice,
+                            accent,
+                            move || set_ctrl.select_language(choice),
+                        )
+                    }),
+                ))
                 .child(
                     text(move || language.get().resolve().language_hint())
                         .max_w(px(PROSE_MAX_WIDTH))
@@ -197,7 +203,12 @@ pub(super) fn appearance_and_language_card(ctrl: AppController) -> View {
         )
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 pub(super) fn updates_card(ctrl: AppController) -> impl IntoElement {
     let check_ctrl = ctrl.clone();
     let open_ctrl = ctrl.clone();

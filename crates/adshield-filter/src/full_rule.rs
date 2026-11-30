@@ -295,22 +295,82 @@ fn parse_network_or_http_rule(line: &str) -> FullParseResult {
                     rule_types.insert(RuleTypeFlags::POPUP);
                 }
                 "document" | "doc" => {
-                    apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::DOCUMENT, negated);
+                    apply_resource(
+                        &mut resources,
+                        &mut excluded_resources,
+                        ResourceTypeFlags::DOCUMENT,
+                        negated,
+                    );
                     if is_exception {
                         rule_types.insert(RuleTypeFlags::WHITELIST);
                     }
                 }
-                "script" => apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::SCRIPT, negated),
-                "image" => apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::IMAGE, negated),
-                "stylesheet" | "css" => apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::STYLESHEET, negated),
-                "object" => apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::OBJECT, negated),
-                "xmlhttprequest" | "xhr" => apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::XMLHTTPREQUEST, negated),
-                "media" => apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::MEDIA, negated),
-                "font" => apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::FONT, negated),
-                "websocket" => apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::WEBSOCKET, negated),
-                "ping" => apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::PING, negated),
-                "subdocument" | "frame" => apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::SUBDOCUMENT, negated),
-                "other" => apply_resource(&mut resources, &mut excluded_resources, ResourceTypeFlags::OTHER, negated),
+                "script" => apply_resource(
+                    &mut resources,
+                    &mut excluded_resources,
+                    ResourceTypeFlags::SCRIPT,
+                    negated,
+                ),
+                "image" => apply_resource(
+                    &mut resources,
+                    &mut excluded_resources,
+                    ResourceTypeFlags::IMAGE,
+                    negated,
+                ),
+                "stylesheet" | "css" => apply_resource(
+                    &mut resources,
+                    &mut excluded_resources,
+                    ResourceTypeFlags::STYLESHEET,
+                    negated,
+                ),
+                "object" => apply_resource(
+                    &mut resources,
+                    &mut excluded_resources,
+                    ResourceTypeFlags::OBJECT,
+                    negated,
+                ),
+                "xmlhttprequest" | "xhr" => apply_resource(
+                    &mut resources,
+                    &mut excluded_resources,
+                    ResourceTypeFlags::XMLHTTPREQUEST,
+                    negated,
+                ),
+                "media" => apply_resource(
+                    &mut resources,
+                    &mut excluded_resources,
+                    ResourceTypeFlags::MEDIA,
+                    negated,
+                ),
+                "font" => apply_resource(
+                    &mut resources,
+                    &mut excluded_resources,
+                    ResourceTypeFlags::FONT,
+                    negated,
+                ),
+                "websocket" => apply_resource(
+                    &mut resources,
+                    &mut excluded_resources,
+                    ResourceTypeFlags::WEBSOCKET,
+                    negated,
+                ),
+                "ping" => apply_resource(
+                    &mut resources,
+                    &mut excluded_resources,
+                    ResourceTypeFlags::PING,
+                    negated,
+                ),
+                "subdocument" | "frame" => apply_resource(
+                    &mut resources,
+                    &mut excluded_resources,
+                    ResourceTypeFlags::SUBDOCUMENT,
+                    negated,
+                ),
+                "other" => apply_resource(
+                    &mut resources,
+                    &mut excluded_resources,
+                    ResourceTypeFlags::OTHER,
+                    negated,
+                ),
                 "popup" => rule_types.insert(RuleTypeFlags::POPUP),
                 "genericblock" => rule_types.insert(RuleTypeFlags::GENERIC_BLOCK),
                 "generichide" | "ghide" => rule_types.insert(RuleTypeFlags::GENERIC_HIDE),
@@ -328,20 +388,80 @@ fn parse_network_or_http_rule(line: &str) -> FullParseResult {
                         });
                     }
                 }
-                "csp" => push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::CSP, value_opt),
-                "cookie" => push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::COOKIE, value_opt),
+                "csp" => push_valued_type(
+                    &mut rule_types,
+                    &mut modifier_params,
+                    RuleTypeFlags::CSP,
+                    value_opt,
+                ),
+                "cookie" => push_valued_type(
+                    &mut rule_types,
+                    &mut modifier_params,
+                    RuleTypeFlags::COOKIE,
+                    value_opt,
+                ),
                 "redirect" | "redirect-rule" => {
-                    push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::REDIRECT, value_opt);
+                    push_valued_type(
+                        &mut rule_types,
+                        &mut modifier_params,
+                        RuleTypeFlags::REDIRECT,
+                        value_opt,
+                    );
                 }
-                "removeparam" => push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::REMOVE_PARAM, value_opt),
-                "replace" => push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::REPLACE, value_opt),
-                "removeheader" => push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::REMOVE_HEADER, value_opt),
-                "hls" => push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::HLS, value_opt),
-                "jsonprune" => push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::JSON_PRUNE, value_opt),
-                "permissions" => push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::PERMISSIONS, value_opt),
-                "referrerpolicy" => push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::REFERRER_POLICY, value_opt),
-                "xmlprune" => push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::XML_PRUNE, value_opt),
-                "urltransform" => push_valued_type(&mut rule_types, &mut modifier_params, RuleTypeFlags::URL_TRANSFORM, value_opt),
+                "removeparam" => push_valued_type(
+                    &mut rule_types,
+                    &mut modifier_params,
+                    RuleTypeFlags::REMOVE_PARAM,
+                    value_opt,
+                ),
+                "replace" => push_valued_type(
+                    &mut rule_types,
+                    &mut modifier_params,
+                    RuleTypeFlags::REPLACE,
+                    value_opt,
+                ),
+                "removeheader" => push_valued_type(
+                    &mut rule_types,
+                    &mut modifier_params,
+                    RuleTypeFlags::REMOVE_HEADER,
+                    value_opt,
+                ),
+                "hls" => push_valued_type(
+                    &mut rule_types,
+                    &mut modifier_params,
+                    RuleTypeFlags::HLS,
+                    value_opt,
+                ),
+                "jsonprune" => push_valued_type(
+                    &mut rule_types,
+                    &mut modifier_params,
+                    RuleTypeFlags::JSON_PRUNE,
+                    value_opt,
+                ),
+                "permissions" => push_valued_type(
+                    &mut rule_types,
+                    &mut modifier_params,
+                    RuleTypeFlags::PERMISSIONS,
+                    value_opt,
+                ),
+                "referrerpolicy" => push_valued_type(
+                    &mut rule_types,
+                    &mut modifier_params,
+                    RuleTypeFlags::REFERRER_POLICY,
+                    value_opt,
+                ),
+                "xmlprune" => push_valued_type(
+                    &mut rule_types,
+                    &mut modifier_params,
+                    RuleTypeFlags::XML_PRUNE,
+                    value_opt,
+                ),
+                "urltransform" => push_valued_type(
+                    &mut rule_types,
+                    &mut modifier_params,
+                    RuleTypeFlags::URL_TRANSFORM,
+                    value_opt,
+                ),
                 "domain" | "from" => {
                     if let Some(v) = value_opt {
                         for item in v.split('|') {

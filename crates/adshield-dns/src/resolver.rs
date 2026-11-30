@@ -832,8 +832,9 @@ impl DnsResolver {
                         .read()
                         .as_ref()
                         .map(|nr| nr.evaluate(ip, 0, None));
-                    if let Some(adshield_filter::NetworkDecision::Blocked { raw, list_id, .. }) =
-                        net_verdict
+                    if let Some(adshield_filter::NetworkDecision::Blocked {
+                        raw, list_id, ..
+                    }) = net_verdict
                     {
                         return Err(HostResolveError::Blocked {
                             domain: domain_key,
@@ -1075,10 +1076,7 @@ impl DnsResolver {
         }
 
         // 1b. Optional IPv6 (`AAAA`) blocking: return empty NOERROR NODATA immediately.
-        if cfg.protection_enabled
-            && cfg.block_ipv6
-            && question.record_type == DnsRecordType::Aaaa
-        {
+        if cfg.protection_enabled && cfg.block_ipv6 && question.record_type == DnsRecordType::Aaaa {
             let wire = synthesize_dnsrewrite_response(
                 query_wire,
                 &DnsRewriteAction::Rcode(0),
@@ -1165,7 +1163,8 @@ impl DnsResolver {
         // 2. TTL-aware local DNS cache lookup (supporting optimistic stale-while-revalidate).
         if cfg.cache_enabled {
             let lookup = if cfg.optimistic_cache {
-                self.cache.get_optimistic(&question.name, question.record_type)
+                self.cache
+                    .get_optimistic(&question.name, question.record_type)
             } else {
                 match self.cache.get(&question.name, question.record_type) {
                     Some(bytes) => CacheLookup::Fresh(bytes),
@@ -1303,11 +1302,9 @@ impl DnsResolver {
         rewrite_transaction_id(&mut upstream_response, parsed.header.id)?;
 
         // 4. Inspect & optionally rewrite SVCB/HTTPS records (extracting real ECHConfigList).
-        if let Ok(svcb) = rewrite_svcb_https_response(
-            &upstream_response,
-            cfg.strip_ech_param,
-            cfg.strip_h3_alpn,
-        ) {
+        if let Ok(svcb) =
+            rewrite_svcb_https_response(&upstream_response, cfg.strip_ech_param, cfg.strip_h3_alpn)
+        {
             if let Some(ech_bytes) = svcb.extracted_ech_config {
                 let ech_ttl = parse_message(&upstream_response)
                     .ok()
@@ -1373,7 +1370,9 @@ impl DnsResolver {
                     upstream_response.clone(),
                     ttl,
                 );
-            } else if cfg.negative_cache_enabled && (rcode == 3 || (rcode == 0 && resp_msg.header.ancount == 0)) {
+            } else if cfg.negative_cache_enabled
+                && (rcode == 3 || (rcode == 0 && resp_msg.header.ancount == 0))
+            {
                 let neg_ttl = resp_msg.negative_ttl.unwrap_or(60);
                 self.cache.insert_negative(
                     &question.name,
@@ -1404,7 +1403,11 @@ impl DnsResolver {
         })
     }
 
-    fn match_dns_rewrite(&self, domain: &str, record_type: DnsRecordType) -> Option<DnsRewriteRule> {
+    fn match_dns_rewrite(
+        &self,
+        domain: &str,
+        record_type: DnsRecordType,
+    ) -> Option<DnsRewriteRule> {
         let guard = self.dns_rewrites.read();
         for rule in guard.iter() {
             if let Some(req_type) = rule.record_type

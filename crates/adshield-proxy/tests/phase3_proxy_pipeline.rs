@@ -7,13 +7,9 @@ use std::{
     time::Duration,
 };
 
-use adshield_dns::{
-    BlockMode, DnsResolver, ResolverConfig, build_query_packet, parse_message,
-};
+use adshield_dns::{BlockMode, DnsResolver, ResolverConfig, build_query_packet, parse_message};
 use adshield_filter::{DnsRecordType, FilterEngineBuilder};
-use adshield_proto::{
-    AntiDpiConfig, AntiDpiSplitStrategy, ServiceConfig, UpstreamProxy,
-};
+use adshield_proto::{AntiDpiConfig, AntiDpiSplitStrategy, ServiceConfig, UpstreamProxy};
 use adshield_proxy::{
     ContentEncodingKind, DesktopProxyServer, HostNetworkContext, HttpRuleIndex, LocalParentalStore,
     VIRTUAL_LOCAL_API_HOST, apply_hls_rules, apply_jsonprune_rules, apply_replace_rules,
@@ -138,10 +134,9 @@ async fn tier3_plain_http_keep_alive_filters_multiple_requests_on_one_connection
 
     // Send 3 sequential HTTP/1.1 Keep-Alive requests over a SINGLE client TCP connection!
     let client_tcp = TcpStream::connect(proxy.local_addr()).await.unwrap();
-    let (mut sender, conn) =
-        hyper::client::conn::http1::handshake(TokioIo::new(client_tcp))
-            .await
-            .unwrap();
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(client_tcp))
+        .await
+        .unwrap();
     tokio::spawn(async move {
         let _ = conn.await;
     });
@@ -150,7 +145,10 @@ async fn tier3_plain_http_keep_alive_filters_multiple_requests_on_one_connection
     let r1 = sender
         .send_request(
             Request::builder()
-                .uri(format!("http://127.0.0.1:{}/ads/pixel.js", origin_addr.port()))
+                .uri(format!(
+                    "http://127.0.0.1:{}/ads/pixel.js",
+                    origin_addr.port()
+                ))
                 .header(header::HOST, format!("127.0.0.1:{}", origin_addr.port()))
                 .body(Full::new(Bytes::new()))
                 .unwrap(),
@@ -183,7 +181,8 @@ async fn tier3_plain_http_keep_alive_filters_multiple_requests_on_one_connection
         r2.headers().get("x-track-resp").is_none(),
         "$removeheader must strip response header"
     );
-    let b2 = String::from_utf8(r2.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    let b2 =
+        String::from_utf8(r2.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
     assert!(b2.contains("/article?id=7|dnt=1|xcd=false"), "got: {b2}");
     assert!(
         b2.contains(r#"<style data-adshield="1" nonce="TESTNONCE123">.ad-slot{display:none!important}</style>"#),
@@ -193,9 +192,15 @@ async fn tier3_plain_http_keep_alive_filters_multiple_requests_on_one_connection
         b2.contains(r#"<script data-adshield="1" nonce="TESTNONCE123">"#),
         "must inject scriptlets + stealth + ExtendedCss with CSP nonce: {b2}"
     );
-    assert!(b2.contains("RTCPeerConnection"), "stealth WebRTC shim missing");
+    assert!(
+        b2.contains("RTCPeerConnection"),
+        "stealth WebRTC shim missing"
+    );
     assert!(b2.contains("adsEnabled"), "set-constant scriptlet missing");
-    assert!(b2.contains("Sponsored"), "on-demand ExtendedCss runtime missing");
+    assert!(
+        b2.contains("Sponsored"),
+        "on-demand ExtendedCss runtime missing"
+    );
 
     // Request 3 on the SAME Keep-Alive connection hits the SAME reused upstream TCP connection!
     let r3 = sender
@@ -230,13 +235,12 @@ async fn layer2_https_mitm_supports_h2_doh_intercept_and_virtual_local_api_token
         .mint_leaf("origin-h2.example.test", &["127.0.0.1".to_owned()], 30)
         .unwrap();
 
-    let mut origin_tls_cfg = ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_cert_resolver(Arc::new(TestCertResolver(origin_leaf.certified_key)));
+    let mut origin_tls_cfg =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(TestCertResolver(origin_leaf.certified_key)));
     origin_tls_cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     let origin_acceptor = TlsAcceptor::from(Arc::new(origin_tls_cfg));
 
@@ -328,14 +332,20 @@ origin-h2.example.test$$script.ad-inline
     // A) CONNECT to loopback origin port with SNI `origin-h2.example.test` over HTTP/2!
     let mut tcp = TcpStream::connect(proxy.local_addr()).await.unwrap();
     tcp.write_all(
-        format!("CONNECT 127.0.0.1:{origin_port} HTTP/1.1\r\nHost: 127.0.0.1:{origin_port}\r\n\r\n")
-            .as_bytes(),
+        format!(
+            "CONNECT 127.0.0.1:{origin_port} HTTP/1.1\r\nHost: 127.0.0.1:{origin_port}\r\n\r\n"
+        )
+        .as_bytes(),
     )
     .await
     .unwrap();
     let mut hdr_buf = vec![0u8; 256];
     let n = tcp.read(&mut hdr_buf).await.unwrap();
-    assert!(std::str::from_utf8(&hdr_buf[..n]).unwrap().contains("200 Connection Established"));
+    assert!(
+        std::str::from_utf8(&hdr_buf[..n])
+            .unwrap()
+            .contains("200 Connection Established")
+    );
 
     let tls = client_connector
         .connect(
@@ -389,10 +399,19 @@ origin-h2.example.test$$script.ad-inline
         .await
         .unwrap();
     let html = String::from_utf8(
-        resp_html.into_body().collect().await.unwrap().to_bytes().to_vec(),
+        resp_html
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
     )
     .unwrap();
-    assert!(!html.contains("ad-inline"), "lol_html must strip matched element: {html}");
+    assert!(
+        !html.contains("ad-inline"),
+        "lol_html must strip matched element: {html}"
+    );
     assert!(html.contains("<main>clean</main>"));
 
     // A3: In-process RFC 8484 DoH interception (POST + GET) answers blocked domain with 0.0.0.0!
@@ -420,7 +439,9 @@ origin-h2.example.test$$script.ad-inline
         .send_request(
             Request::builder()
                 .method("GET")
-                .uri(format!("https://origin-h2.example.test/dns-query?dns={b64}"))
+                .uri(format!(
+                    "https://origin-h2.example.test/dns-query?dns={b64}"
+                ))
                 .header(header::ACCEPT, "application/dns-message")
                 .body(Full::new(Bytes::new()))
                 .unwrap(),
@@ -457,10 +478,9 @@ origin-h2.example.test$$script.ad-inline
         )
         .await
         .unwrap();
-    let (mut api_sender, api_conn) =
-        hyper::client::conn::http1::handshake(TokioIo::new(api_tls))
-            .await
-            .unwrap();
+    let (mut api_sender, api_conn) = hyper::client::conn::http1::handshake(TokioIo::new(api_tls))
+        .await
+        .unwrap();
     tokio::spawn(async move {
         let _ = api_conn.await;
     });
@@ -492,7 +512,8 @@ origin-h2.example.test$$script.ad-inline
                 .uri("/api/v1/bypass")
                 .header(header::HOST, VIRTUAL_LOCAL_API_HOST)
                 .body(Full::new(Bytes::from(
-                    serde_json::json!({"token": tok, "url": "https://other.example.test/"}).to_string(),
+                    serde_json::json!({"token": tok, "url": "https://other.example.test/"})
+                        .to_string(),
                 )))
                 .unwrap(),
         )
@@ -528,7 +549,11 @@ origin-h2.example.test$$script.ad-inline
         )
         .await
         .unwrap();
-    assert_eq!(replay.status(), StatusCode::FORBIDDEN, "replayed token MUST be rejected");
+    assert_eq!(
+        replay.status(),
+        StatusCode::FORBIDDEN,
+        "replayed token MUST be rejected"
+    );
 
     proxy.stop().await;
     origin_task.abort();
@@ -578,13 +603,17 @@ async fn proxy_peel_chaining_fails_closed_when_upstream_unavailable_and_supports
 
     // 2. Allowed domain via HTTP CONNECT when chained upstream is down fails closed with 502!
     let mut c = TcpStream::connect(proxy.local_addr()).await.unwrap();
-    c.write_all(b"CONNECT allowed.example.test:443 HTTP/1.1\r\nHost: allowed.example.test:443\r\n\r\n")
-        .await
-        .unwrap();
+    c.write_all(
+        b"CONNECT allowed.example.test:443 HTTP/1.1\r\nHost: allowed.example.test:443\r\n\r\n",
+    )
+    .await
+    .unwrap();
     let mut resp = vec![0u8; 128];
     let n = c.read(&mut resp).await.unwrap();
     assert!(
-        std::str::from_utf8(&resp[..n]).unwrap().contains("502 Bad Gateway"),
+        std::str::from_utf8(&resp[..n])
+            .unwrap()
+            .contains("502 Bad Gateway"),
         "unreachable chained upstream must fail closed"
     );
 
@@ -610,9 +639,20 @@ fn antidpi_content_transforms_parental_argon2_scriptlet_escape_and_ne_rules_work
     ch_body.extend_from_slice(&(exts.len() as u16).to_be_bytes());
     ch_body.extend_from_slice(&exts);
 
-    let mut hs = vec![0x01, 0, (ch_body.len() >> 8) as u8, (ch_body.len() & 0xFF) as u8];
+    let mut hs = vec![
+        0x01,
+        0,
+        (ch_body.len() >> 8) as u8,
+        (ch_body.len() & 0xFF) as u8,
+    ];
     hs.extend_from_slice(&ch_body);
-    let mut tls_rec = vec![0x16, 0x03, 0x01, (hs.len() >> 8) as u8, (hs.len() & 0xFF) as u8];
+    let mut tls_rec = vec![
+        0x16,
+        0x03,
+        0x01,
+        (hs.len() >> 8) as u8,
+        (hs.len() & 0xFF) as u8,
+    ];
     tls_rec.extend_from_slice(&hs);
 
     for strat in [
@@ -634,7 +674,10 @@ fn antidpi_content_transforms_parental_argon2_scriptlet_escape_and_ne_rules_work
         let mut recombined = Vec::new();
         recombined.extend_from_slice(&r1[5..]);
         recombined.extend_from_slice(&r2[5..]);
-        assert_eq!(recombined, hs, "strategy {strat:?} must preserve exact ClientHello bytes");
+        assert_eq!(
+            recombined, hs,
+            "strategy {strat:?} must preserve exact ClientHello bytes"
+        );
     }
 
     // 2. Content transforms: `$replace`, `$jsonprune`, `$xmlprune`, `$hls`, brotli & zstd round-trip.
@@ -675,7 +718,10 @@ fn antidpi_content_transforms_parental_argon2_scriptlet_escape_and_ne_rules_work
         .hash_password(b"local-secret-pin", &salt)
         .unwrap()
         .to_string();
-    assert!(LocalParentalStore::verify_password(&hash, "local-secret-pin"));
+    assert!(LocalParentalStore::verify_password(
+        &hash,
+        "local-secret-pin"
+    ));
     assert!(!LocalParentalStore::verify_password(&hash, "wrong-pin"));
 
     // 5. Dynamic NE A/B/C ruleset calculation
@@ -693,12 +739,14 @@ fn antidpi_content_transforms_parental_argon2_scriptlet_escape_and_ne_rules_work
             detected_system_proxies: vec![SocketAddr::from(([127, 0, 0, 1], 7890))],
         },
     );
-    assert!(ne.included.iter().any(|r| r.label == "group-b-system-dns" && r.port == Some(53)));
     assert!(
         ne.included
             .iter()
-            .any(|r| r.label == "group-b-local-proxy" && r.port == Some(7890) && r.applies_to_loopback)
+            .any(|r| r.label == "group-b-system-dns" && r.port == Some(53))
     );
+    assert!(ne.included.iter().any(|r| r.label == "group-b-local-proxy"
+        && r.port == Some(7890)
+        && r.applies_to_loopback));
     assert!(ne.excluded.iter().any(|r| r.label == "group-c-active-lan"));
     assert!(ne.excluded.iter().any(|r| r.port == Some(22)));
 

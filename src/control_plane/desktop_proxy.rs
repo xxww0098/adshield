@@ -1,10 +1,10 @@
 //! Tier 3 zero-privilege desktop control-plane backend (System Proxy + Local UDP/TCP DNS).
 
-use std::{cell::RefCell, rc::Rc};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use std::net::SocketAddr;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc};
 
 #[cfg(not(target_arch = "wasm32"))]
 use adshield_dns::DnsResolver;
@@ -17,10 +17,10 @@ use adshield_proxy::{DesktopProxyServer, HttpRuleIndex};
 use adshield_tls::TlsMitmEngine;
 
 use crate::control_plane::ControlPlaneBackend;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::control_plane::{LocalDnsSlot, LocalDnsToggleAction};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::control_plane::ProxySyncFuture;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::control_plane::{LocalDnsSlot, LocalDnsToggleAction};
 
 struct DesktopProxyInner {
     status: RuntimeStatus,
@@ -30,6 +30,8 @@ struct DesktopProxyInner {
     root_ca_der: Option<Vec<u8>>,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     system_proxy_seq: u64,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    proxy_sync_lock: Rc<tokio::sync::Mutex<()>>,
 }
 
 impl std::fmt::Debug for DesktopProxyInner {
@@ -73,6 +75,8 @@ impl DesktopProxyBackend {
                 root_ca_der: None,
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 system_proxy_seq: 0,
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                proxy_sync_lock: Rc::default(),
             })),
             #[cfg(not(target_arch = "wasm32"))]
             local_dns: LocalDnsSlot::new(),
@@ -100,7 +104,7 @@ impl ControlPlaneBackend for DesktopProxyBackend {
 
     fn apply_config(&mut self, cfg: &ServiceConfig) -> Result<RuntimeStatus, ControlError> {
         let mut inner = self.inner.borrow_mut();
-        inner.status.running = cfg.protection_enabled;
+        inner.status.running &= cfg.protection_enabled;
         inner.status.https_mitm_active = cfg.protection_enabled && cfg.https.enabled;
         inner.status.last_error = None;
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -131,8 +135,8 @@ impl ControlPlaneBackend for DesktopProxyBackend {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             inner.system_proxy_seq = inner.system_proxy_seq.wrapping_add(1);
-            let _ = inner.http_proxy_server.take();
             crate::system_proxy::restore_system_proxy();
+            inner.http_proxy_server.take();
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.local_dns.stop();
@@ -168,6 +172,34 @@ impl ControlPlaneBackend for DesktopProxyBackend {
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    fn observe_proxy_ownership(&self) -> Option<crate::control_plane::ProxyOwnershipFuture> {
+        let inner = self.inner.borrow();
+        let port = inner.http_proxy_server.as_ref()?.local_addr().port();
+        let seq = inner.system_proxy_seq;
+        let lock = Rc::clone(&inner.proxy_sync_lock);
+        let state = Rc::clone(&self.inner);
+        Some(Box::pin(async move {
+            let _sync = lock.lock().await;
+            if state.borrow().system_proxy_seq != seq {
+                return None;
+            }
+            let owned = if crate::system_proxy::is_headless_fake() {
+                crate::system_proxy::owns_system_proxy(port)
+            } else {
+                tokio::task::spawn_blocking(move || crate::system_proxy::owns_system_proxy(port))
+                    .await
+                    .unwrap_or(false)
+            };
+            let mut inner = state.borrow_mut();
+            if inner.system_proxy_seq != seq {
+                return None;
+            }
+            inner.status.running = owned;
+            Some(owned)
+        }))
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     fn prepare_proxy_sync(
         &mut self,
         enable: bool,
@@ -179,6 +211,8 @@ impl ControlPlaneBackend for DesktopProxyBackend {
         let mut inner = self.inner.borrow_mut();
         let seq = inner.system_proxy_seq.wrapping_add(1);
         inner.system_proxy_seq = seq;
+        let sync_lock = Rc::clone(&inner.proxy_sync_lock);
+        let state_handle = Rc::clone(&self.inner);
 
         if !enable {
             let server = inner.http_proxy_server.take();
@@ -188,15 +222,18 @@ impl ControlPlaneBackend for DesktopProxyBackend {
             inner.status.chained_upstream_proxy = None;
             inner.status.last_error = None;
             return Some(Box::pin(async move {
+                let _sync = sync_lock.lock().await;
+                if state_handle.borrow().system_proxy_seq == seq {
+                    if crate::system_proxy::is_headless_fake() {
+                        crate::system_proxy::restore_system_proxy();
+                    } else {
+                        let _ =
+                            tokio::task::spawn_blocking(crate::system_proxy::restore_system_proxy)
+                                .await;
+                    }
+                }
                 if let Some(srv) = server {
                     srv.stop().await;
-                }
-                if crate::system_proxy::is_headless_fake() {
-                    crate::system_proxy::restore_system_proxy();
-                } else {
-                    let _ =
-                        tokio::task::spawn_blocking(crate::system_proxy::restore_system_proxy)
-                            .await;
                 }
                 None
             }));
@@ -210,49 +247,60 @@ impl ControlPlaneBackend for DesktopProxyBackend {
         } else {
             None
         };
-        let existing_info = inner.http_proxy_server.as_ref().map(|existing| {
-            existing.set_config(cfg.clone());
-            existing.set_rules(Arc::clone(&http_rules));
-            existing.filter_pipeline().set_root_ca_der(cached_ca_der.clone());
-            let addr = existing.local_addr();
-            (addr.port(), addr.to_string())
-        });
-        let state_handle = Rc::clone(&self.inner);
-
         Some(Box::pin(async move {
+            let _sync = sync_lock.lock().await;
+            if state_handle.borrow().system_proxy_seq != seq {
+                return None;
+            }
+            let existing_info = state_handle
+                .borrow()
+                .http_proxy_server
+                .as_ref()
+                .map(|existing| {
+                    existing.set_config(cfg.clone());
+                    existing.set_rules(Arc::clone(&http_rules));
+                    existing
+                        .filter_pipeline()
+                        .set_root_ca_der(cached_ca_der.clone());
+                    let addr = existing.local_addr();
+                    (addr.port(), addr.to_string())
+                });
             let (port, addr_str, newly_started) = if let Some((port, addr_str)) = existing_info {
                 (port, addr_str, None)
             } else {
                 let start_res = if crate::system_proxy::is_headless_fake() {
-                    DesktopProxyServer::start(
+                    DesktopProxyServer::bind(
                         SocketAddr::from(([127, 0, 0, 1], 0)),
                         Arc::clone(&resolver),
                         Arc::clone(&tls_engine),
                         cfg,
                         http_rules,
                         None,
+                        false,
                     )
                     .await
                 } else {
-                    match DesktopProxyServer::start(
+                    match DesktopProxyServer::bind(
                         SocketAddr::from(([127, 0, 0, 1], DEFAULT_SYSTEM_PROXY_PORT)),
                         Arc::clone(&resolver),
                         Arc::clone(&tls_engine),
                         cfg.clone(),
                         Arc::clone(&http_rules),
                         None,
+                        false,
                     )
                     .await
                     {
                         Ok(srv) => Ok(srv),
                         Err(_) => {
-                            DesktopProxyServer::start(
+                            DesktopProxyServer::bind(
                                 SocketAddr::from(([127, 0, 0, 1], 0)),
                                 Arc::clone(&resolver),
                                 Arc::clone(&tls_engine),
                                 cfg,
                                 http_rules,
                                 None,
+                                false,
                             )
                             .await
                         }
@@ -260,9 +308,9 @@ impl ControlPlaneBackend for DesktopProxyBackend {
                 };
 
                 match start_res {
-                    Ok(srv) => {
+                    Ok((srv, ready)) => {
                         let a = srv.local_addr();
-                        (a.port(), a.to_string(), Some(srv))
+                        (a.port(), a.to_string(), Some((srv, ready)))
                     }
                     Err(err) => {
                         tracing::error!(error = %err, "Failed to bind desktop HTTP/SOCKS filter proxy");
@@ -278,13 +326,13 @@ impl ControlPlaneBackend for DesktopProxyBackend {
             };
 
             if state_handle.borrow().system_proxy_seq != seq {
-                if let Some(srv) = newly_started {
+                if let Some((srv, _)) = newly_started {
                     srv.stop().await;
                 }
                 return None;
             }
 
-            if let Some(srv) = newly_started {
+            let ready = newly_started.map(|(srv, ready)| {
                 let mut inner = state_handle.borrow_mut();
                 let effective_ca = if srv.tls_engine().is_mitm_ready() {
                     inner.root_ca_der.clone().or(cached_ca_der)
@@ -293,7 +341,8 @@ impl ControlPlaneBackend for DesktopProxyBackend {
                 };
                 srv.filter_pipeline().set_root_ca_der(effective_ca);
                 inner.http_proxy_server = Some(srv);
-            }
+                ready
+            });
 
             let setter = state_handle
                 .borrow()
@@ -320,7 +369,7 @@ impl ControlPlaneBackend for DesktopProxyBackend {
             };
 
             if state_handle.borrow().system_proxy_seq != seq {
-                if activation_res.is_ok() {
+                if activation_res.is_ok_and(|activation| activation.os_configured) {
                     if crate::system_proxy::is_headless_fake() {
                         crate::system_proxy::restore_system_proxy();
                     } else {
@@ -329,12 +378,18 @@ impl ControlPlaneBackend for DesktopProxyBackend {
                                 .await;
                     }
                 }
+                if ready.is_some() {
+                    state_handle.borrow_mut().http_proxy_server.take();
+                }
                 return None;
             }
 
             let mut inner = state_handle.borrow_mut();
             match activation_res {
                 Ok(activation) => {
+                    if let Some(ready) = ready {
+                        let _ = ready.send(());
+                    }
                     tracing::debug!(
                         os_configured = activation.os_configured,
                         has_chained_upstream = activation.chained_upstream.is_some(),
@@ -352,7 +407,8 @@ impl ControlPlaneBackend for DesktopProxyBackend {
                 Err(err) => {
                     tracing::warn!(error = %err, "Failed to activate desktop OS system proxy");
                     inner.status.running = false;
-                    inner.status.local_proxy_addr = Some(addr_str.clone());
+                    inner.http_proxy_server.take();
+                    inner.status.local_proxy_addr = None;
                     inner.status.chained_upstream_proxy = None;
                     inner.status.last_error = Some(err.clone());
                     Some(Err((addr_str, err)))
@@ -389,7 +445,10 @@ mod tests {
             .await
             .expect("write GET /cert.cer");
         let mut resp = Vec::new();
-        stream.read_to_end(&mut resp).await.expect("read /cert.cer response");
+        stream
+            .read_to_end(&mut resp)
+            .await
+            .expect("read /cert.cer response");
         resp
     }
 
@@ -454,7 +513,10 @@ mod tests {
                 .position(|w| w == b"\r\n\r\n")
                 .expect("HTTP response header separator");
             let head = String::from_utf8_lossy(&resp_after[..sep]);
-            assert!(head.starts_with("HTTP/1.1 200"), "unexpected status: {head}");
+            assert!(
+                head.starts_with("HTTP/1.1 200"),
+                "unexpected status: {head}"
+            );
             assert_eq!(&resp_after[sep + 4..], der.as_slice());
 
             // Disabling Layer 2 clears both the intermediate CA and proxy DER immediately back to 404.

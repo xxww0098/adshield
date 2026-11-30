@@ -284,8 +284,9 @@ impl DnsStamp {
                 provider_name,
                 ..
             } => {
-                let sock = adshield_proto::parse_socket_with_default_port(addr, 443)
-                    .ok_or(StampError::UnsupportedConversion("DNSCrypt stamp missing IP"))?;
+                let sock = adshield_proto::parse_socket_with_default_port(addr, 443).ok_or(
+                    StampError::UnsupportedConversion("DNSCrypt stamp missing IP"),
+                )?;
                 Ok(UpstreamProtocol::Dnscrypt {
                     addr: sock,
                     provider_name: provider_name.clone(),
@@ -472,13 +473,9 @@ fn parse_stamp_addr(addr: &str) -> Result<(Option<IpAddr>, Option<u16>), StampEr
         return Ok((None, None));
     }
     if let Some(port_str) = trimmed.strip_prefix(':') {
-        let port = port_str
-            .parse::<u16>()
-            .ok()
-            .filter(|&p| p != 0)
-            .ok_or(StampError::UnsupportedConversion(
-                "invalid port in stamp address",
-            ))?;
+        let port = port_str.parse::<u16>().ok().filter(|&p| p != 0).ok_or(
+            StampError::UnsupportedConversion("invalid port in stamp address"),
+        )?;
         return Ok((None, Some(port)));
     }
     if let Ok(sock) = trimmed.parse::<SocketAddr>() {
@@ -504,34 +501,34 @@ fn split_hostname_and_optional_port(raw: &str) -> Result<(String, Option<u16>), 
         return Ok((String::new(), None));
     }
     if let Some(rest) = trimmed.strip_prefix('[') {
-        let (ip, after) = rest.split_once(']').ok_or(StampError::UnsupportedConversion(
-            "unclosed IPv6 bracket in stamp hostname",
-        ))?;
+        let (ip, after) = rest
+            .split_once(']')
+            .ok_or(StampError::UnsupportedConversion(
+                "unclosed IPv6 bracket in stamp hostname",
+            ))?;
         if after.is_empty() {
             return Ok((ip.to_ascii_lowercase(), None));
         }
-        let port_str = after.strip_prefix(':').ok_or(StampError::UnsupportedConversion(
-            "invalid IPv6 authority in stamp hostname",
-        ))?;
-        let port = port_str
-            .parse::<u16>()
-            .ok()
-            .filter(|&p| p != 0)
+        let port_str = after
+            .strip_prefix(':')
             .ok_or(StampError::UnsupportedConversion(
-                "invalid port in stamp hostname",
+                "invalid IPv6 authority in stamp hostname",
             ))?;
+        let port = port_str.parse::<u16>().ok().filter(|&p| p != 0).ok_or(
+            StampError::UnsupportedConversion("invalid port in stamp hostname"),
+        )?;
         return Ok((ip.to_ascii_lowercase(), Some(port)));
     }
     if let Some((host, p)) = trimmed.rsplit_once(':')
         && !host.contains(':')
     {
-        let port = p
-            .parse::<u16>()
-            .ok()
-            .filter(|&p| p != 0)
-            .ok_or(StampError::UnsupportedConversion(
-                "invalid port in stamp hostname",
-            ))?;
+        let port =
+            p.parse::<u16>()
+                .ok()
+                .filter(|&p| p != 0)
+                .ok_or(StampError::UnsupportedConversion(
+                    "invalid port in stamp hostname",
+                ))?;
         if host.is_empty() {
             return Err(StampError::UnsupportedConversion(
                 "missing hostname before port in stamp",
@@ -625,15 +622,69 @@ fn read_der_tlv_header(buf: &[u8], offset: usize) -> Option<(u8, usize, usize)> 
 /// regardless of optional crypto feature flags).
 pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
-        0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4,
-        0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe,
-        0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f,
-        0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da, 0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7,
-        0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc,
-        0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
-        0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070, 0x19a4_c116,
-        0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
-        0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7,
+        0x428a_2f98,
+        0x7137_4491,
+        0xb5c0_fbcf,
+        0xe9b5_dba5,
+        0x3956_c25b,
+        0x59f1_11f1,
+        0x923f_82a4,
+        0xab1c_5ed5,
+        0xd807_aa98,
+        0x1283_5b01,
+        0x2431_85be,
+        0x550c_7dc3,
+        0x72be_5d74,
+        0x80de_b1fe,
+        0x9bdc_06a7,
+        0xc19b_f174,
+        0xe49b_69c1,
+        0xefbe_4786,
+        0x0fc1_9dc6,
+        0x240c_a1cc,
+        0x2de9_2c6f,
+        0x4a74_84aa,
+        0x5cb0_a9dc,
+        0x76f9_88da,
+        0x983e_5152,
+        0xa831_c66d,
+        0xb003_27c8,
+        0xbf59_7fc7,
+        0xc6e0_0bf3,
+        0xd5a7_9147,
+        0x06ca_6351,
+        0x1429_2967,
+        0x27b7_0a85,
+        0x2e1b_2138,
+        0x4d2c_6dfc,
+        0x5338_0d13,
+        0x650a_7354,
+        0x766a_0abb,
+        0x81c2_c92e,
+        0x9272_2c85,
+        0xa2bf_e8a1,
+        0xa81a_664b,
+        0xc24b_8b70,
+        0xc76c_51a3,
+        0xd192_e819,
+        0xd699_0624,
+        0xf40e_3585,
+        0x106a_a070,
+        0x19a4_c116,
+        0x1e37_6c08,
+        0x2748_774c,
+        0x34b0_bcb5,
+        0x391c_0cb3,
+        0x4ed8_aa4a,
+        0x5b9c_ca4f,
+        0x682e_6ff3,
+        0x748f_82ee,
+        0x78a5_636f,
+        0x84c8_7814,
+        0x8cc7_0208,
+        0x90be_fffa,
+        0xa450_6ceb,
+        0xbef9_a3f7,
         0xc671_78f2,
     ];
 
@@ -815,8 +866,7 @@ pub(crate) mod tests {
     #[test]
     fn decodes_official_doh_dot_doq_and_dnscrypt_stamps() {
         // Cloudflare DoH: 1.1.1.1, cloudflare-dns.com, /dns-query
-        let cf_doh =
-            "sdns://AgcAAAAAAAAABzEuMS4xLjEAEmNsb3VkZmxhcmUtZG5zLmNvbQovZG5zLXF1ZXJ5";
+        let cf_doh = "sdns://AgcAAAAAAAAABzEuMS4xLjEAEmNsb3VkZmxhcmUtZG5zLmNvbQovZG5zLXF1ZXJ5";
         match DnsStamp::parse(cf_doh).expect("parse cloudflare doh") {
             DnsStamp::Doh {
                 props,
@@ -912,7 +962,11 @@ pub(crate) mod tests {
         }
         if !bootstrap_ips.is_empty() {
             for (idx, ip) in bootstrap_ips.iter().enumerate() {
-                let flag = if idx + 1 < bootstrap_ips.len() { 0x80 } else { 0x00 };
+                let flag = if idx + 1 < bootstrap_ips.len() {
+                    0x80
+                } else {
+                    0x00
+                };
                 raw.push(flag | (ip.len() as u8));
                 raw.extend_from_slice(ip.as_bytes());
             }
@@ -922,14 +976,8 @@ pub(crate) mod tests {
 
     #[test]
     fn hostname_only_stamps_do_not_hijack_to_fallback_ip() {
-        let doh_stamp = build_encrypted_stamp(
-            0x02,
-            "",
-            &[],
-            "dns.nextdns.io",
-            Some("/abc123"),
-            &[],
-        );
+        let doh_stamp =
+            build_encrypted_stamp(0x02, "", &[], "dns.nextdns.io", Some("/abc123"), &[]);
         let parsed = DnsStamp::parse(&doh_stamp).expect("parse hostname-only DoH stamp");
 
         // Empty fallback_ips must succeed with dynamic hostname resolution (`bootstrap_ip: None`).
@@ -1028,14 +1076,8 @@ pub(crate) mod tests {
         ));
 
         // DoQ port-only `:784` in `addr` (hostname-only with non-default port per DNSCrypt stamp spec)
-        let doq_port_only = build_encrypted_stamp(
-            0x04,
-            ":784",
-            &[],
-            "dns.adguard-dns.com",
-            None,
-            &["9.9.9.9"],
-        );
+        let doq_port_only =
+            build_encrypted_stamp(0x04, ":784", &[], "dns.adguard-dns.com", None, &["9.9.9.9"]);
         let doq_proto = DnsStamp::parse(&doq_port_only)
             .unwrap()
             .to_upstream_protocol(&[])
@@ -1073,14 +1115,8 @@ pub(crate) mod tests {
 
         // Malformed 16-byte hash must be rejected cleanly.
         let bad_hash = [0x33u8; 16];
-        let bad_stamp = build_encrypted_stamp(
-            0x03,
-            "9.9.9.9",
-            &[&bad_hash],
-            "dns.quad9.net",
-            None,
-            &[],
-        );
+        let bad_stamp =
+            build_encrypted_stamp(0x03, "9.9.9.9", &[&bad_hash], "dns.quad9.net", None, &[]);
         assert_eq!(
             DnsStamp::parse(&bad_stamp),
             Err(StampError::InvalidCertHashLen(16))

@@ -49,10 +49,7 @@ pub struct ComputedNeRuleSet {
 
 /// Computes the deterministic A/B/C NetworkExtension ruleset from `cfg` and `host_ctx`.
 #[must_use]
-pub fn compute_ne_rules(
-    cfg: &ServiceConfig,
-    host_ctx: &HostNetworkContext,
-) -> ComputedNeRuleSet {
+pub fn compute_ne_rules(cfg: &ServiceConfig, host_ctx: &HostNetworkContext) -> ComputedNeRuleSet {
     let mut out = ComputedNeRuleSet {
         excluded_domains: cfg.network.exclude_domains.clone(),
         ..ComputedNeRuleSet::default()
@@ -184,13 +181,8 @@ pub fn compute_ne_rules(
     // ---- Group C: Excluded ranges (unspecified, multicast, link-local, LAN, user routes/ports) ----
     // Carve out Gate 0 (`0.0.0.0/32`, `::/128`) and all Group B IPs via exact CIDR subtraction
     // so Apple's `excludedNetworkRules` precedence never swallows Gate 0 or LAN DNS servers.
-    const STATIC_EXCLUDES: &[&str] = &[
-        "0.0.0.0/8",
-        "::/16",
-        "224.0.0.0/3",
-        "ff00::/8",
-        "fe80::/10",
-    ];
+    const STATIC_EXCLUDES: &[&str] =
+        &["0.0.0.0/8", "::/16", "224.0.0.0/3", "ff00::/8", "fe80::/10"];
     for raw in STATIC_EXCLUDES {
         if let Ok(cidr) = raw.parse::<IpNet>() {
             for carved in subtract_cidrs(cidr, &protected_cidrs) {
@@ -374,7 +366,10 @@ mod tests {
             if last_octet == 1 || last_octet == 53 {
                 assert_eq!(hits, 0, "carved DNS IP {ip} must not be excluded");
             } else {
-                assert_eq!(hits, 1, "remaining LAN IP {ip} must be covered exactly once");
+                assert_eq!(
+                    hits, 1,
+                    "remaining LAN IP {ip} must be covered exactly once"
+                );
             }
         }
     }
@@ -411,10 +406,30 @@ mod tests {
         let v6_null = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
         assert!(rules.included.iter().any(|r| r.cidr.contains(&v4_null)));
         assert!(rules.included.iter().any(|r| r.cidr.contains(&v6_null)));
-        assert!(!is_shadowed_by_group_c(&rules, v4_null, Some(443), NeRuleProtocol::Tcp));
-        assert!(!is_shadowed_by_group_c(&rules, v6_null, Some(443), NeRuleProtocol::Tcp));
-        assert!(!is_shadowed_by_group_c(&rules, v4_null, Some(443), NeRuleProtocol::Udp));
-        assert!(!is_shadowed_by_group_c(&rules, v6_null, Some(443), NeRuleProtocol::Udp));
+        assert!(!is_shadowed_by_group_c(
+            &rules,
+            v4_null,
+            Some(443),
+            NeRuleProtocol::Tcp
+        ));
+        assert!(!is_shadowed_by_group_c(
+            &rules,
+            v6_null,
+            Some(443),
+            NeRuleProtocol::Tcp
+        ));
+        assert!(!is_shadowed_by_group_c(
+            &rules,
+            v4_null,
+            Some(443),
+            NeRuleProtocol::Udp
+        ));
+        assert!(!is_shadowed_by_group_c(
+            &rules,
+            v6_null,
+            Some(443),
+            NeRuleProtocol::Udp
+        ));
 
         // 2. Other addresses in `0.0.0.0/8` and `::/16` remain excluded!
         assert!(is_shadowed_by_group_c(
@@ -437,7 +452,11 @@ mod tests {
         ));
 
         // 3. No Group B rule (LAN DNS, link-local DNS, IPv6 loopback DNS/proxy, LAN proxy) is shadowed.
-        for inc in rules.included.iter().filter(|r| r.label.starts_with("group-b-")) {
+        for inc in rules
+            .included
+            .iter()
+            .filter(|r| r.label.starts_with("group-b-"))
+        {
             let ip = inc.cidr.addr();
             assert!(
                 !is_shadowed_by_group_c(&rules, ip, inc.port, inc.protocol),

@@ -43,18 +43,10 @@ impl Lang {
             Self::En => {
                 "Upstream DNS, filtering engine, GitHub acceleration & local proxy (optional)"
             }
-            Self::ZhHans => {
-                "上游 DNS、过滤引擎、GitHub 加速与本地代理（默认已优化，按需调整）"
-            }
-            Self::ZhHant => {
-                "上游 DNS、過濾引擎、GitHub 加速與本機代理（預設已最佳化，按需調整）"
-            }
-            Self::Ja => {
-                "アップストリーム DNS・エンジン・GitHub 加速・ローカルプロキシ（任意）"
-            }
-            Self::Ko => {
-                "업스트림 DNS, 필터링 엔진, GitHub 가속 및 로컬 프록시 (선택 사항)"
-            }
+            Self::ZhHans => "上游 DNS、过滤引擎、GitHub 加速与本地代理（默认已优化，按需调整）",
+            Self::ZhHant => "上游 DNS、過濾引擎、GitHub 加速與本機代理（預設已最佳化，按需調整）",
+            Self::Ja => "アップストリーム DNS・エンジン・GitHub 加速・ローカルプロキシ（任意）",
+            Self::Ko => "업스트림 DNS, 필터링 엔진, GitHub 가속 및 로컬 프록시 (선택 사항)",
         }
     }
 
@@ -479,9 +471,7 @@ impl Lang {
                 "Traffic from apps listed here bypasses local DNS filtering (useful for banking or carrier apps)."
             }
             Self::ZhHans => "加入此列表的应用将绕过本地 DNS 过滤（适用于银行或部分特定应用）。",
-            Self::ZhHant => {
-                "加入此清單的應用程式將略過本機 DNS 過濾（適用於銀行或特定應用程式）。"
-            }
+            Self::ZhHant => "加入此清單的應用程式將略過本機 DNS 過濾（適用於銀行或特定應用程式）。",
             Self::Ja => {
                 "登録したアプリはローカル DNS 保護を経由しません（銀行アプリなどに便利です）。"
             }
@@ -810,11 +800,21 @@ impl Lang {
     #[must_use]
     pub const fn desktop_https_h3_desc(self) -> &'static str {
         match self {
-            Self::En => "When off, AdShield strips Alt-Svc / h3 ALPN so browsers fall back cleanly to HTTP/2.",
-            Self::ZhHans => "关闭时自动移除 Alt-Svc 与 h3 协商标记，让浏览器平稳回退到 HTTP/2 过滤。",
-            Self::ZhHant => "關閉時自動移除 Alt-Svc 與 h3 協商標記，讓瀏覽器平穩回退至 HTTP/2 過濾。",
-            Self::Ja => "オフ時は Alt-Svc / h3 ALPN を除去し、ブラウザを安全に HTTP/2 へフォールバックします。",
-            Self::Ko => "끄면 Alt-Svc / h3 ALPN을 제거하여 브라우저가 안전하게 HTTP/2로 전환됩니다.",
+            Self::En => {
+                "When off, AdShield strips Alt-Svc / h3 ALPN so browsers fall back cleanly to HTTP/2."
+            }
+            Self::ZhHans => {
+                "关闭时自动移除 Alt-Svc 与 h3 协商标记，让浏览器平稳回退到 HTTP/2 过滤。"
+            }
+            Self::ZhHant => {
+                "關閉時自動移除 Alt-Svc 與 h3 協商標記，讓瀏覽器平穩回退至 HTTP/2 過濾。"
+            }
+            Self::Ja => {
+                "オフ時は Alt-Svc / h3 ALPN を除去し、ブラウザを安全に HTTP/2 へフォールバックします。"
+            }
+            Self::Ko => {
+                "끄면 Alt-Svc / h3 ALPN을 제거하여 브라우저가 안전하게 HTTP/2로 전환됩니다."
+            }
         }
     }
 
@@ -832,11 +832,21 @@ impl Lang {
     #[must_use]
     pub const fn desktop_https_ech_desc(self) -> &'static str {
         match self {
-            Self::En => "Lets local HTTPS filtering read the domain name (SNI) while keeping upstream connections encrypted.",
-            Self::ZhHans => "让本机 HTTPS 过滤可识别目标域名（SNI），同时在上游连接中保留 ECH 隐私保护。",
-            Self::ZhHant => "讓本機 HTTPS 過濾可辨識目標網域（SNI），同時於上游連線中保留 ECH 隱私保護。",
-            Self::Ja => "ローカル側で接続先ドメイン（SNI）を判定しつつ、上流通信では ECH 保護を維持します。",
-            Self::Ko => "로컬 필터링이 도메인(SNI)을 확인할 수 있게 하면서 업스트림 연결에서는 ECH 보호를 유지합니다.",
+            Self::En => {
+                "Lets local HTTPS filtering read the domain name (SNI) while keeping upstream connections encrypted."
+            }
+            Self::ZhHans => {
+                "让本机 HTTPS 过滤可识别目标域名（SNI），同时在上游连接中保留 ECH 隐私保护。"
+            }
+            Self::ZhHant => {
+                "讓本機 HTTPS 過濾可辨識目標網域（SNI），同時於上游連線中保留 ECH 隱私保護。"
+            }
+            Self::Ja => {
+                "ローカル側で接続先ドメイン（SNI）を判定しつつ、上流通信では ECH 保護を維持します。"
+            }
+            Self::Ko => {
+                "로컬 필터링이 도메인(SNI)을 확인할 수 있게 하면서 업스트림 연결에서는 ECH 보호를 유지합니다."
+            }
         }
     }
 
@@ -887,11 +897,17 @@ impl Lang {
     #[must_use]
     pub const fn desktop_stealth_master_desc(self) -> &'static str {
         match self {
-            Self::En => "Strips tracking parameters, hides third-party Referer, and sends DNT/GPC signals locally.",
+            Self::En => {
+                "Strips tracking parameters, hides third-party Referer, and sends DNT/GPC signals locally."
+            }
             Self::ZhHans => "在本地自动剥离追踪参数、隐藏第三方 Referer 并发送 DNT/GPC 隐私信号。",
             Self::ZhHant => "於本機自動剝離追蹤參數、隱藏第三方 Referer 並傳送 DNT/GPC 隱私訊號。",
-            Self::Ja => "トラッキングパラメータ除去、第三者 Referer 隠蔽、DNT/GPC 送信をローカルで実行します。",
-            Self::Ko => "추적 매개변수 제거, 제3자 Referer 숨김 및 DNT/GPC 신호를 로컬에서 적용합니다.",
+            Self::Ja => {
+                "トラッキングパラメータ除去、第三者 Referer 隠蔽、DNT/GPC 送信をローカルで実行します。"
+            }
+            Self::Ko => {
+                "추적 매개변수 제거, 제3자 Referer 숨김 및 DNT/GPC 신호를 로컬에서 적용합니다."
+            }
         }
     }
 
@@ -997,7 +1013,9 @@ impl Lang {
     #[must_use]
     pub const fn desktop_antidpi_desc(self) -> &'static str {
         match self {
-            Self::En => "Splits outbound TLS SNI writes into fragments (automatically skipped for direct/exempt hosts).",
+            Self::En => {
+                "Splits outbound TLS SNI writes into fragments (automatically skipped for direct/exempt hosts)."
+            }
             Self::ZhHans => "对出站 TLS ClientHello SNI 进行智能分片发送（自动跳过不兼容站点）。",
             Self::ZhHant => "對出站 TLS ClientHello SNI 進行智慧分片傳送（自動跳過不相容站點）。",
             Self::Ja => "送信 TLS ClientHello SNI を分割送信します（対象外ホストは自動スキップ）。",
@@ -1030,7 +1048,9 @@ impl Lang {
     #[must_use]
     pub const fn desktop_doh_intercept_desc(self) -> &'static str {
         match self {
-            Self::En => "Routes browser-built-in DoH requests through AdShield DNS so your filter rules still apply.",
+            Self::En => {
+                "Routes browser-built-in DoH requests through AdShield DNS so your filter rules still apply."
+            }
             Self::ZhHans => "在本地接管浏览器内置 DoH 查询，防止绕过当前过滤规则。",
             Self::ZhHant => "於本機接管瀏覽器內建 DoH 查詢，防止繞過目前過濾規則。",
             Self::Ja => "ブラウザ内蔵 DoH クエリを AdShield DNS で処理し、ルール回避を防ぎます。",
@@ -1052,11 +1072,17 @@ impl Lang {
     #[must_use]
     pub const fn desktop_sequoia_relay_desc(self) -> &'static str {
         match self {
-            Self::En => "Blocks Safari's mask.icloud.com probe with NXDOMAIN so local DNS filtering stays active.",
+            Self::En => {
+                "Blocks Safari's mask.icloud.com probe with NXDOMAIN so local DNS filtering stays active."
+            }
             Self::ZhHans => "对 mask.icloud.com 探测返回 NXDOMAIN，避免 Safari 绕过本机 DNS 过滤。",
             Self::ZhHant => "對 mask.icloud.com 探測回傳 NXDOMAIN，避免 Safari 繞過本機 DNS 過濾。",
-            Self::Ja => "mask.icloud.com への確認に NXDOMAIN を返し、Safari がローカル保護を迂回するのを防ぎます。",
-            Self::Ko => "mask.icloud.com 확인 요청에 NXDOMAIN을 반환해 Safari의 로컬 필터 우회를 방지합니다.",
+            Self::Ja => {
+                "mask.icloud.com への確認に NXDOMAIN を返し、Safari がローカル保護を迂回するのを防ぎます。"
+            }
+            Self::Ko => {
+                "mask.icloud.com 확인 요청에 NXDOMAIN을 반환해 Safari의 로컬 필터 우회를 방지합니다."
+            }
         }
     }
 
@@ -1130,11 +1156,21 @@ impl Lang {
     #[must_use]
     pub const fn desktop_har_desc(self) -> &'static str {
         match self {
-            Self::En => "Off by default. Temporarily writes decrypted HTTP metadata to a private local file (0600) while enabled.",
-            Self::ZhHans => "默认关闭。开启期间仅将解密后的 HTTP 元数据写入本地私有文件（0600 权限），绝不上传。",
-            Self::ZhHant => "預設關閉。開啟期間僅將解密後的 HTTP 中繼資料寫入本機私有檔案（0600 權限），絕不上傳。",
-            Self::Ja => "既定オフ。有効な間のみ復号済み HTTP メタデータをローカル専用ファイル（0600）に記録します。",
-            Self::Ko => "기본 꺼짐. 켠 동안에만 복호화된 HTTP 메타데이터를 로컬 전용 파일(0600)에 기록합니다.",
+            Self::En => {
+                "Off by default. Temporarily writes decrypted HTTP metadata to a private local file (0600) while enabled."
+            }
+            Self::ZhHans => {
+                "默认关闭。开启期间仅将解密后的 HTTP 元数据写入本地私有文件（0600 权限），绝不上传。"
+            }
+            Self::ZhHant => {
+                "預設關閉。開啟期間僅將解密後的 HTTP 中繼資料寫入本機私有檔案（0600 權限），絕不上傳。"
+            }
+            Self::Ja => {
+                "既定オフ。有効な間のみ復号済み HTTP メタデータをローカル専用ファイル（0600）に記録します。"
+            }
+            Self::Ko => {
+                "기본 꺼짐. 켠 동안에만 복호화된 HTTP 메타데이터를 로컬 전용 파일(0600)에 기록합니다."
+            }
         }
     }
 

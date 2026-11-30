@@ -90,16 +90,28 @@ fn three_gate_flow_gate_handles_null_ip_system_dns_app_allowlist_and_network_rul
         FlowGateDecision::BypassNative
     );
     assert_eq!(
-        gate.evaluate_tcp_flow(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), 443, &safari_webkit),
+        gate.evaluate_tcp_flow(
+            IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+            443,
+            &safari_webkit
+        ),
         FlowGateDecision::InterceptProxyPipeline
     );
     // `$network` IP/CIDR block + allow exception evaluated against immutable mmap snapshot!
     assert_eq!(
-        gate.evaluate_tcp_flow(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 99)), 443, &safari_webkit),
+        gate.evaluate_tcp_flow(
+            IpAddr::V4(Ipv4Addr::new(198, 51, 100, 99)),
+            443,
+            &safari_webkit
+        ),
         FlowGateDecision::BlockAndReset
     );
     assert_eq!(
-        gate.evaluate_tcp_flow(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7)), 443, &safari_webkit),
+        gate.evaluate_tcp_flow(
+            IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7)),
+            443,
+            &safari_webkit
+        ),
         FlowGateDecision::BypassNative
     );
 
@@ -121,7 +133,12 @@ fn three_gate_flow_gate_handles_null_ip_system_dns_app_allowlist_and_network_rul
         UdpDatagramAction::DispatchDnsInProcess
     );
     assert_eq!(
-        gate.route_udp_datagram(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 443, &[0u8; 16], &safari_webkit),
+        gate.route_udp_datagram(
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            443,
+            &[0u8; 16],
+            &safari_webkit
+        ),
         UdpDatagramAction::DropNullIp
     );
 
@@ -164,7 +181,11 @@ fn snapshot_container_boots_last_known_good_rejects_tamper_and_runs_reconfig_fsm
     assert_eq!(fsm.state(), ReconfigState::Ready);
     let epoch_before = fsm.udp_epoch();
     fsm.run_rule_hot_swap(|| {});
-    assert_eq!(fsm.udp_epoch(), epoch_before, "RuleHotSwap must NOT bump udp_epoch");
+    assert_eq!(
+        fsm.udp_epoch(),
+        epoch_before,
+        "RuleHotSwap must NOT bump udp_epoch"
+    );
 
     let plan = fsm.apply_network_reconfig(
         &cfg1,
@@ -176,26 +197,36 @@ fn snapshot_container_boots_last_known_good_rejects_tamper_and_runs_reconfig_fsm
     );
     assert!(plan.close_active_udp_flows);
     assert_eq!(plan.udp_epoch, epoch_before + 1);
-    assert_eq!(plan.newly_filtered_bundle_ids, vec!["com.google.Chrome".to_owned()]);
+    assert_eq!(
+        plan.newly_filtered_bundle_ids,
+        vec!["com.google.Chrome".to_owned()]
+    );
 
     // Exercise C-ABI lifecycle + boot persistence across restart without main UI!
     let dir_c = CString::new(container_dir.to_str().unwrap()).unwrap();
     let stage_c = CString::new(stage_file.to_str().unwrap()).unwrap();
     let cfg_c = CString::new(serde_json::to_string(&cfg1).unwrap()).unwrap();
-    let host_c = CString::new(r#"{"system_dns_servers":["192.168.1.1"],"detected_system_proxies":["127.0.0.1:7890"]}"#).unwrap();
+    let host_c = CString::new(
+        r#"{"system_dns_servers":["192.168.1.1"],"detected_system_proxies":["127.0.0.1:7890"]}"#,
+    )
+    .unwrap();
 
     // SAFETY: Passing valid NUL-terminated CStrings and checking non-null handles cleanly.
     unsafe {
         let handle = c_abi::adshield_netext_create(dir_c.as_ptr());
         assert!(!handle.is_null());
 
-        let plan_ptr = c_abi::adshield_netext_apply_config_json(handle, cfg_c.as_ptr(), host_c.as_ptr());
+        let plan_ptr =
+            c_abi::adshield_netext_apply_config_json(handle, cfg_c.as_ptr(), host_c.as_ptr());
         assert!(!plan_ptr.is_null());
         let plan_json = CStr::from_ptr(plan_ptr).to_str().unwrap().to_owned();
         c_abi::adshield_netext_string_free(plan_ptr);
         assert!(plan_json.contains("group-b-local-proxy"));
 
-        assert_eq!(c_abi::adshield_netext_reload_snapshot(handle, stage_c.as_ptr()), 0);
+        assert_eq!(
+            c_abi::adshield_netext_reload_snapshot(handle, stage_c.as_ptr()),
+            0
+        );
 
         let ip_blocked = CString::new("203.0.113.55").unwrap();
         let chrome_bid = CString::new("com.google.Chrome").unwrap();
@@ -243,13 +274,12 @@ async fn two_leg_http3_mitm_over_virtual_channel_udp_socket_runs_shared_10_stage
         .mint_leaf("h3-origin.example.test", &[], 30)
         .unwrap();
 
-    let mut origin_tls = ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_cert_resolver(Arc::new(TestResolver(origin_leaf.certified_key)));
+    let mut origin_tls =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(TestResolver(origin_leaf.certified_key)));
     origin_tls.alpn_protocols = vec![b"h3".to_vec()];
     let origin_quic = QuicServerConfig::try_from(origin_tls).unwrap();
     let origin_ep = Endpoint::server(
@@ -262,7 +292,8 @@ async fn two_leg_http3_mitm_over_virtual_channel_udp_socket_runs_shared_10_stage
     let origin_task = tokio::spawn(async move {
         if let Some(incoming) = origin_ep.accept().await
             && let Ok(conn) = incoming.await
-            && let Ok(mut h3_srv) = h3::server::Connection::new(h3_quinn::Connection::new(conn)).await
+            && let Ok(mut h3_srv) =
+                h3::server::Connection::new(h3_quinn::Connection::new(conn)).await
         {
             while let Ok(Some(req_res)) = h3_srv.accept().await {
                 if let Ok((req, mut stream)) = req_res.resolve_request().await {
@@ -422,14 +453,18 @@ h3-origin.example.test##.h3-ad
         b2.extend_from_slice(&c.copy_to_bytes(c.remaining()));
     }
     let html2 = String::from_utf8(b2).unwrap();
-    assert!(html2.contains("/page?x=1</p>"), "fbclid must be stripped: {html2}");
+    assert!(
+        html2.contains("/page?x=1</p>"),
+        "fbclid must be stripped: {html2}"
+    );
     assert!(
         html2.contains(".h3-ad{display:none!important}"),
         "HTML CSS injection must apply over HTTP/3: {html2}"
     );
 
     // C) In-process RFC 8484 DoH over HTTP/3 interception!
-    let q_wire = build_query_packet(0x7777, "blocked-h3-doh.example.test", DnsRecordType::A).unwrap();
+    let q_wire =
+        build_query_packet(0x7777, "blocked-h3-doh.example.test", DnsRecordType::A).unwrap();
     let mut s3 = send_req
         .send_request(
             Request::builder()
@@ -473,10 +508,7 @@ impl rustls::server::ResolvesServerCert for TestResolver {
 
 #[test]
 fn netext_apply_config_propagates_dns_block_modes_and_ttl() {
-    let tmp = std::env::temp_dir().join(format!(
-        "adshield-netext-cfg-prop-{}",
-        std::process::id()
-    ));
+    let tmp = std::env::temp_dir().join(format!("adshield-netext-cfg-prop-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let engine = NetExtEngine::boot(&tmp).expect("boot netext engine");
 
@@ -619,16 +651,16 @@ fn active_tcp_flow_concurrent_read_and_write_never_deadlocks() {
     );
     // SAFETY: Valid engine pointer and readable request byte slice.
     let push_rc = unsafe {
-        c_abi::adshield_netext_push_tcp_client_bytes(
-            engine_ptr,
-            flow_id,
-            req.as_ptr(),
-            req.len(),
-        )
+        c_abi::adshield_netext_push_tcp_client_bytes(engine_ptr, flow_id, req.as_ptr(), req.len())
     };
-    assert_eq!(push_rc, 0, "concurrent write while reader is parked must NOT deadlock");
+    assert_eq!(
+        push_rc, 0,
+        "concurrent write while reader is parked must NOT deadlock"
+    );
 
-    let response_bytes = reader_thread.join().expect("reader thread completes cleanly");
+    let response_bytes = reader_thread
+        .join()
+        .expect("reader thread completes cleanly");
     let response_text = String::from_utf8_lossy(&response_bytes);
     assert!(
         response_text.contains("200 OK") && response_text.contains("hello-from-split-duplex"),
@@ -689,14 +721,28 @@ snap-http.example.test##.snap-ad-banner
 
     let verify_live_engines = |eng: &NetExtEngine| {
         // 1. Live DnsResolver blocks both domain-anchor and hosts rules from the snapshot!
-        let q_dns = build_query_packet(0x4141, "sub.snap-dns-blocked.example.test", DnsRecordType::A).unwrap();
-        let ans_dns = eng.resolve_dns_wire_sync(&q_dns).expect("resolve blocked dns");
+        let q_dns = build_query_packet(
+            0x4141,
+            "sub.snap-dns-blocked.example.test",
+            DnsRecordType::A,
+        )
+        .unwrap();
+        let ans_dns = eng
+            .resolve_dns_wire_sync(&q_dns)
+            .expect("resolve blocked dns");
         let parsed = parse_message(&ans_dns).unwrap();
         assert_eq!(parsed.header.id, 0x4141);
-        assert_eq!(parsed.header.ancount, 1, "snapshot DNS rule must synthesize blocked answer");
+        assert_eq!(
+            parsed.header.ancount, 1,
+            "snapshot DNS rule must synthesize blocked answer"
+        );
 
-        let q_hosts = build_query_packet(0x4242, "snap-hosts-blocked.example.test", DnsRecordType::A).unwrap();
-        let ans_hosts = eng.resolve_dns_wire_sync(&q_hosts).expect("resolve hosts blocked");
+        let q_hosts =
+            build_query_packet(0x4242, "snap-hosts-blocked.example.test", DnsRecordType::A)
+                .unwrap();
+        let ans_hosts = eng
+            .resolve_dns_wire_sync(&q_hosts)
+            .expect("resolve hosts blocked");
         assert_eq!(parse_message(&ans_hosts).unwrap().header.ancount, 1);
 
         // 2. Live FilterPipeline runs `$redirect=noopjs` from the reloaded snapshot!
@@ -714,7 +760,11 @@ snap-http.example.test##.snap-ad-banner
             &exempt,
         );
         match action {
-            adshield_proxy::RequestFilterAction::Respond { response, redirected, .. } => {
+            adshield_proxy::RequestFilterAction::Respond {
+                response,
+                redirected,
+                ..
+            } => {
                 assert!(redirected);
                 assert_eq!(response.body, b"(function(){})();");
             }
@@ -741,11 +791,15 @@ snap-http.example.test##.snap-ad-banner
             panic!("expected Continue for HTML page");
         };
         let mut resp_headers = http::HeaderMap::new();
-        resp_headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("text/html"));
+        resp_headers.insert(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("text/html"),
+        );
         let filtered = eng.pipeline_ctx().filters.process_response(
             &state,
             &mut resp_headers,
-            b"<html><head></head><body><div class=\"snap-ad-banner\">ad</div></body></html>".to_vec(),
+            b"<html><head></head><body><div class=\"snap-ad-banner\">ad</div></body></html>"
+                .to_vec(),
         );
         let html = String::from_utf8(filtered.body).unwrap();
         assert!(
@@ -1129,7 +1183,10 @@ fn c_abi_install_intermediate_ca_and_udp_quic_replay_preserve_buffered_datagrams
         )
     };
     assert_eq!(popped_len as usize, quic_initial_pkt.len());
-    assert_eq!(&out_buf[..quic_initial_pkt.len()], quic_initial_pkt.as_slice());
+    assert_eq!(
+        &out_buf[..quic_initial_pkt.len()],
+        quic_initial_pkt.as_slice()
+    );
 
     // Queue must now report EOF (0) and auto-free.
     // SAFETY: Valid engine reference and writable buffer.
@@ -1168,13 +1225,12 @@ async fn ipv6_h3_mitm_upstream_bind_selects_matching_family_and_connects_over_ip
         .mint_leaf("h3-v6.example.test", &[], 30)
         .unwrap();
 
-    let mut origin_tls = ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_cert_resolver(Arc::new(TestResolver(origin_leaf.certified_key)));
+    let mut origin_tls =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(TestResolver(origin_leaf.certified_key)));
     origin_tls.alpn_protocols = vec![b"h3".to_vec()];
     let origin_quic = QuicServerConfig::try_from(origin_tls).unwrap();
 
@@ -1229,7 +1285,10 @@ async fn ipv6_h3_mitm_upstream_bind_selects_matching_family_and_connects_over_ip
     svc_cfg.https.enabled = true;
     svc_cfg.https.filter_http3 = true;
     svc_cfg.https.ocsp_check_enabled = false;
-    let filters = Arc::new(FilterPipeline::new(svc_cfg, Arc::new(HttpRuleIndex::empty())));
+    let filters = Arc::new(FilterPipeline::new(
+        svc_cfg,
+        Arc::new(HttpRuleIndex::empty()),
+    ));
 
     let relay_udp = Arc::new(
         tokio::net::UdpSocket::bind(SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 0))

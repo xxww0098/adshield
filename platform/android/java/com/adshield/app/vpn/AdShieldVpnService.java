@@ -103,6 +103,7 @@ public final class AdShieldVpnService extends VpnService {
 
     // Owned exclusively by `lifecycleExecutor` so start/restart/stop never race.
     private ParcelFileDescriptor vpnInterface;
+    private Set<String> appliedBypass = Collections.emptySet();
     private Thread readerThread;
     private ExecutorService packetExecutor;
     private AtomicBoolean activeSessionFlag;
@@ -129,31 +130,25 @@ public final class AdShieldVpnService extends VpnService {
         String action = intent != null ? intent.getAction() : ACTION_START;
 
         if (ACTION_STOP.equals(action)) {
-            final int gen = lifecycleGeneration.incrementAndGet();
-            running.set(false);
-            notifyNativeState(false);
+            final int gen = nextGeneration(true);
             enqueueLifecycle(new Runnable() {
                 @Override
                 public void run() {
-                    boolean stillLatest = lifecycleGeneration.get() == gen;
-                    stopTunnelOnLifecycleThread(stillLatest);
-                    stopSelf(startId);
+                    if (gen == lifecycleGeneration.get()) stopTunnelOnLifecycleThread();
+                    finishIfCurrent(gen, startId, false);
                 }
             });
             return START_NOT_STICKY;
         }
 
         if (ACTION_CLEAR_DATA.equals(action)) {
-            final int gen = lifecycleGeneration.incrementAndGet();
-            running.set(false);
-            notifyNativeState(false);
+            final int gen = nextGeneration(true);
             enqueueLifecycle(new Runnable() {
                 @Override
                 public void run() {
-                    boolean stillLatest = lifecycleGeneration.get() == gen;
-                    stopTunnelOnLifecycleThread(stillLatest);
+                    if (gen == lifecycleGeneration.get()) stopTunnelOnLifecycleThread();
                     clearLocalData();
-                    stopSelf(startId);
+                    finishIfCurrent(gen, startId, false);
                 }
             });
             return START_NOT_STICKY;
@@ -184,33 +179,32 @@ public final class AdShieldVpnService extends VpnService {
 
         if (ACTION_UPDATE_BYPASS.equals(action)) {
             final List<String> bypass = extractAndPersistBypassPackages(intent);
-            if (!running.get()) {
-                return START_NOT_STICKY;
-            }
             final String[] upstreamPair = extractAndPersistUpstreamConfig(intent);
-            final int gen = lifecycleGeneration.incrementAndGet();
-            enqueueLifecycle(new Runnable() {
-                @Override
-                public void run() {
-                    startTunnelOnLifecycleThread(bypass, upstreamPair[0], upstreamPair[1], gen, startId);
+            final int gen = lifecycleGeneration.get();
+            enqueueLifecycle(() -> {
+                if (gen != lifecycleGeneration.get()) return;
+                if (running.get()) {
+                    startTunnelOnLifecycleThread(bypass, upstreamPair[0], upstreamPair[1], gen, startId, true);
+                } else {
+                    stopSelf(startId);
                 }
             });
-            return START_STICKY;
+            return running.get() ? START_STICKY : START_NOT_STICKY;
         }
 
         // ACTION_START or sticky OS restart (intent == null):
         // Android O+ requires `startForeground(...)` synchronously inside `onStartCommand`.
+        final int gen = nextGeneration(false);
         loadPersistedStatusFallback();
         applyStatusExtras(intent);
         startForegroundNotification();
 
         final List<String> bypass = extractAndPersistBypassPackages(intent);
         final String[] upstreamPair = extractAndPersistUpstreamConfig(intent);
-        final int gen = lifecycleGeneration.incrementAndGet();
         enqueueLifecycle(new Runnable() {
             @Override
             public void run() {
-                startTunnelOnLifecycleThread(bypass, upstreamPair[0], upstreamPair[1], gen, startId);
+                startTunnelOnLifecycleThread(bypass, upstreamPair[0], upstreamPair[1], gen, startId, false);
             }
         });
         return START_STICKY;
@@ -218,32 +212,53 @@ public final class AdShieldVpnService extends VpnService {
 
     @Override
     public void onRevoke() {
-        lifecycleGeneration.incrementAndGet();
-        running.set(false);
-        notifyNativeState(false);
+        final int gen = nextGeneration(true);
         enqueueLifecycle(new Runnable() {
             @Override
             public void run() {
-                stopTunnelOnLifecycleThread(true);
-                stopSelf();
+                if (gen == lifecycleGeneration.get()) stopTunnelOnLifecycleThread();
+                finishIfCurrent(gen, 0, false);
             }
         });
-        super.onRevoke();
+
     }
 
     @Override
     public void onDestroy() {
-        lifecycleGeneration.incrementAndGet();
-        running.set(false);
-        notifyNativeState(false);
+        final int gen = nextGeneration(true);
         enqueueLifecycle(new Runnable() {
             @Override
             public void run() {
-                stopTunnelOnLifecycleThread(true);
+                if (gen == lifecycleGeneration.get()) stopTunnelOnLifecycleThread();
+                finishIfCurrent(gen, -1, false);
             }
         });
         lifecycleExecutor.shutdown();
         super.onDestroy();
+    }
+
+    private int nextGeneration(boolean stopped) {
+        synchronized (lifecycleGeneration) {
+            int next = lifecycleGeneration.incrementAndGet();
+            if (stopped) {
+                running.set(false);
+                notifyNativeState(false);
+            }
+            return next;
+        }
+    }
+
+    private void finishIfCurrent(int generation, int startId, boolean failedToStart) {
+        synchronized (lifecycleGeneration) {
+            if (generation != lifecycleGeneration.get()) return;
+            if (failedToStart) {
+                running.set(false);
+                notifyNativeState(false);
+            }
+            removeForegroundNotification();
+            if (startId > 0) stopSelf(startId);
+            if (startId == 0) stopSelf();
+        }
     }
 
     private void enqueueLifecycle(Runnable task) {
@@ -383,34 +398,12 @@ public final class AdShieldVpnService extends VpnService {
             String upstreamId,
             String customSdnsStamp,
             int generation,
-            int startId
+            int startId,
+            boolean bypassUpdate
     ) {
         if (lifecycleGeneration.get() != generation) {
             return;
         }
-        stopTunnelOnLifecycleThread(false);
-
-        if (!NATIVE_LOADED) {
-            Log.e(TAG, "libnsh.so unavailable; stopping VPN service");
-            if (lifecycleGeneration.get() == generation) {
-                removeForegroundNotification();
-            }
-            notifyNativeState(false);
-            stopSelf(startId);
-            return;
-        }
-
-        try {
-            nativeEnsureEngineReady();
-            safeApplyUpstreamConfig(upstreamId, customSdnsStamp);
-        } catch (Throwable t) {
-            Log.e(TAG, "nativeEnsureEngineReady failed", t);
-        }
-
-        if (lifecycleGeneration.get() != generation) {
-            return;
-        }
-
         Builder builder = new Builder()
                 .setSession("AdShield")
                 .setMtu(1500)
@@ -445,15 +438,38 @@ public final class AdShieldVpnService extends VpnService {
         } catch (PackageManager.NameNotFoundException ignored) {
         }
 
-        for (String pkg : bypassPackages) {
-            if (pkg == null || pkg.isEmpty() || pkg.equals(getPackageName())) {
+        Set<String> effectiveBypass = new HashSet<>();
+        for (String entry : bypassPackages) {
+            String pkg = entry == null ? "" : entry.trim();
+            if (pkg.isEmpty() || pkg.equals(getPackageName()) || effectiveBypass.contains(pkg)) {
                 continue;
             }
             try {
                 builder.addDisallowedApplication(pkg);
+                effectiveBypass.add(pkg);
             } catch (PackageManager.NameNotFoundException ignored) {
                 // Package not installed on this device.
             }
+        }
+
+        if (bypassUpdate && effectiveBypass.equals(appliedBypass)) return;
+        stopTunnelOnLifecycleThread();
+
+        if (!NATIVE_LOADED) {
+            Log.e(TAG, "libnsh.so unavailable; stopping VPN service");
+            finishIfCurrent(generation, startId, true);
+            return;
+        }
+
+        try {
+            nativeEnsureEngineReady();
+            safeApplyUpstreamConfig(upstreamId, customSdnsStamp);
+        } catch (Throwable t) {
+            Log.e(TAG, "nativeEnsureEngineReady failed", t);
+        }
+
+        if (lifecycleGeneration.get() != generation) {
+            return;
         }
 
         ParcelFileDescriptor pfd = null;
@@ -463,22 +479,25 @@ public final class AdShieldVpnService extends VpnService {
             Log.e(TAG, "VpnService.Builder.establish() threw", e);
         }
 
-        if (pfd == null) {
-            Log.e(TAG, "VpnService.Builder.establish() returned null (VPN consent missing or revoked)");
-            if (lifecycleGeneration.get() == generation) {
-                removeForegroundNotification();
-            }
-            running.set(false);
-            notifyNativeState(false);
-            stopSelf(startId);
-            return;
-        }
-
         final AtomicBoolean sessionActive = new AtomicBoolean(true);
-        vpnInterface = pfd;
-        activeSessionFlag = sessionActive;
-        running.set(true);
-        notifyNativeState(true);
+        synchronized (lifecycleGeneration) {
+            if (generation != lifecycleGeneration.get()) {
+                if (pfd != null) {
+                    try { pfd.close(); } catch (IOException e) { Log.e(TAG, "Closing stale VPN interface", e); }
+                }
+                return;
+            }
+            if (pfd == null) {
+                Log.e(TAG, "VPN consent missing or revoked");
+                finishIfCurrent(generation, startId, true);
+                return;
+            }
+            vpnInterface = pfd;
+            appliedBypass = effectiveBypass;
+            activeSessionFlag = sessionActive;
+            running.set(true);
+            notifyNativeState(true);
+        }
 
         String freshSummary = safeGetStatsSummary();
         if (freshSummary != null && !freshSummary.isEmpty()) {
@@ -607,7 +626,7 @@ public final class AdShieldVpnService extends VpnService {
         }
     }
 
-    private void stopTunnelOnLifecycleThread(boolean removeNotification) {
+    private void stopTunnelOnLifecycleThread() {
         if (activeSessionFlag != null) {
             activeSessionFlag.set(false);
             activeSessionFlag = null;
@@ -644,9 +663,6 @@ public final class AdShieldVpnService extends VpnService {
             }
         }
 
-        if (removeNotification) {
-            removeForegroundNotification();
-        }
     }
 
     @SuppressWarnings("deprecation")

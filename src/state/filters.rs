@@ -2,6 +2,74 @@
 
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn share_cache_dir() -> std::io::Result<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    let base = crate::mobile_platform::android_cache_dir()
+        .ok_or_else(|| std::io::Error::other("Android cache directory unavailable"))?;
+    #[cfg(not(target_os = "android"))]
+    let base = std::env::temp_dir();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let base = base.join("adshield-exports");
+        std::fs::create_dir_all(&base)?;
+        Ok(base)
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    Ok(base)
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(super) fn clean_shared_exports(cache: &std::path::Path, all: bool) {
+    let Ok(entries) = std::fs::read_dir(cache) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("adshield-share-")
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && (all
+                || entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| {
+                    t.elapsed()
+                        .is_ok_and(|age| age >= Duration::from_secs(86_400))
+                }))
+        {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_share_attachment(
+    cache: &std::path::Path,
+    fmt: ExportFormat,
+    content: &str,
+) -> std::io::Result<std::path::PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = cache.join(format!(
+        "adshield-share-{}-{now}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&dir)?;
+    let path = dir.join(fmt.filename());
+    if let Err(err) = std::fs::write(&path, content) {
+        let _ = std::fs::remove_dir_all(dir);
+        return Err(err);
+    }
+    Ok(path)
+}
+
 pub(super) fn build_subscription_rows(
     custom_subs: &[CustomSubscription],
     counts: &BTreeMap<String, usize>,
@@ -456,6 +524,7 @@ fn collect_bootstrap_ips(preset: &adshield_dns::UpstreamPreset) -> Vec<String> {
 
 fn build_export_text(format: ExportFormat, engine: &FilterEngine, upstream_id: &str) -> String {
     match format {
+        ExportFormat::DnsRules => adshield_filter::export_dns_filter_list(engine),
         ExportFormat::SafariJson => export_safari_content_blocker_json(engine, SAFARI_MAX_RULES)
             .unwrap_or_else(|err| format!("Export error: {err}")),
         ExportFormat::IosMobileConfig => {
@@ -599,8 +668,7 @@ impl AppController {
         adshield_filter::RECOMMENDED_LIST_CATALOG
             .iter()
             .filter(|entry| {
-                is_desktop
-                    || entry.scope == adshield_filter::RecommendedPlatformScope::AllPlatforms
+                is_desktop || entry.scope == adshield_filter::RecommendedPlatformScope::AllPlatforms
             })
             .collect()
     }
@@ -803,7 +871,9 @@ impl AppController {
                         .borrow_mut()
                         .insert(id.clone(), text.clone());
                     if let Some(ch) = accel {
-                        ctrl.synced_channels.borrow_mut().insert(id.clone(), ch.clone());
+                        ctrl.synced_channels
+                            .borrow_mut()
+                            .insert(id.clone(), ch.clone());
                     } else {
                         ctrl.synced_channels.borrow_mut().remove(id);
                     }
@@ -901,11 +971,7 @@ impl AppController {
                         .iter()
                         .find(|r| r.id == id)
                     {
-                        ctrl.persist_subscription_body(
-                            row,
-                            &synced_body,
-                            accel_channel.as_deref(),
-                        );
+                        ctrl.persist_subscription_body(row, &synced_body, accel_channel.as_deref());
                     }
                     ctrl.end_sync_op();
 
@@ -1320,7 +1386,6 @@ impl AppController {
         );
     }
 
-
     /// Ensures `export_content` reflects the latest filter engine & selected export format.
     pub fn ensure_export_ready(&self) {
         if self.export_dirty.get() || self.export_content.get_untracked().is_empty() {
@@ -1335,15 +1400,30 @@ impl AppController {
         self.refresh_export();
     }
 
-    /// Copies the active export artifact (Safari JSON or `.mobileconfig`) to clipboard.
+    /// Copies the selected rules or encrypted DNS profile to the clipboard.
     pub fn copy_export_to_clipboard(&self) {
         self.ensure_export_ready();
         let content = self.export_content.get_untracked();
         let fmt = self.export_format.get_untracked();
-        drop(set_clipboard(content));
-        self.export_error.set(None);
-        haptic(Haptic::Notification(HapticNotification::Success));
-        self.show_status_toast(self.lang_untracked().notice_copied_export(fmt));
+        let write = set_clipboard(content);
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            let lang = ctrl.lang_untracked();
+            match write.await {
+                ClipboardWrite::Written => {
+                    ctrl.export_error.set(None);
+                    haptic(Haptic::Notification(HapticNotification::Success));
+                    ctrl.show_status_toast(lang.notice_copied_export(fmt));
+                }
+                ClipboardWrite::Requested => {
+                    ctrl.export_error.set(None);
+                    ctrl.show_status_toast(lang.notice_copy_requested());
+                }
+                ClipboardWrite::Failed => ctrl
+                    .export_error
+                    .set(Some(lang.notice_copy_failed().into())),
+            }
+        }));
     }
 
     /// Shares the active export artifact via the platform's native Share Sheet
@@ -1354,14 +1434,55 @@ impl AppController {
         let fmt = self.export_format.get_untracked();
         let ctrl = self.clone();
         drop(self.spawn_root(async move {
-            let req = ShareRequest::new()
-                .title(format!("AdShield {}", fmt.label()))
-                .text(content);
-            match share(req).await {
-                Ok(_) => {
+            let req = ShareRequest::new().title(format!("AdShield {}", fmt.label()));
+            #[cfg(not(target_arch = "wasm32"))]
+            let (req, attachment) = if ctrl.is_mobile() && content.len() > MOBILE_EXPORT_TEXT_LIMIT
+            {
+                let result = tokio::task::spawn_blocking(move || {
+                    let cache = share_cache_dir()?;
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    clean_shared_exports(&cache, false);
+                    write_share_attachment(&cache, fmt, &content)
+                })
+                .await
+                .map_err(std::io::Error::other)
+                .and_then(|result| result);
+                match result {
+                    Ok(path) => (req.file(path.clone()), Some(path)),
+                    Err(err) => {
+                        ctrl.export_error.set(Some(
+                            ctrl.lang_untracked()
+                                .notice_file_write_failed(&err.to_string()),
+                        ));
+                        return;
+                    }
+                }
+            } else {
+                (req.text(content), None)
+            };
+            #[cfg(target_arch = "wasm32")]
+            let req = req.text(content);
+            let result = share(req).await;
+            let shared = result
+                .as_ref()
+                .is_ok_and(|outcome| outcome.action == nsh_core::share::ShareAction::Shared);
+            // A mobile share target can open the granted file after the chooser returns.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(path) = attachment
+                && (!shared || !cfg!(any(target_os = "android", target_os = "ios")))
+                && let Some(dir) = path.parent()
+            {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+            match result {
+                Ok(_) if shared => {
                     ctrl.export_error.set(None);
                     haptic(Haptic::Notification(HapticNotification::Success));
                     ctrl.show_status_toast(ctrl.lang_untracked().notice_shared_export(fmt));
+                }
+                Ok(_) => {
+                    ctrl.export_error.set(None);
+                    ctrl.show_status_toast(ctrl.lang_untracked().notice_share_cancelled());
                 }
                 Err(_) => {
                     ctrl.export_error
@@ -1538,7 +1659,6 @@ impl AppController {
         self.show_status_toast(self.lang_untracked().notice_imported_file(&basename));
     }
 
-
     fn is_export_visible(&self) -> bool {
         self.active_tab.get_untracked() == AppTab::Filters
             && self.filter_subtab.get_untracked() == FilterSubTab::Export
@@ -1692,6 +1812,10 @@ impl AppController {
         if !self.platform.is_ios && !self.platform.is_android {
             return;
         }
+        #[cfg(target_os = "ios")]
+        if self.platform.is_ios {
+            return;
+        } // iOS does not support per-app bypass for personal tunnels.
         let apps = self.bypassed_apps.get_untracked();
         if self.platform.is_android {
             let _ = crate::mobile_platform::android_update_vpn_bypass(&apps);
@@ -1703,6 +1827,10 @@ impl AppController {
     /// over NSH's host channel so iOS `PacketTunnelProvider` and Android `AdShieldVpnService`
     /// hot-reload rules without tearing down the VPN tunnel.
     pub(super) fn push_vpn_config_sync(&self) {
+        self.sync_vpn_config(false);
+    }
+
+    pub(super) fn sync_vpn_config(&self, update_on_demand: bool) {
         // Only mobile shells host a PacketTunnel/VpnService bridge; desktop uses the in-process
         // proxy directly, so skip cloning & serializing multi-MB rule payloads on desktop/web.
         if !self.platform.is_ios && !self.platform.is_android {
@@ -1726,7 +1854,7 @@ impl AppController {
         let upstream_id = self.upstream_id.get_untracked();
         let custom_sdns_stamp = self.custom_sdns_stamp.get_untracked();
         let config = serde_json::json!({
-            "protection_enabled": self.protection_enabled.get_untracked(),
+            "protection_enabled": self.requested_protection(),
             "block_mode": self.block_mode.get_untracked(),
             "cname_uncloaking": self.cname_uncloaking.get_untracked(),
             "cache_enabled": self.cache_enabled.get_untracked(),
@@ -1735,6 +1863,7 @@ impl AppController {
             "upstream_id": upstream_id,
             "custom_sdns_stamp": custom_sdns_stamp,
             "silent_background": self.background_silent_mode.get_untracked(),
+            "update_on_demand": update_on_demand,
             "show_status_notification": self.show_status_notification.get_untracked(),
         });
         let user_rules = self.user_rules.get_untracked().join("\n");
@@ -1765,5 +1894,28 @@ impl AppController {
             }),
         );
     }
+}
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn large_attachments_keep_every_byte_and_isolate_concurrent_shares() {
+        let text: String = (0..40_000)
+            .map(|i| format!("||ad{i}.long-test.example.invalid^\n"))
+            .collect();
+        assert_eq!(text.len(), 1_468_890);
+        let cache = std::env::temp_dir();
+        let first = write_share_attachment(&cache, ExportFormat::DnsRules, &text).unwrap();
+        let second = write_share_attachment(&cache, ExportFormat::DnsRules, "例外\n").unwrap();
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(&first).unwrap(), text.as_bytes());
+        assert_eq!(std::fs::read(&second).unwrap(), "例外\n".as_bytes());
+        assert!(write_share_attachment(&first, ExportFormat::DnsRules, "").is_err());
+        for path in [first, second] {
+            assert_eq!(path.file_name().unwrap(), "adshield-dns-rules.txt");
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
+    }
 }

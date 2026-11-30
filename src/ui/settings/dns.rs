@@ -540,7 +540,11 @@ pub(super) fn github_acceleration_card(ctrl: AppController) -> View {
             GithubMirrorMode::ALL.into_iter().map(move |choice| {
                 let pick_ctrl = ctrl.clone();
                 pill_choice_button(
-                    move || SharedString::from(language.get().resolve().github_mirror_mode_label(choice)),
+                    move || {
+                        SharedString::from(
+                            language.get().resolve().github_mirror_mode_label(choice),
+                        )
+                    },
                     format!("GitHub mirror {}", choice.a11y_key()),
                     move || mode_sig.get() == choice,
                     accent,

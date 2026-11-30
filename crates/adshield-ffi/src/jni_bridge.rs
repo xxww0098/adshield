@@ -51,8 +51,7 @@ pub(super) fn handle_from_jlong(handle: jlong) -> *mut AdShieldEngineHandle {
     if handle == 0 {
         return ptr::null_mut();
     }
-    usize::try_from(handle as u64)
-        .map_or(ptr::null_mut(), |addr| addr as *mut AdShieldEngineHandle)
+    usize::try_from(handle as u64).map_or(ptr::null_mut(), |addr| addr as *mut AdShieldEngineHandle)
 }
 
 #[unsafe(no_mangle)]
@@ -233,9 +232,7 @@ pub extern "system" fn Java_com_adshield_app_vpn_AdShieldNative_nativeSetUserRul
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_adshield_app_vpn_AdShieldNative_nativeProcessTunPacket<
-    'local,
->(
+pub extern "system" fn Java_com_adshield_app_vpn_AdShieldNative_nativeProcessTunPacket<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     handle: jlong,

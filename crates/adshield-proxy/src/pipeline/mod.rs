@@ -296,8 +296,17 @@ pub async fn serve_client_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'sta
             target_port,
             kind,
         } => {
-            handle_tunnel(session_id, stream, target_host, target_port, kind, ctx, dialer, app_name)
-                .await;
+            handle_tunnel(
+                session_id,
+                stream,
+                target_host,
+                target_port,
+                kind,
+                ctx,
+                dialer,
+                app_name,
+            )
+            .await;
         }
         PeeledConnection::PlainHttp {
             stream,
@@ -321,8 +330,16 @@ pub async fn serve_client_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'sta
             target_host,
             target_port,
         } => {
-            handle_direct_stream(session_id, stream, target_host, target_port, ctx, dialer, app_name)
-                .await;
+            handle_direct_stream(
+                session_id,
+                stream,
+                target_host,
+                target_port,
+                ctx,
+                dialer,
+                app_name,
+            )
+            .await;
         }
     }
 }
@@ -346,7 +363,13 @@ async fn handle_tunnel<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 
     if !is_virtual_local_api {
         // 1. Check `$network` IP/CIDR + DNS blocklist before acknowledging CONNECT/SOCKS5.
-        let blocked = check_target_blocked(&ctx, &target_host, target_port, app_name.as_deref(), &dialer);
+        let blocked = check_target_blocked(
+            &ctx,
+            &target_host,
+            target_port,
+            app_name.as_deref(),
+            &dialer,
+        );
         if blocked {
             send_tunnel_rejected(&mut client, kind, true).await;
             ctx.emit_event(FilteringEvent {
@@ -481,7 +504,13 @@ async fn handle_tunnel<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 
     if !effective_host.eq_ignore_ascii_case(VIRTUAL_LOCAL_API_HOST)
         && !effective_host.eq_ignore_ascii_case(&target_host)
-        && check_target_blocked(&ctx, &effective_host, target_port, app_name.as_deref(), &dialer)
+        && check_target_blocked(
+            &ctx,
+            &effective_host,
+            target_port,
+            app_name.as_deref(),
+            &dialer,
+        )
     {
         ctx.emit_event(FilteringEvent {
             session_id,
@@ -554,7 +583,13 @@ async fn handle_direct_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'static
 ) {
     let started = Instant::now();
     let cfg = ctx.filters.config();
-    if check_target_blocked(&ctx, &target_host, target_port, app_name.as_deref(), &dialer) {
+    if check_target_blocked(
+        &ctx,
+        &target_host,
+        target_port,
+        app_name.as_deref(),
+        &dialer,
+    ) {
         return;
     }
     let Ok(head) = read_tls_client_hello_head(&mut stream).await else {
@@ -601,7 +636,17 @@ async fn handle_direct_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'static
             && (sni.eq_ignore_ascii_case(VIRTUAL_LOCAL_API_HOST)
                 || !ctx.tls.is_excluded(&sni, app_name.as_deref()))
         {
-            run_two_leg_tls_mitm(session_id, pref, sni, target_host, target_port, ctx, dialer, app_name).await;
+            run_two_leg_tls_mitm(
+                session_id,
+                pref,
+                sni,
+                target_host,
+                target_port,
+                ctx,
+                dialer,
+                app_name,
+            )
+            .await;
             return;
         }
         if let Ok((upstream, _)) = dialer.dial(&target_host, target_port).await {
@@ -637,7 +682,10 @@ pub(super) fn check_target_blocked(
     dialer: &OutboundDialer,
 ) -> bool {
     if let Ok(ip) = host.parse::<IpAddr>()
-        && ctx.filters.evaluate_network_target(ip, port, app_name).is_blocked()
+        && ctx
+            .filters
+            .evaluate_network_target(ip, port, app_name)
+            .is_blocked()
     {
         return true;
     }
@@ -669,11 +717,18 @@ pub(super) fn build_hyper_response(imm: ImmediateHttpResponse) -> Response<Proxy
         .unwrap_or_else(|_| Response::new(full_proxy_body(Bytes::new())))
 }
 
-pub(super) fn extract_request_host_port(req: &Request<Incoming>, def_host: &str, def_port: u16) -> (String, u16) {
+pub(super) fn extract_request_host_port(
+    req: &Request<Incoming>,
+    def_host: &str,
+    def_port: u16,
+) -> (String, u16) {
     if let Some(h) = req.uri().host() {
         return (h.to_ascii_lowercase(), req.uri().port_u16().unwrap_or(80));
     }
-    if let Some(host_hdr) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok())
+    if let Some(host_hdr) = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
         && let Ok((h, p)) = crate::peel::parse_authority_host_port(host_hdr, 80)
     {
         return (h, p);

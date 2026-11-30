@@ -225,7 +225,10 @@ mod tests {
         );
         assert!(parse_authority_host_port("[::1", 443).is_err());
 
-        assert!(wildcard_glob_matches("*/App?.app/*", "/Applications/App1.app/MacOS"));
+        assert!(wildcard_glob_matches(
+            "*/App?.app/*",
+            "/Applications/App1.app/MacOS"
+        ));
         assert!(!wildcard_star_matches("a?c", "abc"));
         assert!(wildcard_star_matches("a?c", "a?c"));
         assert_eq!(hex_encode(&[0x0a, 0xff]), "0aff");

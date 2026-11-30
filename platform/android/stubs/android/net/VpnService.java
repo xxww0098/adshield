@@ -10,6 +10,10 @@ public class VpnService extends Service {
     public static Intent prepare(Context context) { return null; }
     public void onRevoke() {}
 
+    @Override public String getPackageName() { return "com.adshield.app"; }
+    public static java.util.function.Predicate<String> installedApplication = pkg -> true;
+    public static java.util.function.Supplier<ParcelFileDescriptor> establishInterface = () -> null;
+
     public class Builder {
         public Builder setSession(String session) { return this; }
         public Builder setMtu(int mtu) { return this; }
@@ -19,8 +23,9 @@ public class VpnService extends Service {
         public Builder addRoute(String address, int prefixLength) { return this; }
         public Builder addDnsServer(String address) { return this; }
         public Builder addDisallowedApplication(String packageName) throws PackageManager.NameNotFoundException {
+            if (!installedApplication.test(packageName)) throw new PackageManager.NameNotFoundException();
             return this;
         }
-        public ParcelFileDescriptor establish() { return null; }
+        public ParcelFileDescriptor establish() { return establishInterface.get(); }
     }
 }

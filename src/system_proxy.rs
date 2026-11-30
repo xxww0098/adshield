@@ -1,10 +1,9 @@
 //! Crash-safe OS system proxy manager for desktop AdShield.
 //!
-//! On macOS, automatically discovers active network services (`networksetup`), snapshots their
-//! exact HTTP / HTTPS / SOCKS5 proxy settings to an atomic app-private backup file, detects any
-//! existing upstream proxy (such as a local proxy on `127.0.0.1:7890`) so AdShield chains
-//! allowed traffic seamlessly without breaking the user's proxy, and restores the exact prior
-//! settings on pause, app close, or `SIGTERM` / `SIGINT`.
+//! On macOS, automatically discovers active network services through SystemConfiguration, snapshots their
+//! HTTP / HTTPS proxy settings before taking over an unused system proxy. An existing static
+//! proxy can serve as the upstream for apps that explicitly select the local listener.
+//! On pause or exit, only settings still owned by AdShield are restored.
 //!
 //! Under headless `nsh test`, NSH automatically installs [`HeadlessSystemProxyFake`] via
 //! `Registry::fake`, ensuring automated tests never touch the developer's live OS network settings.
@@ -29,6 +28,11 @@ pub struct ProxyEndpoint {
 impl ProxyEndpoint {
     fn points_to_local_port(&self, port: u16) -> bool {
         self.enabled && self.port == port && is_loopback_host(&self.host)
+    }
+
+    fn matches_restored(&self, saved: &Self, port: u16) -> bool {
+        self == saved
+            || (!self.enabled && !saved.enabled && self.host == "127.0.0.1" && self.port == port)
     }
 
     fn as_http_upstream(&self, ignore_port: u16) -> Option<UpstreamProxy> {
@@ -103,7 +107,7 @@ pub struct SystemProxyActivation {
     pub chained_upstream: Option<UpstreamProxy>,
     /// Active OS network services routed through AdShield.
     pub active_services: Vec<String>,
-    /// Whether OS system-wide proxy settings were actually updated (true on macOS / fake; false if manual).
+    /// Whether AdShield took ownership of the OS proxy settings.
     pub os_configured: bool,
 }
 
@@ -119,16 +123,53 @@ struct FakeProxyState {
 static HEADLESS_FAKE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static FAKE_STATE: OnceLock<Mutex<FakeProxyState>> = OnceLock::new();
 #[cfg(target_os = "macos")]
-static ACTIVE_BACKUP: OnceLock<Mutex<Option<SystemProxyBackup>>> = OnceLock::new();
+mod macos;
 static SIGNAL_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 fn fake_state() -> &'static Mutex<FakeProxyState> {
     FAKE_STATE.get_or_init(|| Mutex::new(FakeProxyState::default()))
 }
 
-#[cfg(target_os = "macos")]
-fn active_backup() -> &'static Mutex<Option<SystemProxyBackup>> {
-    ACTIVE_BACKUP.get_or_init(|| Mutex::new(None))
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+static CHANGES: std::sync::LazyLock<tokio::sync::watch::Sender<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(()).0);
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+extern "C" fn network_changed() {
+    CHANGES.send_replace(());
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) struct ProxyChanges {
+    pub events: tokio::sync::watch::Receiver<()>,
+    #[cfg(target_os = "macos")]
+    _observer: Option<macos::Observer>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn observe_changes() -> ProxyChanges {
+    ProxyChanges {
+        events: CHANGES.subscribe(),
+        #[cfg(target_os = "macos")]
+        _observer: if is_headless_fake() {
+            None
+        } else {
+            macos::Observer::start()
+        },
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn owns_system_proxy(port: u16) -> bool {
+    if cfg!(test) || is_headless_fake() {
+        return fake_state()
+            .lock()
+            .is_ok_and(|state| state.active_port == Some(port));
+    }
+    #[cfg(target_os = "macos")]
+    return macos::owns_system_proxy(port);
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// Returns `true` when running inside headless `nsh test`.
@@ -178,6 +219,11 @@ impl Fake for HeadlessSystemProxyFake {
                         UpstreamProxy::Http { host, port }
                     });
                 }
+                guard.active_port = None;
+                #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+                if args.get(1).and_then(JsonValue::as_bool) != Some(false) {
+                    network_changed();
+                }
                 Ok(JsonValue::Null)
             }
             "failNextEnable" => {
@@ -214,6 +260,7 @@ impl Fake for HeadlessSystemProxyFake {
             }
             "state" => Ok(serde_json::json!({
                 "activePort": guard.active_port,
+                "externalUpstream": guard.initial_upstream.as_ref().map(UpstreamProxy::display_addr),
                 "chainedUpstream": guard.chained_upstream.as_ref().map(UpstreamProxy::display_addr),
                 "restoreCount": guard.restore_count,
             })),
@@ -233,26 +280,31 @@ pub fn enable_system_proxy(
     adshield_port: u16,
     on_upstream_detected: impl FnOnce(Option<UpstreamProxy>),
 ) -> Result<SystemProxyActivation, String> {
-    if is_headless_fake() {
+    if cfg!(test) || is_headless_fake() {
         let mut guard = fake_state()
             .lock()
             .map_err(|_| "fake state lock error".to_owned())?;
         if let Some(err) = guard.fail_next_enable.take() {
             return Err(err);
         }
-        guard.active_port = Some(adshield_port);
+        let os_configured = guard.initial_upstream.is_none();
+        guard.active_port = os_configured.then_some(adshield_port);
         guard.chained_upstream = guard.initial_upstream.clone();
         on_upstream_detected(guard.chained_upstream.clone());
         return Ok(SystemProxyActivation {
             chained_upstream: guard.chained_upstream.clone(),
-            active_services: vec!["Wi-Fi".to_owned()],
-            os_configured: true,
+            active_services: if os_configured {
+                vec!["Wi-Fi".to_owned()]
+            } else {
+                Vec::new()
+            },
+            os_configured,
         });
     }
 
     #[cfg(target_os = "macos")]
     {
-        enable_macos_system_proxy(adshield_port, on_upstream_detected)
+        macos::enable(adshield_port, on_upstream_detected)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -269,16 +321,20 @@ pub fn enable_system_proxy(
 /// Restores the OS system proxy to the exact snapshot saved before AdShield activation
 /// (preserving any manual change the user made in another app or System Settings).
 pub fn restore_system_proxy() {
-    if is_headless_fake() {
-        if let Ok(mut guard) = fake_state().lock()
-            && guard.active_port.take().is_some()
-        {
+    if cfg!(test) || is_headless_fake() {
+        if let Ok(mut guard) = fake_state().lock() {
             guard.chained_upstream = None;
-            guard.restore_count += 1;
+            if guard.active_port.take().is_some() {
+                guard.restore_count += 1;
+            }
         }
     } else {
         #[cfg(target_os = "macos")]
-        restore_macos_system_proxy();
+        {
+            if let Err(err) = macos::restore() {
+                tracing::warn!(error = %err, "macOS proxy restore pending");
+            }
+        }
     }
 }
 
@@ -290,7 +346,7 @@ pub fn restore_system_proxy() {
 /// thread and standalone Tokio runtime), falling back to a dedicated current-thread runtime only
 /// if no runtime is currently active.
 pub fn install_exit_restore_handler() {
-    if is_headless_fake() || SIGNAL_HOOK_INSTALLED.swap(true, Ordering::SeqCst) {
+    if cfg!(test) || is_headless_fake() || SIGNAL_HOOK_INSTALLED.swap(true, Ordering::SeqCst) {
         return;
     }
 
@@ -485,13 +541,14 @@ pub fn parse_networksetup_bypass_domains(stdout: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for line in stdout.lines() {
         let entry = line.trim();
-        if entry.is_empty()
-            || entry.eq_ignore_ascii_case("empty")
-            || !is_valid_bypass_domain(entry)
+        if entry.is_empty() || entry.eq_ignore_ascii_case("empty") || !is_valid_bypass_domain(entry)
         {
             continue;
         }
-        if !out.iter().any(|existing| existing.eq_ignore_ascii_case(entry)) {
+        if !out
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(entry))
+        {
             out.push(entry.to_owned());
         }
     }
@@ -558,26 +615,27 @@ pub fn should_restore_bypass_domains<'a>(
     current: Option<&ServiceProxySnapshot>,
 ) -> Option<&'a [String]> {
     let saved = orig.bypass_domains.as_deref()?;
-    if let Some(cur) = current {
-        let still_owned = cur.web.points_to_local_port(adshield_port)
-            || cur.secure_web.points_to_local_port(adshield_port)
-            || cur.socks.points_to_local_port(adshield_port);
-        if !still_owned {
-            return None;
-        }
-    }
-    Some(saved)
+    let cur = current?;
+    let still_owned = cur.web.points_to_local_port(adshield_port)
+        || cur.secure_web.points_to_local_port(adshield_port)
+        || (orig.socks.enabled && cur.socks.points_to_local_port(adshield_port));
+    let applied = merge_bypass_domains(saved, REQUIRED_LOCAL_BYPASS_DOMAINS);
+    let restored = cur.web.matches_restored(&orig.web, adshield_port)
+        && cur
+            .secure_web
+            .matches_restored(&orig.secure_web, adshield_port)
+        && cur.socks.matches_restored(&orig.socks, adshield_port);
+    ((still_owned || restored)
+        && cur.service == orig.service
+        && cur.bypass_domains.as_deref() == Some(&applied)
+        && saved != applied)
+        .then_some(saved)
 }
 
 /// Validates that a proxy endpoint has a safe hostname/IP and a valid TCP port (`1..=65535`).
 #[must_use]
 pub fn is_valid_proxy_endpoint(host: &str, port: u16) -> bool {
     port > 0 && is_valid_proxy_host(host)
-}
-
-#[cfg(target_os = "macos")]
-fn is_valid_service_name(service: &str) -> bool {
-    !service.is_empty() && !service.starts_with('-') && !service.chars().any(char::is_control)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -618,7 +676,7 @@ fn ensure_not_symlink(path: &std::path::Path) -> std::io::Result<()> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn read_backup_file(path: &std::path::Path) -> Option<SystemProxyBackup> {
+fn read_backup_file<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Option<T> {
     use std::io::Read as _;
 
     let meta = std::fs::symlink_metadata(path).ok()?;
@@ -643,11 +701,11 @@ fn read_backup_file(path: &std::path::Path) -> Option<SystemProxyBackup> {
     }
     let mut raw = String::new();
     file.read_to_string(&mut raw).ok()?;
-    serde_json::from_str::<SystemProxyBackup>(&raw).ok()
+    serde_json::from_str(&raw).ok()
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn write_backup_file(path: &std::path::Path, backup: &SystemProxyBackup) -> std::io::Result<()> {
+fn write_backup_file(path: &std::path::Path, backup: &impl Serialize) -> std::io::Result<()> {
     use std::io::Write as _;
 
     let parent = path.parent().ok_or_else(|| {
@@ -710,291 +768,6 @@ fn write_backup_file(path: &std::path::Path, backup: &SystemProxyBackup) -> std:
         let _ = std::fs::remove_file(&tmp_path);
     }
     write_res
-}
-
-#[cfg(target_os = "macos")]
-fn remove_backup_file(path: &std::path::Path) {
-    if let Ok(meta) = std::fs::symlink_metadata(path)
-        && meta.file_type().is_file()
-        && !meta.file_type().is_symlink()
-    {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn run_networksetup(args: &[&str]) -> Result<String, String> {
-    let output = std::process::Command::new("/usr/sbin/networksetup")
-        .args(args)
-        .output()
-        .map_err(|e| format!("failed to run networksetup: {e}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        let detail = if !stderr.is_empty() { stderr } else { stdout };
-        Err(format!("networksetup {} failed: {detail}", args.join(" ")))
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn snapshot_service(service: &str) -> Result<ServiceProxySnapshot, String> {
-    let web_out = run_networksetup(&["-getwebproxy", service])?;
-    let secure_out = run_networksetup(&["-getsecurewebproxy", service])?;
-    let socks_out = run_networksetup(&["-getsocksfirewallproxy", service])?;
-    let bypass_domains = run_networksetup(&["-getproxybypassdomains", service])
-        .ok()
-        .map(|out| parse_networksetup_bypass_domains(&out));
-    Ok(ServiceProxySnapshot {
-        service: service.to_owned(),
-        web: parse_networksetup_proxy(&web_out),
-        secure_web: parse_networksetup_proxy(&secure_out),
-        socks: parse_networksetup_proxy(&socks_out),
-        bypass_domains,
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn discover_active_macos_services() -> Result<Vec<String>, String> {
-    let list_out = run_networksetup(&["-listallnetworkservices"])?;
-    let all = parse_networksetup_services(&list_out);
-    let mut active = Vec::new();
-    for svc in &all {
-        if let Ok(info) = run_networksetup(&["-getinfo", svc])
-            && networksetup_info_is_active(&info)
-        {
-            active.push(svc.clone());
-        }
-    }
-    if active.is_empty() {
-        if let Some(wifi) = all.iter().find(|s| s.eq_ignore_ascii_case("Wi-Fi")) {
-            active.push(wifi.clone());
-        } else if let Some(first) = all.first() {
-            active.push(first.clone());
-        }
-    }
-    Ok(active)
-}
-
-#[cfg(target_os = "macos")]
-fn enable_macos_system_proxy(
-    adshield_port: u16,
-    on_upstream_detected: impl FnOnce(Option<UpstreamProxy>),
-) -> Result<SystemProxyActivation, String> {
-    let active_services = discover_active_macos_services()?;
-    if active_services.is_empty() {
-        return Err("No active macOS network service found".to_owned());
-    }
-
-    let mut current_snapshots = Vec::with_capacity(active_services.len());
-    for svc in &active_services {
-        current_snapshots.push(snapshot_service(svc)?);
-    }
-
-    // Crash recovery: if a prior AdShield process was SIGKILLed leaving the system proxy on its
-    // stale port, reuse the saved original snapshot so we never lose the user's original settings.
-    let backup_path = backup_file_path();
-    let recovered_services = backup_path
-        .as_deref()
-        .and_then(read_backup_file)
-        .filter(|stale| {
-            current_snapshots.iter().any(|cur| {
-                cur.web.points_to_local_port(stale.adshield_port)
-                    || cur.secure_web.points_to_local_port(stale.adshield_port)
-                    || cur.socks.points_to_local_port(stale.adshield_port)
-            })
-        })
-        .map(|stale| stale.services);
-
-    // Also reuse our own in-memory backup if re-enabling while already pointing to us.
-    let existing_mem = active_backup()
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
-        .filter(|prev| {
-            current_snapshots.iter().any(|cur| {
-                cur.web.points_to_local_port(prev.adshield_port)
-                    || cur.secure_web.points_to_local_port(prev.adshield_port)
-                    || cur.socks.points_to_local_port(prev.adshield_port)
-            })
-        })
-        .map(|prev| prev.services);
-
-    let original_services = existing_mem
-        .or(recovered_services)
-        .unwrap_or(current_snapshots);
-
-    let backup = SystemProxyBackup {
-        adshield_port,
-        services: original_services,
-    };
-    let chained_upstream = detect_upstream_from_backup(&backup, adshield_port);
-    tracing::debug!(
-        service_count = active_services.len(),
-        has_chained_upstream = chained_upstream.is_some(),
-        "Enabling macOS system proxy"
-    );
-
-    // Arm upstream chaining (if an existing local proxy was detected) BEFORE switching macOS system proxy.
-    on_upstream_detected(chained_upstream.clone());
-
-    // Persist backup BEFORE mutating any OS network settings.
-    if let Some(ref path) = backup_path
-        && let Err(err) = write_backup_file(path, &backup)
-    {
-        tracing::warn!(error = %err, "Failed to persist macOS system proxy backup file");
-    }
-    if let Ok(mut guard) = active_backup().lock() {
-        *guard = Some(backup.clone());
-    }
-
-    let port_str = adshield_port.to_string();
-    for svc_snap in &backup.services {
-        let svc = svc_snap.service.as_str();
-        if !is_valid_service_name(svc) {
-            continue;
-        }
-        let apply_res = (|| -> Result<(), String> {
-            run_networksetup(&["-setwebproxy", svc, "127.0.0.1", &port_str])?;
-            run_networksetup(&["-setsecurewebproxy", svc, "127.0.0.1", &port_str])?;
-            // If SOCKS was originally enabled (e.g. a local mixed-port proxy), route SOCKS through
-            // AdShield too so SOCKS apps are filtered and chained onward to the upstream proxy.
-            if svc_snap.socks.enabled {
-                run_networksetup(&["-setsocksfirewallproxy", svc, "127.0.0.1", &port_str])?;
-            }
-            // Always merge required local/private bypass entries with the service's existing
-            // ExceptionsList (never skipping just because defaults like `*.local` exist).
-            let existing_bypass = svc_snap.bypass_domains.clone().unwrap_or_else(|| {
-                run_networksetup(&["-getproxybypassdomains", svc])
-                    .map(|out| parse_networksetup_bypass_domains(&out))
-                    .unwrap_or_default()
-            });
-            let merged_bypass =
-                merge_bypass_domains(&existing_bypass, REQUIRED_LOCAL_BYPASS_DOMAINS);
-            let bypass_args = build_networksetup_set_bypass_args(svc, &merged_bypass);
-            let bypass_arg_refs: Vec<&str> = bypass_args.iter().map(String::as_str).collect();
-            if let Err(err) = run_networksetup(&bypass_arg_refs) {
-                tracing::warn!(error = %err, "Failed updating macOS proxy bypass domains");
-            }
-            Ok(())
-        })();
-
-        if let Err(err) = apply_res {
-            tracing::warn!("Failed applying macOS system proxy; rolling back");
-            tracing::debug!(error = %err, "macOS system proxy apply error detail");
-            restore_macos_system_proxy();
-            return Err(err);
-        }
-    }
-
-    let active_names: Vec<String> = backup.services.iter().map(|s| s.service.clone()).collect();
-    tracing::debug!(
-        service_count = active_names.len(),
-        "macOS system proxy enabled"
-    );
-    Ok(SystemProxyActivation {
-        chained_upstream,
-        active_services: active_names,
-        os_configured: true,
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn restore_macos_protocol_proxy(
-    svc: &str,
-    adshield_port: u16,
-    orig: &ProxyEndpoint,
-    current: Option<&ProxyEndpoint>,
-    set_flag: &str,
-    state_flag: &str,
-    label: &str,
-) {
-    // Only restore each protocol if it STILL points to AdShield's port, so manual user
-    // changes made in another app or System Settings while AdShield ran are never overwritten.
-    if current.is_some_and(|c| !c.points_to_local_port(adshield_port)) {
-        return;
-    }
-    if orig.enabled && is_valid_proxy_endpoint(&orig.host, orig.port) {
-        let port = orig.port.to_string();
-        let _ = run_networksetup(&[set_flag, svc, &orig.host, &port]);
-    } else {
-        if orig.enabled {
-            tracing::warn!(
-                protocol = label,
-                "Skipping invalid restored proxy endpoint; turning off"
-            );
-        }
-        let _ = run_networksetup(&[state_flag, svc, "off"]);
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn restore_macos_system_proxy() {
-    let backup_path = backup_file_path();
-    let backup = active_backup()
-        .lock()
-        .ok()
-        .and_then(|mut g| g.take())
-        .or_else(|| backup_path.as_deref().and_then(read_backup_file));
-
-    let Some(backup) = backup else {
-        return;
-    };
-
-    tracing::debug!(
-        service_count = backup.services.len(),
-        "Restoring macOS system proxy from backup"
-    );
-
-    for orig in &backup.services {
-        let svc = orig.service.as_str();
-        if !is_valid_service_name(svc) {
-            tracing::warn!("Skipping invalid network service name in system proxy backup");
-            continue;
-        }
-        let current = snapshot_service(svc).ok();
-        restore_macos_protocol_proxy(
-            svc,
-            backup.adshield_port,
-            &orig.web,
-            current.as_ref().map(|c| &c.web),
-            "-setwebproxy",
-            "-setwebproxystate",
-            "HTTP",
-        );
-        restore_macos_protocol_proxy(
-            svc,
-            backup.adshield_port,
-            &orig.secure_web,
-            current.as_ref().map(|c| &c.secure_web),
-            "-setsecurewebproxy",
-            "-setsecurewebproxystate",
-            "HTTPS",
-        );
-        restore_macos_protocol_proxy(
-            svc,
-            backup.adshield_port,
-            &orig.socks,
-            current.as_ref().map(|c| &c.socks),
-            "-setsocksfirewallproxy",
-            "-setsocksfirewallproxystate",
-            "SOCKS",
-        );
-        if let Some(orig_bypass) =
-            should_restore_bypass_domains(backup.adshield_port, orig, current.as_ref())
-        {
-            let args = build_networksetup_set_bypass_args(svc, orig_bypass);
-            let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            if let Err(err) = run_networksetup(&arg_refs) {
-                tracing::warn!(error = %err, "Failed restoring macOS proxy bypass domains");
-            }
-        }
-    }
-
-    if let Some(ref path) = backup_path {
-        remove_backup_file(path);
-    }
 }
 
 #[cfg(test)]
@@ -1152,7 +925,7 @@ Authenticated Proxy Enabled: 0
             let symlink_path = app_dir.join("symlink-backup.json");
             std::os::unix::fs::symlink(&victim, &symlink_path).unwrap();
 
-            assert!(read_backup_file(&symlink_path).is_none());
+            assert!(read_backup_file::<SystemProxyBackup>(&symlink_path).is_none());
             assert!(write_backup_file(&symlink_path, &sample).is_err());
             assert_eq!(std::fs::read(&victim).unwrap(), b"{}");
         }
@@ -1214,7 +987,11 @@ Authenticated Proxy Enabled: 0
         assert_eq!(
             build_networksetup_set_bypass_args(
                 "Wi-Fi",
-                &["*.local".to_owned(), "169.254/16".to_owned(), "-bad".to_owned()]
+                &[
+                    "*.local".to_owned(),
+                    "169.254/16".to_owned(),
+                    "-bad".to_owned()
+                ]
             ),
             vec!["-setproxybypassdomains", "Wi-Fi", "*.local", "169.254/16"]
         );
@@ -1240,7 +1017,10 @@ Authenticated Proxy Enabled: 0
                 port: 17890,
             },
             socks: ProxyEndpoint::default(),
-            bypass_domains: Some(merged),
+            bypass_domains: Some(merge_bypass_domains(
+                orig_with_bypass.bypass_domains.as_ref().unwrap(),
+                REQUIRED_LOCAL_BYPASS_DOMAINS,
+            )),
         };
         let cur_other_app = ServiceProxySnapshot {
             service: "Wi-Fi".to_owned(),
@@ -1263,7 +1043,7 @@ Authenticated Proxy Enabled: 0
         );
         assert_eq!(
             should_restore_bypass_domains(17890, &orig_with_bypass, None),
-            Some(["*.local".to_owned(), "169.254/16".to_owned()].as_slice())
+            None
         );
         assert_eq!(
             should_restore_bypass_domains(17890, &orig_with_bypass, Some(&cur_other_app)),

@@ -151,7 +151,9 @@ pub async fn peel_inbound_stream<S: AsyncRead + AsyncWrite + Unpin>(
         .await
         .map_err(|_| ProxyError::Timeout("client handshake timed out"))??;
     if n == 0 {
-        return Err(ProxyError::Protocol("client closed before sending handshake".into()));
+        return Err(ProxyError::Protocol(
+            "client closed before sending handshake".into(),
+        ));
     }
 
     // 1. SOCKS5 (`0x05`)
@@ -182,10 +184,7 @@ pub async fn peel_inbound_stream<S: AsyncRead + AsyncWrite + Unpin>(
             break None;
         }
         // If we have a transparent direct target and the first bytes are clearly not ASCII HTTP method, stop early.
-        if default_direct_target.is_some()
-            && buf.len() >= 8
-            && !looks_like_http_prefix(&buf)
-        {
+        if default_direct_target.is_some() && buf.len() >= 8 && !looks_like_http_prefix(&buf) {
             break None;
         }
         let read_n = timeout(HANDSHAKE_TIMEOUT, stream.read(&mut tmp))
@@ -205,7 +204,9 @@ pub async fn peel_inbound_stream<S: AsyncRead + AsyncWrite + Unpin>(
                 target_port: port,
             });
         }
-        return Err(ProxyError::Protocol("incomplete or invalid HTTP proxy header".into()));
+        return Err(ProxyError::Protocol(
+            "incomplete or invalid HTTP proxy header".into(),
+        ));
     };
 
     let hdr_str = std::str::from_utf8(&buf[..hdr_end])
@@ -267,7 +268,9 @@ async fn peel_socks5<S: AsyncRead + AsyncWrite + Unpin>(
 
     if !methods.contains(&0x00) {
         let _ = stream.write_all(&[0x05, 0xFF]).await;
-        return Err(ProxyError::Protocol("SOCKS5 client requires unsupported auth".into()));
+        return Err(ProxyError::Protocol(
+            "SOCKS5 client requires unsupported auth".into(),
+        ));
     }
     stream.write_all(&[0x05, 0x00]).await?;
 
@@ -276,13 +279,17 @@ async fn peel_socks5<S: AsyncRead + AsyncWrite + Unpin>(
         .await
         .map_err(|_| ProxyError::Timeout("SOCKS5 request timed out"))??;
     if req[0] != 0x05 {
-        return Err(ProxyError::Protocol("invalid SOCKS5 version in request".into()));
+        return Err(ProxyError::Protocol(
+            "invalid SOCKS5 version in request".into(),
+        ));
     }
     if req[1] != 0x01 {
         let _ = stream
             .write_all(&[0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
             .await;
-        return Err(ProxyError::Protocol("unsupported SOCKS5 command (only CONNECT supported)".into()));
+        return Err(ProxyError::Protocol(
+            "unsupported SOCKS5 command (only CONNECT supported)".into(),
+        ));
     }
 
     let target_host = match req[3] {
@@ -316,7 +323,9 @@ async fn peel_socks5<S: AsyncRead + AsyncWrite + Unpin>(
             let _ = stream
                 .write_all(&[0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
                 .await;
-            return Err(ProxyError::Protocol("unsupported SOCKS5 address type".into()));
+            return Err(ProxyError::Protocol(
+                "unsupported SOCKS5 address type".into(),
+            ));
         }
     };
 
@@ -390,15 +399,7 @@ pub async fn send_tunnel_rejected<S: AsyncWrite + Unpin>(
 
 fn looks_like_http_prefix(buf: &[u8]) -> bool {
     const METHODS: &[&[u8]] = &[
-        b"CONNECT",
-        b"GET",
-        b"POST",
-        b"HEAD",
-        b"PUT",
-        b"DELETE",
-        b"OPTIONS",
-        b"PATCH",
-        b"TRACE",
+        b"CONNECT", b"GET", b"POST", b"HEAD", b"PUT", b"DELETE", b"OPTIONS", b"PATCH", b"TRACE",
     ];
     METHODS.iter().any(|m| {
         let len = m.len().min(buf.len());
@@ -535,13 +536,9 @@ impl OutboundDialer {
         target_port: u16,
     ) -> Result<(BoxedUpstreamStream, bool /* used_proxy */), ProxyError> {
         if let Some(proxy) = self.effective_proxy() {
-            let stream = dial_via_outbound_proxy(
-                proxy,
-                target_host,
-                target_port,
-                &self.policy.keepalive,
-            )
-            .await?;
+            let stream =
+                dial_via_outbound_proxy(proxy, target_host, target_port, &self.policy.keepalive)
+                    .await?;
             return Ok((stream, true));
         }
 
@@ -565,7 +562,9 @@ impl OutboundDialer {
         } else if let Some(ref resolver) = self.resolver {
             let ips = timeout(DIAL_TIMEOUT, resolver.resolve_host_ips(trimmed_host))
                 .await
-                .map_err(|_| ProxyError::Timeout("encrypted DNS lookup for upstream dial timed out"))?
+                .map_err(|_| {
+                    ProxyError::Timeout("encrypted DNS lookup for upstream dial timed out")
+                })?
                 .map_err(|err| match err {
                     HostResolveError::Blocked { .. } => ProxyError::Blocked(err.to_string()),
                     HostResolveError::InvalidHost(_)
@@ -631,15 +630,18 @@ async fn dial_via_outbound_proxy(
     target_port: u16,
     keepalive: &TcpKeepaliveConfig,
 ) -> Result<BoxedUpstreamStream, ProxyError> {
-    let tcp = timeout(DIAL_TIMEOUT, TcpStream::connect((proxy.host.as_str(), proxy.port)))
-        .await
-        .map_err(|_| ProxyError::Timeout("outbound proxy connect timed out"))?
-        .map_err(|e| {
-            ProxyError::Upstream(format!(
-                "outbound proxy {}:{} unreachable: {e}",
-                proxy.host, proxy.port
-            ))
-        })?;
+    let tcp = timeout(
+        DIAL_TIMEOUT,
+        TcpStream::connect((proxy.host.as_str(), proxy.port)),
+    )
+    .await
+    .map_err(|_| ProxyError::Timeout("outbound proxy connect timed out"))?
+    .map_err(|e| {
+        ProxyError::Upstream(format!(
+            "outbound proxy {}:{} unreachable: {e}",
+            proxy.host, proxy.port
+        ))
+    })?;
     configure_tcp_socket(&tcp, keepalive);
 
     match proxy.kind {
@@ -658,8 +660,10 @@ async fn dial_via_outbound_proxy(
             .map_err(|e| ProxyError::Upstream(e.to_string()))?
             .with_root_certificates(roots)
             .with_no_client_auth();
-            let server_name = rustls::pki_types::ServerName::try_from(proxy.host.clone())
-                .map_err(|_| ProxyError::Upstream(format!("invalid HTTPS proxy host `{}`", proxy.host)))?;
+            let server_name =
+                rustls::pki_types::ServerName::try_from(proxy.host.clone()).map_err(|_| {
+                    ProxyError::Upstream(format!("invalid HTTPS proxy host `{}`", proxy.host))
+                })?;
             let connector = TlsConnector::from(Arc::new(tls_cfg));
             let mut tls_stream = timeout(DIAL_TIMEOUT, connector.connect(server_name, tcp))
                 .await
@@ -710,7 +714,9 @@ async fn perform_http_connect_client<S: AsyncRead + AsyncWrite + Unpin>(
             .await
             .map_err(|_| ProxyError::Timeout("outbound HTTP CONNECT reply timed out"))??;
         if n == 0 {
-            return Err(ProxyError::Upstream("outbound HTTP proxy closed during CONNECT".into()));
+            return Err(ProxyError::Upstream(
+                "outbound HTTP proxy closed during CONNECT".into(),
+            ));
         }
         resp.push(byte[0]);
         if resp.ends_with(b"\r\n\r\n") {
@@ -746,13 +752,17 @@ async fn perform_socks5_client<S: AsyncRead + AsyncWrite + Unpin>(
         .await
         .map_err(|_| ProxyError::Timeout("outbound SOCKS5 greeting timed out"))??;
     if greeting[0] != 0x05 {
-        return Err(ProxyError::Upstream("invalid outbound SOCKS5 version".into()));
+        return Err(ProxyError::Upstream(
+            "invalid outbound SOCKS5 version".into(),
+        ));
     }
     if greeting[1] == 0x02 {
         let user = proxy.username.as_deref().unwrap_or("").as_bytes();
         let pass = proxy.password.as_deref().unwrap_or("").as_bytes();
         if user.len() > 255 || pass.len() > 255 {
-            return Err(ProxyError::Upstream("SOCKS5 credentials exceed 255 bytes".into()));
+            return Err(ProxyError::Upstream(
+                "SOCKS5 credentials exceed 255 bytes".into(),
+            ));
         }
         let mut auth = Vec::with_capacity(3 + user.len() + pass.len());
         auth.push(0x01);
@@ -786,7 +796,9 @@ async fn perform_socks5_client<S: AsyncRead + AsyncWrite + Unpin>(
     } else {
         let hb = target_host.as_bytes();
         if hb.len() > 255 {
-            return Err(ProxyError::Upstream("SOCKS5 hostname exceeds 255 bytes".into()));
+            return Err(ProxyError::Upstream(
+                "SOCKS5 hostname exceeds 255 bytes".into(),
+            ));
         }
         req.push(0x03);
         req.push(hb.len() as u8);
@@ -863,8 +875,12 @@ fn configure_tcp_socket(stream: &TcpStream, keepalive: &TcpKeepaliveConfig) {
     let _ = stream.set_nodelay(true);
     if keepalive.enabled {
         let ka = TcpKeepalive::new()
-            .with_time(Duration::from_secs(u64::from(keepalive.interval_secs.max(5))))
-            .with_interval(Duration::from_secs(u64::from(keepalive.timeout_secs.max(5))));
+            .with_time(Duration::from_secs(u64::from(
+                keepalive.interval_secs.max(5),
+            )))
+            .with_interval(Duration::from_secs(u64::from(
+                keepalive.timeout_secs.max(5),
+            )));
         let _ = SockRef::from(stream).set_tcp_keepalive(&ka);
     }
 }

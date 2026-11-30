@@ -157,7 +157,9 @@ impl DnsCache {
                 inner.hits += 1;
                 return CacheLookup::Fresh(bytes);
             }
-            if !entry.is_negative && now.saturating_duration_since(entry.expires_at) <= inner.stale_window {
+            if !entry.is_negative
+                && now.saturating_duration_since(entry.expires_at) <= inner.stale_window
+            {
                 let bytes = entry.response_wire.clone();
                 inner.hits += 1;
                 return CacheLookup::Stale(bytes);
@@ -455,7 +457,9 @@ impl EchConfigCache {
             if !inner.map.contains_key(&key) {
                 inner.order.push_back(key.clone());
             }
-            inner.map.insert(key, (ech_config_list, Instant::now() + ttl));
+            inner
+                .map
+                .insert(key, (ech_config_list, Instant::now() + ttl));
             while inner.map.len() > inner.capacity {
                 if let Some(oldest) = inner.order.pop_front() {
                     inner.map.remove(&oldest);

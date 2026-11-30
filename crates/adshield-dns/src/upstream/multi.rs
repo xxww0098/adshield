@@ -73,11 +73,14 @@ impl MultiUpstream {
                     }
                     Ok(Err(err)) => last_err = Some(err),
                     Err(join_err) => {
-                        last_err = Some(DnsError::Upstream(format!("upstream task failed: {join_err}")));
+                        last_err = Some(DnsError::Upstream(format!(
+                            "upstream task failed: {join_err}"
+                        )));
                     }
                 }
             }
-            return Err(last_err.unwrap_or_else(|| DnsError::Upstream("all parallel upstreams failed".into())));
+            return Err(last_err
+                .unwrap_or_else(|| DnsError::Upstream("all parallel upstreams failed".into())));
         }
 
         let mut last_err = None;
@@ -103,7 +106,8 @@ impl UpstreamTransport for MultiUpstream {
         original_dst: Option<SocketAddr>,
     ) -> ExchangeFuture<'a> {
         Box::pin(async move {
-            match Self::exchange_list(&self.primaries, self.strategy, query_wire, original_dst).await
+            match Self::exchange_list(&self.primaries, self.strategy, query_wire, original_dst)
+                .await
             {
                 Ok(resp) => Ok(resp),
                 Err(primary_err) => {

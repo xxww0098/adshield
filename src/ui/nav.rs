@@ -336,8 +336,20 @@ pub fn top_header(ctrl: AppController) -> impl IntoElement {
         .w_full()
         .items_center()
         .px(move || px(gutter_px()))
-        .pt(move || if is_compact_height() { px(6.0) } else { px(12.0) })
-        .pb(move || if is_compact_height() { px(4.0) } else { px(8.0) })
+        .pt(move || {
+            if is_compact_height() {
+                px(6.0)
+            } else {
+                px(12.0)
+            }
+        })
+        .pb(move || {
+            if is_compact_height() {
+                px(4.0)
+            } else {
+                px(8.0)
+            }
+        })
         .on_layout(move |frame: &Bounds<Points>| {
             layout_ctrl.header_bottom_y.set(frame.size.height.0);
         })
@@ -462,102 +474,108 @@ pub fn bottom_nav(ctrl: AppController) -> impl IntoElement {
                 .border_color(Palette::CARD_RING)
                 .shadow_md()
                 .px_2()
-                .py(move || if is_compact_height() { px(6.0) } else { px(8.0) })
-            .child(
-                tabs()
-                    .orientation(Some(Axis::Horizontal))
-                    .accessibility_label(Some("Primary Navigation".into()))
-                    // Native spring-gliding accent halo inside the floating NavigationDock.
-                    .indicator_style(move |s| {
-                        s.top_0()
-                            .bottom_0()
-                            .rounded(px(Radius::DOCK_HALO))
-                            .border_curve(BorderCurve::Continuous)
-                            .bg(move || accent.get().tokens().soft)
-                    })
-                    .relative()
-                    .flex_row()
-                    .gap_1()
-                    .children(NAV_ITEMS.into_iter().map(
-                        move |(kind, label, outline_svg, filled_svg)| {
-                            let select_ctrl = ctrl.clone();
-                            let icon_pop = active_icon_pop(move || active.get() == kind);
-
-                            tab()
-                                .selected(move || active.get() == kind)
-                                .accessibility_label(Some(label.into()))
-                                .on_press(move || {
-                                    select_ctrl.active_tab.set(kind);
-                                    if matches!(kind, AppTab::Activity | AppTab::Protection) {
-                                        select_ctrl.refresh_telemetry();
-                                    }
-                                    haptic(Haptic::Selection);
-                                })
-                                .cursor_pointer()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .min_h(px(46.0))
-                                .py_1()
-                                .px_1()
+                .py(move || {
+                    if is_compact_height() {
+                        px(6.0)
+                    } else {
+                        px(8.0)
+                    }
+                })
+                .child(
+                    tabs()
+                        .orientation(Some(Axis::Horizontal))
+                        .accessibility_label(Some("Primary Navigation".into()))
+                        // Native spring-gliding accent halo inside the floating NavigationDock.
+                        .indicator_style(move |s| {
+                            s.top_0()
+                                .bottom_0()
                                 .rounded(px(Radius::DOCK_HALO))
                                 .border_curve(BorderCurve::Continuous)
-                                .items_center()
-                                .justify_center()
-                                .gap_1()
-                                .bg(AdaptiveColor::TRANSPARENT)
-                                .transition()
-                                .duration(DURATION_FEEDBACK_MS)
-                                .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                                .active(|s| s.scale(0.93).opacity(0.84))
-                                .focus_visible(move |s| {
-                                    s.ring(px(2.0))
-                                        .ring_color(move || accent.get().tokens().primary)
-                                })
-                                .child(
-                                    view()
-                                        .items_center()
-                                        .justify_center()
-                                        .bind_scale(&icon_pop)
-                                        .child(
-                                            glyph_reactive(
-                                                move || {
-                                                    if active.get() == kind {
-                                                        filled_svg
-                                                    } else {
-                                                        outline_svg
-                                                    }
-                                                },
-                                                20.0,
-                                                move || {
-                                                    if active.get() == kind {
-                                                        accent.get().tokens().primary
-                                                    } else {
-                                                        Palette::TEXT_MUTED
-                                                    }
-                                                },
-                                            )
+                                .bg(move || accent.get().tokens().soft)
+                        })
+                        .relative()
+                        .flex_row()
+                        .gap_1()
+                        .children(NAV_ITEMS.into_iter().map(
+                            move |(kind, label, outline_svg, filled_svg)| {
+                                let select_ctrl = ctrl.clone();
+                                let icon_pop = active_icon_pop(move || active.get() == kind);
+
+                                tab()
+                                    .selected(move || active.get() == kind)
+                                    .accessibility_label(Some(label.into()))
+                                    .on_press(move || {
+                                        select_ctrl.active_tab.set(kind);
+                                        if matches!(kind, AppTab::Activity | AppTab::Protection) {
+                                            select_ctrl.refresh_telemetry();
+                                        }
+                                        haptic(Haptic::Selection);
+                                    })
+                                    .cursor_pointer()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .min_h(px(46.0))
+                                    .py_1()
+                                    .px_1()
+                                    .rounded(px(Radius::DOCK_HALO))
+                                    .border_curve(BorderCurve::Continuous)
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_1()
+                                    .bg(AdaptiveColor::TRANSPARENT)
+                                    .transition()
+                                    .duration(DURATION_FEEDBACK_MS)
+                                    .ease_bezier(0.16, 1.0, 0.3, 1.0)
+                                    .active(|s| s.scale(0.93).opacity(0.84))
+                                    .focus_visible(move |s| {
+                                        s.ring(px(2.0))
+                                            .ring_color(move || accent.get().tokens().primary)
+                                    })
+                                    .child(
+                                        view()
+                                            .items_center()
+                                            .justify_center()
+                                            .bind_scale(&icon_pop)
+                                            .child(
+                                                glyph_reactive(
+                                                    move || {
+                                                        if active.get() == kind {
+                                                            filled_svg
+                                                        } else {
+                                                            outline_svg
+                                                        }
+                                                    },
+                                                    20.0,
+                                                    move || {
+                                                        if active.get() == kind {
+                                                            accent.get().tokens().primary
+                                                        } else {
+                                                            Palette::TEXT_MUTED
+                                                        }
+                                                    },
+                                                )
+                                                .transition_colors()
+                                                .duration(DURATION_FEEDBACK_MS),
+                                            ),
+                                    )
+                                    .child(
+                                        text(move || language.get().resolve().tab_label(kind))
+                                            .truncate()
+                                            .text_size(px(Type::CAPTION))
+                                            .line_height(px(Leading::CAPTION))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(move || {
+                                                if active.get() == kind {
+                                                    accent.get().tokens().primary
+                                                } else {
+                                                    Palette::TEXT_MUTED
+                                                }
+                                            })
                                             .transition_colors()
                                             .duration(DURATION_FEEDBACK_MS),
-                                        ),
-                                )
-                                .child(
-                                    text(move || language.get().resolve().tab_label(kind))
-                                        .truncate()
-                                        .text_size(px(Type::CAPTION))
-                                        .line_height(px(Leading::CAPTION))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || {
-                                            if active.get() == kind {
-                                                accent.get().tokens().primary
-                                            } else {
-                                                Palette::TEXT_MUTED
-                                            }
-                                        })
-                                        .transition_colors()
-                                        .duration(DURATION_FEEDBACK_MS),
-                                )
-                        },
-                    )),
-            ),
-    )
+                                    )
+                            },
+                        )),
+                ),
+        )
 }

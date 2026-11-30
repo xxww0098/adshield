@@ -129,6 +129,9 @@ mod tests {
             &["assistant@adshield.local"],
         );
         let parsed_ff: serde_json::Value = serde_json::from_str(&ff_json).expect("valid ff json");
-        assert_eq!(parsed_ff["allowed_extensions"][0], "assistant@adshield.local");
+        assert_eq!(
+            parsed_ff["allowed_extensions"][0],
+            "assistant@adshield.local"
+        );
     }
 }

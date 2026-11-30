@@ -11,7 +11,9 @@ use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header};
 use parking_lot::Mutex;
 use regex::{Regex, RegexBuilder};
 
-use super::{ImmediateHttpResponse, PROTECTED_FRAMING_HEADERS, TRACKING_QUERY_PARAMS, stealth_bits};
+use super::{
+    ImmediateHttpResponse, PROTECTED_FRAMING_HEADERS, TRACKING_QUERY_PARAMS, stealth_bits,
+};
 use crate::content_transform::apply_replace_rules;
 
 const MAX_REMOVE_PARAM_REGEX_CACHE: usize = 256;
@@ -59,7 +61,11 @@ enum RemoveParamRule<'a> {
     ExactKey(&'a str),
 }
 
-pub(super) fn build_block_page_response(url: &str, reason: &str, token: &str) -> ImmediateHttpResponse {
+pub(super) fn build_block_page_response(
+    url: &str,
+    reason: &str,
+    token: &str,
+) -> ImmediateHttpResponse {
     let body = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Blocked by AdShield</title></head><body><h1>Blocked ({reason})</h1><p>{url}</p><meta name=\"adshield-bypass-token\" content=\"{token}\"></body></html>"
     );
@@ -178,7 +184,10 @@ pub(super) fn apply_stealth_request_transforms(
     }
 
     if stealth.send_do_not_track {
-        headers.insert(HeaderName::from_static("dnt"), HeaderValue::from_static("1"));
+        headers.insert(
+            HeaderName::from_static("dnt"),
+            HeaderValue::from_static("1"),
+        );
         flags |= stealth_bits::SENT_DNT;
         modified = true;
     }
@@ -192,7 +201,9 @@ pub(super) fn apply_stealth_request_transforms(
         modified = true;
     }
 
-    if stealth.hide_referrer_from_third_parties && third_party && headers.contains_key(header::REFERER)
+    if stealth.hide_referrer_from_third_parties
+        && third_party
+        && headers.contains_key(header::REFERER)
     {
         if let Ok(val) = HeaderValue::from_str(&format!("https://{host}/")) {
             headers.insert(header::REFERER, val);
@@ -289,9 +300,16 @@ pub(super) fn apply_url_transforms_to_uri(uri: &mut Uri, rules: &[String]) -> bo
     false
 }
 
-pub(super) fn enforce_safe_search_on_request(host: &str, uri: &mut Uri, headers: &mut HeaderMap) -> bool {
+pub(super) fn enforce_safe_search_on_request(
+    host: &str,
+    uri: &mut Uri,
+    headers: &mut HeaderMap,
+) -> bool {
     let h = host.to_ascii_lowercase();
-    headers.insert(HeaderName::from_static("prefer"), HeaderValue::from_static("safe"));
+    headers.insert(
+        HeaderName::from_static("prefer"),
+        HeaderValue::from_static("safe"),
+    );
     let changed = true;
 
     if domain_matches_suffix(&h, "youtube.com") {
@@ -301,16 +319,16 @@ pub(super) fn enforce_safe_search_on_request(host: &str, uri: &mut Uri, headers:
         );
     }
 
-    let param_to_add = if domain_matches_suffix(&h, "google.com") && uri.path().starts_with("/search")
-    {
-        Some(("safe", "active"))
-    } else if domain_matches_suffix(&h, "bing.com") && uri.path().starts_with("/search") {
-        Some(("adlt", "strict"))
-    } else if domain_matches_suffix(&h, "duckduckgo.com") {
-        Some(("kp", "1"))
-    } else {
-        None
-    };
+    let param_to_add =
+        if domain_matches_suffix(&h, "google.com") && uri.path().starts_with("/search") {
+            Some(("safe", "active"))
+        } else if domain_matches_suffix(&h, "bing.com") && uri.path().starts_with("/search") {
+            Some(("adlt", "strict"))
+        } else if domain_matches_suffix(&h, "duckduckgo.com") {
+            Some(("kp", "1"))
+        } else {
+            None
+        };
 
     if let Some((k, v)) = param_to_add {
         let q = uri.query().unwrap_or("");
@@ -425,4 +443,3 @@ mod tests {
         assert_eq!(uri3.to_string(), "/p?keep=1");
     }
 }
-

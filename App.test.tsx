@@ -7,6 +7,16 @@ import { describe, expect, open, test } from "nsh/test";
 
 type OpenedApp = Awaited<ReturnType<typeof open>>;
 
+function iosVpnHandlers(active = false) {
+  return {
+    "vpn.getStatus": () => ({ active }),
+    "vpn.setEnabled": (data: unknown) => {
+      active = (data as { enabled: boolean }).enabled;
+      return { ok: true, enabled: active, active };
+    },
+  };
+}
+
 /** Accepts the explicit Guideline 5.4 privacy & data-handling disclosure and enables protection. */
 async function acceptConsentAndEnable(app: OpenedApp) {
   await app.press("label:Toggle Protection");
@@ -29,6 +39,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
   test("iPhone (iOS): boots with 0 built-in rules, shows BYOL CTA, gates activation on Privacy Disclosure consent, auto-syncs HTTPS URL source, and respects pause/resume", async () => {
     const app = await open(".", {
       platform: "ios",
+      host: { handlers: iosVpnHandlers() },
       width: 390,
       height: 844,
       safeArea: { top: 47, bottom: 34 },
@@ -168,6 +179,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
   test("Activity log filtering, $important one-tap Allowlist, In-Memory Activity Log pause, and Privacy & Legal card", async () => {
     const app = await open(".", {
       platform: "ios",
+      host: { handlers: iosVpnHandlers() },
       network: {
         "https://filters.example.test/security.txt": {
           status: 200,
@@ -262,6 +274,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
   test("Filters: zero bundled presets, elevated HTTPS-only URL source with auto-derived name, immediate sync, captive-portal error retention, and persistence", async () => {
     const app = await open(".", {
       platform: "ios",
+      host: { handlers: iosVpnHandlers() },
       width: 320,
       height: 568,
       network: {
@@ -347,9 +360,139 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(restarted.texts()).toContain("URL");
   });
 
+  test("iOS uses confirmed system status after restart, while connecting, and without a host", async () => {
+    const storage = { adshield_state_v1: JSON.stringify({ privacy_consent_accepted: true, protection_enabled: true }) };
+    const missing = await open(".", { platform: "ios", storage });
+    expect(missing.texts()).toContain("Protection Paused");
+    await missing.press("label:Toggle Protection");
+    await missing.waitUntil(() => missing.texts().some(t => t.includes("DNS Rules")));
+    expect(missing.texts()).toContain("Protection Paused");
+
+    const app = await open(".", { platform: "ios", storage, host: { handlers: {
+      "vpn.getStatus": () => ({ active: false }),
+      "vpn.setEnabled": () => ({ ok: true, enabled: true, active: false, pending: true }),
+    } } });
+    expect(app.texts()).toContain("Protection Paused");
+    await app.press("label:Toggle Protection");
+    await app.waitUntil(() => app.texts().includes("Connecting VPN…"));
+    expect(app.texts()).not.toContain("Protection Active");
+    await app.host.send("vpn.status", { active: true });
+    expect(app.texts()).toContain("Protection Active");
+    await app.host.send("vpn.status", { active: false });
+    expect(app.texts()).toContain("Protection Paused");
+  });
+
+  for (const platform of ["android", "ios"] as const) {
+    test(`VPN coexistence on ${platform}: exports DNS rules on a paused phone without requesting a tunnel`, async () => {
+      const width = platform === "android" ? 320 : 390;
+      const app = await open(".", {
+        platform, width, height: 844,
+        storage: platform === "android" ? {
+          adshield_state_v1: JSON.stringify({ privacy_consent_accepted: true, protection_enabled: true }),
+        } : {},
+        host: { handlers: { "vpn.syncConfig": () => ({}), "vpn.setEnabled": () => ({}) } },
+      });
+      expect(app.texts()).toContain("Protection Paused");
+      await addCustomRule(app, "||tracker.example.test^");
+      await addCustomRule(app, "@@||allowed.tracker.example.test^");
+      await addCustomRule(app, "##.sponsor");
+      expect(app.texts()).toContain("Protection Paused");
+      await app.press("label:Filters");
+      await app.press("Export");
+      const button = app.layout("label:DNS Rules");
+      expect(button).not.toBeNull();
+      expect(button!.x).toBeGreaterThanOrEqual(0);
+      expect(button!.x + button!.width).toBeLessThanOrEqual(width);
+      await app.press("label:DNS Rules");
+      await app.press("label:Copy Exported Rules");
+      const rules = (app.clipboard() ?? "").trim().split("\n");
+      expect(rules).toContain("||tracker.example.test^");
+      expect(rules).toContain("@@||allowed.tracker.example.test^");
+      expect(rules).not.toContain("##.sponsor");
+      await app.onShare({action: "shared"});
+      await app.press("label:Share Exported Rules");
+      await app.waitUntil(() => app.texts().includes("Shared DNS Rules"));
+      const sheet = app.shares()[0];
+      expect(sheet.files.length).toBe(0);
+      expect(sheet.text?.trim()).toBe(rules.join("\n"));
+      const configs = app.host.posts().filter((post) => post.name === "vpn.syncConfig");
+      expect(configs.length).toBeGreaterThan(0);
+      for (const post of configs) {
+        const { config } = post.data as { config: { update_on_demand: boolean; silent_background: boolean } };
+        expect(config.update_on_demand).toBe(false);
+        expect(config.silent_background).toBe(platform === "android");
+      }
+      if (platform === "ios") {
+        await app.press("label:Settings");
+        await app.press("label:Toggle Silent Background Mode");
+        const latest = app.host.posts().filter((post) => post.name === "vpn.syncConfig").at(-1);
+        const { config } = latest!.data as { config: Record<string, boolean> };
+        expect(config.update_on_demand).toBe(true);
+        expect(config.silent_background).toBe(true);
+        expect(config.protection_enabled).toBe(false);
+      } else {
+        await app.press("label:Protection");
+        await app.host.send("vpn.status", { active: true });
+        await app.host.send("vpn.status", { active: false });
+        expect(app.texts()).toContain("Protection Paused");
+      }
+      await addCustomRule(app, "||unsupported-record.example.test^$dnstype=65280");
+      await app.press("label:Filters");
+      await app.press("Export");
+      await app.press("label:DNS Rules");
+      expect(app.layout("id:dns-export-warning")).not.toBeNull();
+      expect(app.host.calls().some((call) => call.name === "vpn.setEnabled")).toBe(false);
+    });
+  }
+
+  test("a refused clipboard write preserves the clipboard and shows the write error", async () => {
+    const app = await open("./tests/fixtures/clipboard-denied/App.tsx", {
+      platform: "android", clipboard: "existing",
+    });
+    await app.press("label:Filters");
+    await app.press("Export");
+    await app.press("label:Copy Exported Rules");
+    await app.waitUntil(() => app.texts().includes("Could not write to the clipboard"));
+    expect(app.clipboard()).toBe("existing");
+    expect(app.texts().some(t => t.includes("to clipboard"))).toBe(false);
+  });
+
+  test("iOS and Android share 40,000 DNS rules as a file and report a cancelled share", async () => {
+    const rules = Array.from({length: 40000}, (_, i) => `||ad${i}.long-test.example.invalid^`);
+    const bytes = rules.join("\n").length + 1;
+    expect(bytes).toBe(1468890);
+    for (const platform of ["ios", "android"] as const) {
+      const app = await open(".", {
+        platform, width: 390, height: 844,
+        storage: { adshield_state_v1: JSON.stringify({ user_rules: rules }) },
+      });
+      await app.press("label:Filters");
+      await app.press("Export");
+      await app.press("label:DNS Rules");
+      expect(app.texts()).toContain(`40000 lines · ${bytes} bytes`);
+      expect(app.layout("label:Copy Exported Rules")).toBeNull();
+      await app.onShare({action: "dismissed"});
+      await app.press("label:Share Exported Rules");
+      await app.waitUntil(() => app.texts().includes("Share cancelled"));
+      expect(app.texts()).not.toContain("Shared DNS Rules");
+      await app.onShare({action: "shared", target: "files"});
+      await app.press("label:Share Exported Rules");
+      await app.waitUntil(() => app.texts().includes("Shared DNS Rules"));
+      const sheets = app.shares();
+      expect(sheets.length).toBe(2);
+      for (const sheet of sheets) {
+        expect(sheet.text ?? null).toBeNull();
+        expect(sheet.files.length).toBe(1);
+        expect(sheet.files[0].endsWith("/adshield-dns-rules.txt")).toBe(true);
+      }
+      expect(sheets[0].files[0] === sheets[1].files[0]).toBe(false);
+    }
+  });
+
   test("Filters: validates custom rules (cosmetic, allow, wildcard, regex rejection) and exports Safari JSON (empty & populated) & iOS Profile", async () => {
     const app = await open(".", {
       platform: "ios",
+      host: { handlers: iosVpnHandlers() },
       width: 390,
       height: 844,
     });
@@ -458,7 +601,8 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     // Fresh zh-CN Android boot auto-selects AliDNS DoH for direct mainland China connectivity
     await app.press("label:Settings");
     expect(app.texts()).toContain("AliDNS DoH (CN)");
-    expect(app.texts()).not.toContain("检查更新");
+    expect(app.layout("label:Check for Updates")).not.toBeNull();
+    expect(app.texts()).toContain("检查更新");
 
     // Add an excluded Android package
     await app.type("label:Bypass App Package Input", "com.example.bank");
@@ -554,6 +698,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       platform: "ios",
       host: {
         handlers: {
+          "vpn.getStatus": () => ({ active: false }),
           "vpn.setEnabled": async (data: unknown) => {
             if (toggleMode === "reject-json") {
               toggleMode = "allow";
@@ -567,7 +712,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
               toggleMode = "allow";
               return { ok: true, enabled: false, reason: "System VPN disabled by MDM profile" };
             }
-            return { ok: true, received: data };
+            return { ok: true, active: (data as { enabled: boolean }).enabled };
           },
           "vpn.syncConfig": () => ({ ok: true }),
           "vpn.setBypassApps": () => ({ ok: true }),
@@ -597,16 +742,16 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
 
     // 2. Accept consent & enable -> calls `vpn.setEnabled({ enabled: true })`
     await acceptConsentAndEnable(iosApp);
-    await iosApp.waitUntil(() => iosApp.host.calls().length >= 1);
-    expect(iosApp.host.calls()[0]).toEqual({
+    await iosApp.waitUntil(() => iosApp.host.calls().filter((c) => c.name === "vpn.setEnabled").length >= 1);
+    expect(iosApp.host.calls().filter((c) => c.name === "vpn.setEnabled")[0]).toEqual({
       name: "vpn.setEnabled",
       data: { enabled: true },
     });
 
     // Pause -> calls `vpn.setEnabled({ enabled: false })`
     await iosApp.press("label:Toggle Protection");
-    await iosApp.waitUntil(() => iosApp.host.calls().length >= 2);
-    expect(iosApp.host.calls()[1]).toEqual({
+    await iosApp.waitUntil(() => iosApp.host.calls().filter((c) => c.name === "vpn.setEnabled").length >= 2);
+    expect(iosApp.host.calls().filter((c) => c.name === "vpn.setEnabled")[1]).toEqual({
       name: "vpn.setEnabled",
       data: { enabled: false },
     });
@@ -721,6 +866,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
   test("Deep links: pure tab navigation opens directly, while mutating/sensitive adshield:// actions require explicit confirmation modal", async () => {
     const app = await open(".", {
       platform: "ios",
+      host: { handlers: iosVpnHandlers() },
       width: 390,
       height: 844,
       network: {
@@ -784,6 +930,49 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     await app.waitUntil(() => app.texts().includes("BLOCKED"));
   });
 
+  test("VPN coexistence: a failed macOS activation pauses protection and Retry respects the current proxy", async () => {
+    const mac = await open(".", { platform: "macos", width: 1040, height: 720 });
+    await mac.fake("system_proxy", "failNextEnable", ["PAC is active"]);
+    await acceptConsentAndEnable(mac);
+    await mac.waitUntil(() => mac.texts().some((t) => t.includes("PAC is active")));
+    expect(mac.texts()).toContain("Protection Paused");
+    await mac.fake("system_proxy", "setInitialUpstream", [{ host: "127.0.0.1", port: 7891 }]);
+    await mac.press("label:Retry");
+    await mac.waitUntil(() => mac.texts().some((t) => t.includes("Your system proxy is 127.0.0.1:7891")));
+    expect(mac.texts()).toContain("Local Proxy Ready");
+    await mac.press("label:Toggle Protection");
+    const state = await mac.fake("system_proxy", "state") as {
+      activePort: number | null; externalUpstream: string | null; restoreCount: number;
+    };
+    expect(state.activePort).toBeNull();
+    expect(state.externalUpstream).toBe("127.0.0.1:7891");
+    expect(state.restoreCount).toBe(0);
+  });
+
+  test("macOS updates the dashboard when another VPN takes over a running system proxy", async () => {
+    for (const trigger of ["network", "foreground", "home"]) {
+      const app = await open(".", { platform: "macos", width: 1040, height: 720 });
+      await app.fake("system_proxy", "setInitialUpstream", [null, false]);
+      await acceptConsentAndEnable(app);
+      await app.waitUntil(() => app.texts().some(t => t.includes("System proxy active")));
+      if (trigger === "foreground") await app.setLifecycle("background");
+      if (trigger === "home") await app.press("label:Settings");
+      await app.fake("system_proxy", "setInitialUpstream", [
+        { host: "127.0.0.1", port: 7892 }, trigger === "network",
+      ]);
+      if (trigger === "foreground") await app.setLifecycle("active");
+      if (trigger === "home") await app.press("label:Protection");
+      await app.waitUntil(() => app.texts().includes("Local Proxy Ready"));
+      expect(app.texts().some(t => t.includes("System proxy active"))).toBe(false);
+      const state = await app.fake("system_proxy", "state") as {
+        activePort: number | null, externalUpstream: string, restoreCount: number,
+      };
+      expect(state.activePort).toBeNull();
+      expect(state.externalUpstream).toBe("127.0.0.1:7892");
+      expect(state.restoreCount).toBe(0);
+    }
+  });
+
   test("Desktop (macOS, Windows, Linux) & Web: consent-gated system proxy takeover, proxy chaining, and cross-platform surface adaptation", async () => {
     // 1. macOS desktop: DOES NOT auto-enable system proxy before privacy consent!
     const mac = await open(".", {
@@ -833,7 +1022,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     // Pause restores OS system proxy cleanly
     await mac.press("id:hero-shield-toggle");
     await mac.waitUntil(() =>
-      mac.texts().some((t) => t.includes("已自动还原原有系统代理设置"))
+      mac.texts().some((t) => t.includes("代理过滤已暂停"))
     );
     const afterPause = (await mac.fake("system_proxy", "state")) as {
       activePort: number | null;
@@ -842,19 +1031,19 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(afterPause.activePort).toBeNull();
     expect(afterPause.restoreCount).toBeGreaterThanOrEqual(1);
 
-    // Pre-existing local proxy on 127.0.0.1:7890 is chained cleanly when resuming
+    // A VPN that already owns the system proxy keeps it. Browsers can opt into AdShield.
     await mac.fake("system_proxy", "setInitialUpstream", [
       { host: "127.0.0.1", port: 7890, kind: "http" },
     ]);
     await mac.press("id:hero-shield-toggle");
     await mac.waitUntil(() =>
-      mac.texts().some((t) => t.includes("串联现有本地代理（127.0.0.1:7890）"))
+      mac.texts().some((t) => t.includes("系统代理由 127.0.0.1:7890 管理"))
     );
     const chained = (await mac.fake("system_proxy", "state")) as {
       activePort: number | null;
       chainedUpstream: string | null;
     };
-    expect(chained.activePort).not.toBeNull();
+    expect(chained.activePort).toBeNull();
     expect(chained.chainedUpstream).toBe("127.0.0.1:7890");
 
     // Settings shows Desktop card, Updates card, Privacy & Legal card, Accent & Theme persistence, and `dig` command
@@ -930,13 +1119,15 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
 
     const restarted = await open(".", {
       platform: "ios",
+      host: { handlers: iosVpnHandlers(true) },
       locale: "zh-CN",
       storage: saved,
     });
-    expect(restarted.texts()).toContain("개인정보 보호 활성화");
+    await restarted.waitUntil(() => restarted.texts().includes("개인정보 보호 활성화"));
 
     const twApp = await open(".", {
       platform: "ios",
+      host: { handlers: iosVpnHandlers() },
       locale: "zh-TW",
     });
     expect(twApp.texts()).toContain("隱私防護已暫停");
@@ -952,7 +1143,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       clock: {},
       host: {
         handlers: {
-          "vpn.setEnabled": () => ({ ok: true }),
+          ...iosVpnHandlers(),
           "vpn.syncConfig": () => ({ ok: true }),
           "vpn.clearData": () => ({ ok: true }),
           "safari.syncRules": () => ({ ok: true }),
@@ -1085,22 +1276,28 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(android.layout("id:mobile-background-guide-card")).not.toBeNull();
     expect(android.layout("id:android-battery-oem-confirm-row")).toBeNull();
 
-    await android.press("label:Configure Battery Whitelist");
+    expect(android.texts()).toContain("设置省电策略");
+    await android.press("label:Open App Battery Settings");
     await android.waitUntil(
       () => android.layout("id:android-battery-oem-confirm-row") !== null
     );
-    await android.press("label:Confirm Battery Unrestricted");
-    await android.waitUntil(
-      () => android.layout("id:android-battery-oem-confirm-row") === null
-    );
-    expect(android.texts()).toContain("已确认");
+    await android.setLifecycle("background");
+    await android.setLifecycle("active");
+    expect(android.texts()).not.toContain("已确认");
 
     await android.press("label:Dismiss Background Guide");
     expect(android.layout("id:mobile-background-guide-card")).toBeNull();
     await android.press("label:Settings");
     expect(android.layout("id:mobile-background-settings-card")).not.toBeNull();
+    await android.press("label:Open App Battery Settings");
+    await android.press("label:Confirm Battery Unrestricted");
+    await android.waitUntil(
+      () => android.layout("id:android-battery-oem-confirm-row") === null
+    );
+    expect(android.texts()).toContain("已确认");
     await android.press("label:Reopen Background Guide");
     expect(android.layout("id:mobile-background-guide-card")).not.toBeNull();
+    expect(android.texts()).toContain("已确认");
 
     // 2. iOS: opt into status notification, enable protection, and verify lock-screen payload hides provider & counts
     const ios = await open(".", {
@@ -1110,7 +1307,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       locale: "en-US",
       host: {
         handlers: {
-          "vpn.setEnabled": () => ({ ok: true }),
+          ...iosVpnHandlers(),
           "vpn.syncConfig": () => ({ ok: true }),
           "vpn.setBypassApps": () => ({ ok: true }),
           "vpn.updateStatus": () => ({ ok: true }),
@@ -1120,6 +1317,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     });
     await acceptConsentAndEnable(ios);
     await ios.press("label:Settings");
+    expect(ios.layout("label:Open App Battery Settings")).toBeNull();
     await ios.press("label:Toggle Lock-Screen Status Display");
     await ios.setLifecycle("background");
     await ios.waitUntil(() =>

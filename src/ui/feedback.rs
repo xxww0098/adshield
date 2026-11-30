@@ -158,18 +158,12 @@ fn privacy_consent_modal(ctrl: AppController) -> impl IntoElement {
                     }))
                     .child(consent_bullet(move || {
                         SharedString::from(
-                            language
-                                .get()
-                                .resolve()
-                                .privacy_consent_bullet_zero_data(),
+                            language.get().resolve().privacy_consent_bullet_zero_data(),
                         )
                     }))
                     .child(consent_bullet(move || {
                         SharedString::from(
-                            language
-                                .get()
-                                .resolve()
-                                .privacy_consent_bullet_upstream(),
+                            language.get().resolve().privacy_consent_bullet_upstream(),
                         )
                     }))
                     .child(consent_bullet(move || {
@@ -295,10 +289,7 @@ fn https_mitm_wizard_modal(ctrl: AppController) -> impl IntoElement {
                     )
                     .child(consent_bullet(move || {
                         SharedString::from(
-                            language
-                                .get()
-                                .resolve()
-                                .https_mitm_wizard_bullet_local_ca(),
+                            language.get().resolve().https_mitm_wizard_bullet_local_ca(),
                         )
                     }))
                     .child(consent_bullet(move || {
@@ -342,9 +333,7 @@ fn https_mitm_wizard_modal(ctrl: AppController) -> impl IntoElement {
                     move || cancel.cancel_https_mitm_wizard(),
                 ))
                 .child(action_button(
-                    move || {
-                        SharedString::from(language.get().resolve().btn_enable_https_mitm())
-                    },
+                    move || SharedString::from(language.get().resolve().btn_enable_https_mitm()),
                     "Confirm Enable HTTPS Filtering",
                     true,
                     accent,
@@ -401,15 +390,19 @@ fn open_source_notices_modal(ctrl: AppController) -> impl IntoElement {
                             ),
                         ),
                 );
-            let footer = view().flex_row().items_center().justify_end().pt_1().child(
-                action_button(
-                    move || SharedString::from(language.get().resolve().btn_close()),
-                    "Close Open-Source Notices",
-                    true,
-                    accent,
-                    move || close.close_open_source_notices(),
-                ),
-            );
+            let footer =
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_end()
+                    .pt_1()
+                    .child(action_button(
+                        move || SharedString::from(language.get().resolve().btn_close()),
+                        "Close Open-Source Notices",
+                        true,
+                        accent,
+                        move || close.close_open_source_notices(),
+                    ));
 
             modal_shell(
                 "open-source-notices-modal",
@@ -420,12 +413,7 @@ fn open_source_notices_modal(ctrl: AppController) -> impl IntoElement {
                 move || accent.get().tokens().primary,
                 move || accent.get().tokens().soft,
                 move || {
-                    SharedString::from(
-                        language
-                            .get()
-                            .resolve()
-                            .open_source_notices_modal_title(),
-                    )
+                    SharedString::from(language.get().resolve().open_source_notices_modal_title())
                 },
                 body,
                 footer,
@@ -499,9 +487,9 @@ fn deep_link_confirm_modal(ctrl: AppController) -> impl IntoElement {
                                     text(move || match pending.get() {
                                         Some(PendingDeepLink::CheckDomain { domain }) => domain,
                                         Some(PendingDeepLink::AddSubscription { name, .. }) => name,
-                                        Some(PendingDeepLink::ApplyDnsStamp { summary, .. }) => {
-                                            summary
-                                        }
+                                        Some(PendingDeepLink::ApplyDnsStamp {
+                                            summary, ..
+                                        }) => summary,
                                         _ => String::new(),
                                     })
                                     .text_size(px(Type::BODY))

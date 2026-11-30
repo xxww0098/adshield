@@ -6,6 +6,26 @@ use super::Lang;
 use crate::state::{ExportFormat, FilterSubTab};
 
 impl Lang {
+    pub const fn dns_export_warning(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Some rules may behave differently in your VPN. Review the compatibility notes at the start of the list before exporting."
+            }
+            Self::ZhHans => {
+                "部分规则导入 VPN 后可能有差异。复制、分享或保存前，请查看列表开头的兼容性说明。"
+            }
+            Self::ZhHant => {
+                "部分規則匯入 VPN 後可能有差異。複製、分享或儲存前，請查看清單開頭的相容性說明。"
+            }
+            Self::Ja => {
+                "VPN で一部のルールの動作が変わる場合があります。書き出す前にリスト冒頭の互換性に関する注記を確認してください。"
+            }
+            Self::Ko => {
+                "일부 규칙은 VPN에서 다르게 동작할 수 있습니다. 내보내기 전에 목록 상단의 호환성 안내를 확인하세요."
+            }
+        }
+    }
+
     #[must_use]
     pub const fn filter_subtab(self, tab: FilterSubTab) -> &'static str {
         match (self, tab) {
@@ -591,11 +611,11 @@ impl Lang {
     #[must_use]
     pub const fn export_header(self) -> &'static str {
         match self {
-            Self::En => "Safari Content Blocker & Encrypted DNS Profile",
-            Self::ZhHans => "Safari 内容拦截规则与加密 DNS 描述文件",
-            Self::ZhHant => "Safari 內容封鎖規則與加密 DNS 描述檔",
-            Self::Ja => "Safari コンテンツブロッカー・暗号化 DNS プロファイル",
-            Self::Ko => "Safari 콘텐츠 차단기 및 암호화 DNS 프로필",
+            Self::En => "Export rules and DNS profiles",
+            Self::ZhHans => "导出规则与 DNS 描述文件",
+            Self::ZhHant => "匯出規則與 DNS 描述檔",
+            Self::Ja => "ルールと DNS プロファイルを書き出す",
+            Self::Ko => "규칙 및 DNS 프로필 내보내기",
         }
     }
 
@@ -603,18 +623,31 @@ impl Lang {
     pub const fn export_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "Generate Safari rules or an encrypted DNS profile from your active configuration."
+                "To keep your VPN connected, leave AdShield protection paused and import DNS Rules into a client that supports AdGuard DNS filters."
             }
-            Self::ZhHans => "根据当前启用的规则列表、自定义规则与加密上游 DNS 生成导出文件。",
-            Self::ZhHant => "根據目前啟用的規則清單、自訂規則與加密上游 DNS 產生匯出檔案。",
-            Self::Ja => "有効なフィルタと暗号化 DNS 設定からプロファイルを生成します。",
-            Self::Ko => "활성 필터 목록과 암호화 DNS 설정을 기반으로 내보내기 파일을 생성합니다.",
+            Self::ZhHans => {
+                "要保留当前 VPN 连接，可暂停 AdShield 防护，将「DNS 规则」导入支持 AdGuard DNS 规则的客户端。"
+            }
+            Self::ZhHant => {
+                "若要保留目前的 VPN 連線，可暫停 AdShield 防護，將「DNS 規則」匯入支援 AdGuard DNS 規則的用戶端。"
+            }
+            Self::Ja => {
+                "VPN を使い続けるには、AdShield の保護を一時停止し、「DNS ルール」を AdGuard DNS フィルタ対応のクライアントに読み込んでください。"
+            }
+            Self::Ko => {
+                "현재 VPN을 유지하려면 AdShield 보호를 일시 정지하고 AdGuard DNS 필터를 지원하는 클라이언트에 DNS 규칙을 가져오세요."
+            }
         }
     }
 
     #[must_use]
     pub const fn export_format_label(self, fmt: ExportFormat) -> &'static str {
         match (self, fmt) {
+            (Self::En, ExportFormat::DnsRules) => "DNS Rules",
+            (Self::ZhHans, ExportFormat::DnsRules) => "DNS 规则",
+            (Self::ZhHant, ExportFormat::DnsRules) => "DNS 規則",
+            (Self::Ja, ExportFormat::DnsRules) => "DNS ルール",
+            (Self::Ko, ExportFormat::DnsRules) => "DNS 규칙",
             (_, ExportFormat::SafariJson) => "Safari JSON",
             (Self::En, ExportFormat::IosMobileConfig) => "iOS Profile",
             (Self::ZhHans, ExportFormat::IosMobileConfig) => "iOS 描述文件",

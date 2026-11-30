@@ -41,9 +41,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         isStopping = false
         stateLock.unlock()
 
-        let sharedDir = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: Self.appGroupId
-        )
+        let sharedDir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupId)
+        guard sharedDir != nil else {
+            completionHandler(CocoaError(.fileReadNoPermission))
+            return
+        }
         let hasManifest = sharedDir.map {
             FileManager.default.fileExists(
                 atPath: $0.appendingPathComponent("active-lists.json").path
@@ -74,8 +76,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // Single-pass transactional load of resolver-config.json, user-rules.txt,
         // active-lists.json, and sanitized subscriptions/<safe_id>.txt BEFORE publishing
         // `engineHandle` so a concurrent `stopTunnel` can never free `engine` mid-reload.
-        if let dir = sharedDir {
-            _ = reloadEngine(engine: engine, fromDir: dir)
+        if let dir = sharedDir, hasManifest, reloadEngine(engine: engine, fromDir: dir) != ADSHIELD_OK {
+            adshield_engine_free(engine)
+            completionHandler(CocoaError(.fileReadCorruptFile))
+            return
         }
 
         var abortedBeforePublish = false

@@ -218,9 +218,8 @@ pub fn query_macos_system_dns_servers() -> Vec<String> {
         let mut buf = [0u8; 4096];
         // SAFETY: `buf` is a valid writable 4096-byte buffer; C bridge writes at most `buf.len() - 1`
         // UTF-8 JSON bytes plus a NUL terminator and returns the written byte count.
-        let written = unsafe {
-            adshield_macos_copy_system_dns_json(buf.as_mut_ptr().cast(), buf.len())
-        };
+        let written =
+            unsafe { adshield_macos_copy_system_dns_json(buf.as_mut_ptr().cast(), buf.len()) };
         if written == 0 || written >= buf.len() {
             return Vec::new();
         }

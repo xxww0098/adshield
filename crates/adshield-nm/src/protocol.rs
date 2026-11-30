@@ -664,7 +664,9 @@ mod tests {
             domain: "evil.com\n@@||*".to_owned(),
             allow: true,
         });
-        assert!(matches!(bad_domain, BrowserResponse::Error { code, .. } if code == "invalid_domain"));
+        assert!(
+            matches!(bad_domain, BrowserResponse::Error { code, .. } if code == "invalid_domain")
+        );
 
         let bad_rule = session.handle_request(BrowserRequest::AddUserRule {
             rule: "a.test##.ad\nb.test##.injected".to_owned(),

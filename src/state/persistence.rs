@@ -138,7 +138,10 @@ pub(super) fn clear_subscription_dir(dir: &Path) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if matches!(path.extension().and_then(|e| e.to_str()), Some("txt" | "tmp")) {
+        if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("txt" | "tmp")
+        ) {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -373,10 +376,12 @@ pub(super) fn load_or_create_root_ca_in_dir(
             use std::os::unix::fs::PermissionsExt as _;
             let _ = std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600));
         }
-        let cert_pem = String::from_utf8(read_regular_ca_bytes(&pem_path).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-        let key_pem = String::from_utf8(read_regular_ca_bytes(&key_path).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        let cert_pem =
+            String::from_utf8(read_regular_ca_bytes(&pem_path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        let key_pem =
+            String::from_utf8(read_regular_ca_bytes(&key_path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
         if let Ok(material) = RootCaMaterial::from_pem(&cert_pem, &key_pem) {
             let cert_der = match read_regular_ca_bytes(&cer_path) {
                 Ok(der) if !der.is_empty() => der,
@@ -392,7 +397,9 @@ pub(super) fn load_or_create_root_ca_in_dir(
                 cert_path: Some(cer_path),
             });
         }
-        tracing::warn!("Existing persisted Root CA could not be parsed; regenerating local personal CA");
+        tracing::warn!(
+            "Existing persisted Root CA could not be parsed; regenerating local personal CA"
+        );
     }
 
     let material = RootCaMaterial::generate_local_personal_ca().map_err(|e| e.to_string())?;
@@ -748,16 +755,17 @@ mod tests {
 
     #[test]
     fn mobile_file_cache_saves_loads_prunes_and_clears_safely() {
-        let dir = std::env::temp_dir().join(format!(
-            "adshield-sub-cache-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("adshield-sub-cache-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
         save_subscription_body_to_dir(&dir, "sub-alpha", "||alpha.example.invalid^\n");
         save_subscription_body_to_dir(&dir, "sub-beta", "||beta.example.invalid^\n");
         // Path traversal characters are sanitized out safely.
-        assert_eq!(safe_subscription_cache_stem("../evil/sub"), Some("evilsub".to_owned()));
+        assert_eq!(
+            safe_subscription_cache_stem("../evil/sub"),
+            Some("evilsub".to_owned())
+        );
 
         let valid: HashSet<&str> = ["sub-alpha"].into_iter().collect();
         let loaded = load_subscription_bodies_from_dir(&dir, &valid);
@@ -817,7 +825,10 @@ mod tests {
         // Reloading simulates an app restart: exact key and DER bytes must be reused.
         let reloaded = load_or_create_root_ca_in_dir(&ca_dir).expect("reload persisted Root CA");
         assert_eq!(reloaded.cert_der, first.cert_der);
-        assert_eq!(reloaded.material.key_pkcs8_der(), first.material.key_pkcs8_der());
+        assert_eq!(
+            reloaded.material.key_pkcs8_der(),
+            first.material.key_pkcs8_der()
+        );
         assert_eq!(reloaded.cert_path, first.cert_path);
 
         // Reloaded Root CA must cleanly mint an ephemeral Intermediate CA and leaf cert.

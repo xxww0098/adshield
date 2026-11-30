@@ -11,14 +11,16 @@ use crate::{
     },
     ui::{
         icons::{ICON_GLOBE, ICON_REFRESH, ICON_SLIDERS, NAV_FILTERS},
-        motion::{DURATION_FEEDBACK_MS, DURATION_STATE_MS, directional_tab_motion, reveal_on_mount},
+        motion::{
+            DURATION_FEEDBACK_MS, DURATION_STATE_MS, directional_tab_motion, reveal_on_mount,
+        },
         theme::{
             FONT_MONO, Leading, PAGE_MAX_WIDTH, PROSE_MAX_WIDTH, Palette, SegmentPos, Space,
             Tracking, Type, action_button, action_button_busy, badge, card, card_error_banner,
-            card_header, connected_segment, copy_action_button, disclosure_button, divider,
-            empty_state_emblem, empty_state_muted_tile, format_count, inline_field_error,
-            input_action_row, is_bento_layout, is_wide_layout, page_scroll_body, text_input,
-            toggle_switch, tone_tile,
+            card_header, connected_segment, disclosure_button, divider, empty_state_emblem,
+            empty_state_muted_tile, format_count, inline_field_error, input_action_row,
+            is_bento_layout, is_wide_layout, page_scroll_body, text_input, toggle_switch,
+            tone_tile,
         },
     },
 };
@@ -284,9 +286,10 @@ fn subscriptions_panel(ctrl: AppController) -> impl IntoElement {
                                         .style_when(is_bento_layout, |s| {
                                             s.w(px(200.0)).flex_shrink_0()
                                         })
-                                        .style_when(move || !is_bento_layout(), |s| {
-                                            s.flex_1().min_w(px(160.0))
-                                        })
+                                        .style_when(
+                                            move || !is_bento_layout(),
+                                            |s| s.flex_1().min_w(px(160.0)),
+                                        )
                                         .gap_1()
                                         .child(
                                             text(move || language.get().resolve().sub_name_label())
@@ -673,11 +676,11 @@ fn subscription_row(
                                 .child(
                                     view().flex_1().min_w(px(0.0)).child(
                                         text(move || get_row().name)
-                                        .truncate()
-                                        .text_size(px(Type::SUBHEAD))
-                                        .line_height(px(Leading::SUBHEAD))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(Palette::TEXT_PRIMARY),
+                                            .truncate()
+                                            .text_size(px(Type::SUBHEAD))
+                                            .line_height(px(Leading::SUBHEAD))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(Palette::TEXT_PRIMARY),
                                     ),
                                 )
                                 .child(badge(
@@ -696,10 +699,10 @@ fn subscription_row(
                         )
                         .child(
                             text(move || get_row().description)
-                            .text_size(px(Type::LABEL))
-                            .line_height(px(Leading::LABEL))
-                            .text_pretty()
-                            .text_color(Palette::TEXT_MUTED),
+                                .text_size(px(Type::LABEL))
+                                .line_height(px(Leading::LABEL))
+                                .text_pretty()
+                                .text_color(Palette::TEXT_MUTED),
                         ),
                 )
                 .child(toggle_switch(
@@ -794,9 +797,7 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
                 .style_when(is_wide_layout, |s| s.max_w(px(340.0)))
                 .child(connected_segment(
                     None,
-                    move || {
-                        SharedString::from(language.get().resolve().custom_mode_block())
-                    },
+                    move || SharedString::from(language.get().resolve().custom_mode_block()),
                     "Custom rule mode Block",
                     SegmentPos::First,
                     move || mode.get() == CustomRuleMode::Block,
@@ -805,9 +806,7 @@ fn custom_rules_panel(ctrl: AppController) -> impl IntoElement {
                 ))
                 .child(connected_segment(
                     None,
-                    move || {
-                        SharedString::from(language.get().resolve().custom_mode_allow())
-                    },
+                    move || SharedString::from(language.get().resolve().custom_mode_allow()),
                     "Custom rule mode Allow (Whitelist)",
                     SegmentPos::Last,
                     move || mode.get() == CustomRuleMode::Allow,
@@ -993,7 +992,10 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
     let copy_ctrl = ctrl.clone();
     let share_ctrl = ctrl.clone();
     let save_ctrl = ctrl.clone();
-    let fb_copy = ctrl.clone();
+    let retry_export = ctrl.clone();
+    let mobile = ctrl.is_mobile();
+    let can_copy =
+        move || !mobile || content.with(|s| s.len() <= crate::state::MOBILE_EXPORT_TEXT_LIMIT);
     let dis_exp = ctrl.clone();
     let export_err = ctrl.export_error;
     let show_preview = ctrl.show_export_preview;
@@ -1001,7 +1003,8 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
 
     let formats = [
         (ExportFormat::SafariJson, SegmentPos::First),
-        (ExportFormat::IosMobileConfig, SegmentPos::Last),
+        (ExportFormat::IosMobileConfig, SegmentPos::Middle),
+        (ExportFormat::DnsRules, SegmentPos::Last),
     ];
 
     view()
@@ -1046,6 +1049,18 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                             )
                         })),
                 )
+                .child(when(
+                    move || {
+                        format.get() == ExportFormat::DnsRules
+                            && content.with(|s| s.starts_with(crate::state::DNS_EXPORT_WARNING))
+                    },
+                    move || {
+                        text(move || language.get().resolve().dns_export_warning())
+                            .test_id("dns-export-warning")
+                            .text_size(px(Type::LABEL))
+                            .text_color(Palette::TEXT_PRIMARY)
+                    },
+                ))
                 .child(
                     view()
                         .flex_row()
@@ -1096,24 +1111,39 @@ fn export_panel(ctrl: AppController) -> impl IntoElement {
                                         move || sc.save_export_to_file(),
                                     )
                                 }))
-                                .child(copy_action_button(
-                                    move || {
-                                        SharedString::from(
-                                            language.get().resolve().btn_copy_export(),
-                                        )
-                                    },
-                                    move || SharedString::from(language.get().resolve().btn_copied()),
-                                    "Copy Exported Rules",
-                                    true,
-                                    accent,
-                                    move || copy_ctrl.copy_export_to_clipboard(),
-                                )),
+                                .child(when(can_copy, move || {
+                                    let copy = copy_ctrl.clone();
+                                    action_button(
+                                        move || {
+                                            SharedString::from(
+                                                language.get().resolve().btn_copy_export(),
+                                            )
+                                        },
+                                        "Copy Exported Rules",
+                                        true,
+                                        accent,
+                                        move || copy.copy_export_to_clipboard(),
+                                    )
+                                })),
                         ),
                 )
                 .child(card_error_banner(
                     export_err,
-                    move || SharedString::from(language.get().resolve().btn_copy_rules_fallback()),
-                    move || fb_copy.copy_export_to_clipboard(),
+                    move || {
+                        let lang = language.get().resolve();
+                        SharedString::from(if can_copy() {
+                            lang.btn_copy_rules_fallback()
+                        } else {
+                            lang.btn_retry()
+                        })
+                    },
+                    move || {
+                        if can_copy() {
+                            retry_export.copy_export_to_clipboard();
+                        } else {
+                            retry_export.share_export();
+                        }
+                    },
                     move || dis_exp.export_error.set(None),
                     accent,
                 )),

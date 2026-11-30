@@ -8,19 +8,14 @@ use std::{
     sync::Arc,
 };
 
-use adshield_dns::{
-    CacheStats, DnsResolver, DomainInspection, NetworkUpstream, ResolverConfig, TrafficStats,
-};
 pub use adshield_dns::{
     BlockMode, DomainHitCount, QueryLogEntry, QueryOutcome, UPSTREAM_PRESETS, UpstreamPreset,
     upstream_preset_by_id,
 };
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-use adshield_proxy::HttpRuleIndex;
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-use adshield_tls::{
-    RootCaMaterial, SslExclusionPolicy, TlsMitmEngine, ca::DEFAULT_INTERMEDIATE_CA_TTL,
+use adshield_dns::{
+    CacheStats, DnsResolver, DomainInspection, NetworkUpstream, ResolverConfig, TrafficStats,
 };
+pub use adshield_filter::export::DNS_EXPORT_WARNING;
 use adshield_filter::{
     Decision, DnsRecordType, EngineStats, FetchCandidate, FilterEngine, FilterEngineBuilder,
     IosDnsProfileConfig, IosDnsProtocol, ParseLineResult, SAFARI_MAX_RULES, SmartChannelRanker,
@@ -33,6 +28,12 @@ pub use adshield_filter::{
     validate_subscription_payload,
 };
 pub use adshield_proto::FilteredAppEntry;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use adshield_proxy::HttpRuleIndex;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use adshield_tls::{
+    RootCaMaterial, SslExclusionPolicy, TlsMitmEngine, ca::DEFAULT_INTERMEDIATE_CA_TTL,
+};
 use std::time::Duration;
 
 use nsh_base::{
@@ -56,6 +57,7 @@ use nsh_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::{AppLanguage, Lang};
+use crate::mobile_platform::{host_call, host_post};
 
 mod activity_feedback;
 mod filters;
@@ -63,18 +65,23 @@ mod persistence;
 mod protection;
 mod settings;
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-pub use self::activity_feedback::{is_newer_semver, parse_github_release_version};
-pub use self::activity_feedback::{format_query_log_detail, has_packaged_updater};
 use self::activity_feedback::status_toast_duration_ms;
+pub use self::activity_feedback::{format_query_log_detail, has_packaged_updater};
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
+pub use self::activity_feedback::{is_newer_semver, parse_github_release_version};
 pub use self::filters::{
     build_local_import_metadata, can_quick_override_domain, classify_custom_rule,
     derive_subscription_name_from_url, display_url_without_query, domain_matches_important_rule,
     format_user_rule_input, validate_custom_subscription_url,
 };
 use self::filters::{build_subscription_rows, compile_engine};
-pub use self::persistence::parse_persisted_state;
 use self::persistence::load_persisted_state;
+pub use self::persistence::parse_persisted_state;
 #[cfg(any(test, target_os = "android"))]
 pub(crate) use self::persistence::safe_subscription_cache_stem;
 pub use self::protection::percent_decode_simple;
@@ -86,19 +93,44 @@ pub(crate) use self::settings::parse_validated_sdns_stamp;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Embedded Apache-2.0 & third-party open-source attribution notice shown in-app.
 pub const OPEN_SOURCE_NOTICES_TEXT: &str = include_str!("../../NOTICE");
-/// Upstream GitHub repository (`owner/repo`) used on desktop updater builds only.
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+/// Upstream GitHub repository (`owner/repo`) used by desktop and Android update checks.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 pub const GITHUB_REPO: &str = "xxww0098/adshield";
 /// Required HTTPS URL prefix for verified GitHub release links.
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 const GITHUB_RELEASE_URL_PREFIX: &str = "https://github.com/xxww0098/adshield/";
 /// Public GitHub Releases landing page.
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 pub const GITHUB_RELEASES_URL: &str = "https://github.com/xxww0098/adshield/releases/latest";
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 const GITHUB_LATEST_MANIFEST_URL: &str =
     "https://github.com/xxww0098/adshield/releases/latest/download/latest.json";
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 const GITHUB_LATEST_API_URL: &str =
     "https://api.github.com/repos/xxww0098/adshield/releases/latest";
 
@@ -261,9 +293,14 @@ pub enum MobileNotifStatusKind {
     Pending,
 }
 
+// Leave room for UTF-16 text and the chooser's other extras in Android's Binder transaction.
+pub(crate) const MOBILE_EXPORT_TEXT_LIMIT: usize = nsh_core::share::MAX_TEXT_BYTES / 4;
+
 /// Export format selectable on the Filters -> Export screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExportFormat {
+    /// AdGuard-compatible DNS filter list for a user's existing VPN.
+    DnsRules,
     /// Apple WebKit Safari Content Blocker JSON.
     SafariJson,
     /// Apple `.mobileconfig` encrypted DNS profile (`NEDNSSettings`).
@@ -275,6 +312,7 @@ impl ExportFormat {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
+            Self::DnsRules => "DNS Rules",
             Self::SafariJson => "Safari JSON",
             Self::IosMobileConfig => "iOS Profile",
         }
@@ -284,6 +322,7 @@ impl ExportFormat {
     #[must_use]
     pub const fn filename(self) -> &'static str {
         match self {
+            Self::DnsRules => "adshield-dns-rules.txt",
             Self::SafariJson => "adshield-safari-blocker.json",
             Self::IosMobileConfig => "adshield-encrypted-dns.mobileconfig",
         }
@@ -293,6 +332,7 @@ impl ExportFormat {
     #[must_use]
     pub const fn extension(self) -> &'static str {
         match self {
+            Self::DnsRules => "txt",
             Self::SafariJson => "json",
             Self::IosMobileConfig => "mobileconfig",
         }
@@ -544,8 +584,7 @@ pub struct PersistedState {
     /// Optional silent protection status notification on mobile (off by default).
     #[serde(default)]
     pub show_status_notification: bool,
-    /// Keep mobile local DNS filtering running silently in the background.
-    #[serde(default = "default_true")]
+    /// Keep mobile filtering running in the background. iOS VPN On-Demand is opt-in.
     pub background_silent_mode: bool,
     /// Whether the user has completed or folded the Home mobile background guidance card.
     #[serde(default)]
@@ -656,7 +695,7 @@ impl Default for PersistedState {
             user_rules: Vec::new(),
             bypassed_apps: vec!["com.android.vending".to_owned()],
             show_status_notification: false,
-            background_silent_mode: true,
+            background_silent_mode: try_os().map_or(!cfg!(target_os = "ios"), |os| os != Os::Ios),
             mobile_guide_dismissed: false,
             battery_unrestricted_confirmed: false,
             https_mitm_enabled: false,
@@ -850,6 +889,7 @@ pub struct AppController {
     #[cfg(not(target_arch = "wasm32"))]
     proxy_watcher_stop: Rc<RefCell<Option<tokio::sync::watch::Sender<bool>>>>,
     toggle_seq: Rc<Cell<u64>>,
+    pub ios_requested: Signal<Option<bool>>,
     toast_seq: Rc<Cell<u64>>,
     syncing_count: Rc<Cell<usize>>,
     last_dns_error_notified: Rc<Cell<u64>>,
@@ -867,8 +907,10 @@ impl AppController {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         let flm = persistence::open_desktop_flm();
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        let (restored_bodies, restored_channels) =
-            persistence::restore_desktop_flm_payloads(flm.as_ref(), &persisted.custom_subscriptions);
+        let (restored_bodies, restored_channels) = persistence::restore_desktop_flm_payloads(
+            flm.as_ref(),
+            &persisted.custom_subscriptions,
+        );
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let (restored_bodies, restored_channels) = (
             persistence::restore_mobile_subscription_payloads(&persisted.custom_subscriptions),
@@ -904,8 +946,14 @@ impl AppController {
         let engine_stats_val = engine.stats();
         let upstream_preset =
             upstream_preset_by_id(&persisted.upstream_id).unwrap_or(&UPSTREAM_PRESETS[0]);
-        let initial_protection_enabled =
-            persisted.protection_enabled && persisted.privacy_consent_accepted;
+        let initial_protection_enabled = persisted.privacy_consent_accepted
+            && if platform.is_ios {
+                false
+            } else if platform.is_android {
+                crate::mobile_platform::android_is_vpn_running()
+            } else {
+                persisted.protection_enabled
+            };
         let initial_https_mitm_enabled =
             persisted.https_mitm_enabled && persisted.https_mitm_consent_accepted;
         let (initial_upstream_label, initial_upstream_proto) = persisted
@@ -958,9 +1006,7 @@ impl AppController {
             {
                 tls.install_intermediate_ca(inter);
                 root_ca_der = Some(persisted_ca.cert_der);
-                cert_path = persisted_ca
-                    .cert_path
-                    .map(|p| p.display().to_string());
+                cert_path = persisted_ca.cert_path.map(|p| p.display().to_string());
             }
             (tls, root_ca_der, cert_path)
         };
@@ -1133,6 +1179,7 @@ impl AppController {
             #[cfg(not(target_arch = "wasm32"))]
             proxy_watcher_stop: Rc::new(RefCell::new(None)),
             toggle_seq: Rc::new(Cell::new(0)),
+            ios_requested: signal(None),
             toast_seq: Rc::new(Cell::new(0)),
             syncing_count: Rc::new(Cell::new(0)),
             last_dns_error_notified: Rc::new(Cell::new(0)),
@@ -1169,6 +1216,9 @@ impl AppController {
                         AppTab::Protection | AppTab::Activity | AppTab::Settings
                     )
                 {
+                    if next == AppTab::Protection {
+                        tab_ctrl.refresh_proxy_ownership();
+                    }
                     tab_ctrl.refresh_telemetry();
                 }
             });
@@ -1182,6 +1232,24 @@ impl AppController {
             crate::mobile_platform::register_live_vpn_engine(Arc::clone(&controller.resolver));
             let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
             let mut vpn_stop_rx = stop_tx.subscribe();
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            if controller.platform.os == Os::MacOs {
+                let mut changes = crate::system_proxy::observe_changes();
+                let mut stop = stop_tx.subscribe();
+                let ctrl = controller.clone();
+                drop(spawn(async move {
+                    loop {
+                        tokio::select! {
+                            _ = stop.changed() => break,
+                            changed = changes.events.changed() => {
+                                if changed.is_err() { break; }
+                                if ctrl.ui_visible.get_untracked() { ctrl.refresh_proxy_ownership(); }
+                            }
+                        }
+                    }
+                    drop(changes);
+                }));
+            }
             *controller.proxy_watcher_stop.borrow_mut() = Some(stop_tx);
             let mut events_rx = controller.resolver.subscribe_query_events();
             let watch_ctrl = controller.clone();
@@ -1204,7 +1272,11 @@ impl AppController {
                 loop {
                     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                     let refresh_fut = auto_refresh_tick.tick();
-                    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+                    #[cfg(not(any(
+                        target_os = "macos",
+                        target_os = "windows",
+                        target_os = "linux"
+                    )))]
                     let refresh_fut = std::future::pending::<()>();
 
                     tokio::select! {
@@ -1307,8 +1379,34 @@ impl AppController {
                 let _ = cp_cleanup.borrow_mut().stop();
             });
 
+            #[cfg(target_os = "ios")]
+            {
+                let mut status = crate::mobile_platform::ios::subscribe();
+                let mut stop = vpn_stop_rx.clone();
+                let ctrl = controller.clone();
+                drop(spawn(async move {
+                    loop {
+                        tokio::select! {
+                            _ = stop.changed() => break,
+                            update = status.changed() => {
+                                if update.is_err() { break; }
+                                if let Some((request, value)) = *status.borrow_and_update()
+                                    && (ctrl.ios_requested.get_untracked().is_none() || request == ctrl.toggle_seq.get()) {
+                                    ctrl.receive_ios_status(value == 1, matches!(value, 2 | 3));
+                                }
+                            }
+                        }
+                    }
+                }));
+            }
+
             if let Some(mut vpn_rx) = crate::mobile_platform::subscribe_android_vpn_state() {
                 let vpn_ctrl = controller.clone();
+                if let Some(active) = *vpn_rx.borrow_and_update()
+                    && active != vpn_ctrl.protection_enabled.get_untracked()
+                {
+                    vpn_ctrl.apply_vpn_status_update(active);
+                }
                 drop(spawn(async move {
                     loop {
                         tokio::select! {
@@ -1331,20 +1429,11 @@ impl AppController {
                 }));
             }
 
-            // Never auto-enable desktop system proxy or mobile VPN tunnel on startup unless
-            // the user has explicitly accepted the privacy disclosure AND left protection enabled.
             if controller.platform.is_desktop
                 && persisted.privacy_consent_accepted
                 && initial_protection_enabled
             {
                 controller.sync_desktop_system_proxy(true);
-            }
-            if crate::mobile_platform::is_embedded_android_vpn_supported()
-                && persisted.privacy_consent_accepted
-                && initial_protection_enabled
-                && !crate::mobile_platform::android_is_vpn_running()
-            {
-                controller.start_embedded_android_vpn(0, false, true);
             }
         }
 
@@ -1352,7 +1441,12 @@ impl AppController {
         let telemetry_ctrl = controller.clone();
         on_host_event("vpn.status", move |payload| {
             if let Some(active) = payload.get("active").and_then(nsh_core::JsonValue::as_bool) {
-                telemetry_ctrl.apply_vpn_status_update(active);
+                if telemetry_ctrl.platform.is_ios {
+                    telemetry_ctrl
+                        .receive_ios_status(active, payload["pending"].as_bool() == Some(true));
+                } else {
+                    telemetry_ctrl.apply_vpn_status_update(active);
+                }
             }
         });
 
@@ -1362,8 +1456,55 @@ impl AppController {
         controller.push_vpn_config_sync();
         controller.push_bypass_apps_sync();
         controller.refresh_mobile_runtime_status();
+        controller.refresh_ios_vpn_status();
 
         controller
+    }
+
+    fn refresh_ios_vpn_status(&self) {
+        if !self.platform.is_ios {
+            return;
+        }
+        let ctrl = self.clone();
+        let seq = self.toggle_seq.get();
+        drop(self.spawn_root(async move {
+            let response = host_call("vpn.getStatus", serde_json::json!({})).await;
+            if seq == ctrl.toggle_seq.get() {
+                if let Ok(status) = response {
+                    if let Some(active) = status["active"].as_bool() {
+                        ctrl.receive_ios_status(active, status["pending"].as_bool() == Some(true));
+                    }
+                } else if ctrl.protection_enabled.get_untracked() {
+                    ctrl.receive_ios_status(false, false);
+                }
+            }
+        }));
+    }
+
+    pub(crate) fn receive_ios_status(&self, active: bool, pending: bool) {
+        if active && !self.privacy_consent_accepted.get_untracked() {
+            return;
+        }
+        let requested = self.ios_requested.get_untracked();
+        if pending {
+            if self.protection_enabled.get_untracked() {
+                self.protection_enabled.set(false);
+                self.resolver
+                    .update_config(|cfg| cfg.protection_enabled = false);
+                self.persist();
+                self.sync_mobile_status_notification(false);
+            }
+            return;
+        }
+        self.ios_requested.set(None);
+        if requested == Some(false) && !active {
+            self.protection_enabled.set(false);
+        }
+        self.apply_vpn_status_update(active);
+        if requested == Some(true) && !active {
+            self.vpn_error
+                .set(Some(self.lang_untracked().ios_vpn_unavailable().to_owned()));
+        }
     }
 
     /// Returns true on iOS and Android phone/tablet targets.

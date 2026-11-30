@@ -12,9 +12,7 @@ use adshield_dns::{
     ResolverConfig, UpstreamTransport, parse_message,
 };
 use adshield_filter::{DnsRecordType, FilterEngineBuilder};
-use adshield_proto::{
-    AntiDpiConfig, AntiDpiSplitStrategy, ServiceConfig, UpstreamProxy,
-};
+use adshield_proto::{AntiDpiConfig, AntiDpiSplitStrategy, ServiceConfig, UpstreamProxy};
 use adshield_proxy::{
     DesktopProxyServer, FilterPipeline, HttpRuleIndex, OutboundDialPolicy, OutboundDialer,
     PipelineContext, ProxyError, VIRTUAL_LOCAL_API_HOST, serve_client_stream,
@@ -226,7 +224,10 @@ async fn direct_tls_fixes_1byte_prefixed_stream_blocks_sni_mitms_and_splits_pq_c
         client_end.write_all(&blocked_ch).await.unwrap();
         let mut resp = [0u8; 16];
         let n = client_end.read(&mut resp).await.unwrap();
-        assert_eq!(n, 0, "blocked direct TLS SNI must close connection immediately");
+        assert_eq!(
+            n, 0,
+            "blocked direct TLS SNI must close connection immediately"
+        );
         h.await.unwrap();
         assert_eq!(
             raw_hits.load(Ordering::SeqCst),
@@ -277,13 +278,12 @@ async fn direct_tls_fixes_1byte_prefixed_stream_blocks_sni_mitms_and_splits_pq_c
     let origin_leaf = origin_inter
         .mint_leaf("direct-mitm.example.test", &["127.0.0.1".to_owned()], 30)
         .unwrap();
-    let mut origin_tls_cfg = ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_cert_resolver(Arc::new(TestCertResolver(origin_leaf.certified_key)));
+    let mut origin_tls_cfg =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(TestCertResolver(origin_leaf.certified_key)));
     origin_tls_cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
     let origin_acceptor = TlsAcceptor::from(Arc::new(origin_tls_cfg));
     let https_origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -343,7 +343,10 @@ async fn direct_tls_fixes_1byte_prefixed_stream_blocks_sni_mitms_and_splits_pq_c
     let mitm_ctx = Arc::new(PipelineContext::new(
         make_offline_resolver(""),
         Arc::clone(&mitm_tls),
-        Arc::new(FilterPipeline::new(mitm_cfg.clone(), Arc::clone(&mitm_rules))),
+        Arc::new(FilterPipeline::new(
+            mitm_cfg.clone(),
+            Arc::clone(&mitm_rules),
+        )),
     ));
 
     {
@@ -377,10 +380,9 @@ async fn direct_tls_fixes_1byte_prefixed_stream_blocks_sni_mitms_and_splits_pq_c
             .await
             .expect("direct TLS must complete Layer 2 MITM handshake");
 
-        let (mut sender, conn) =
-            hyper::client::conn::http1::handshake(TokioIo::new(tls_stream))
-                .await
-                .unwrap();
+        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls_stream))
+            .await
+            .unwrap();
         tokio::spawn(async move {
             let _ = conn.await;
         });
@@ -395,7 +397,12 @@ async fn direct_tls_fixes_1byte_prefixed_stream_blocks_sni_mitms_and_splits_pq_c
             .await
             .unwrap();
         let body = String::from_utf8(
-            resp.into_body().collect().await.unwrap().to_bytes().to_vec(),
+            resp.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
         )
         .unwrap();
         assert!(
@@ -433,7 +440,11 @@ async fn direct_tls_fixes_1byte_prefixed_stream_blocks_sni_mitms_and_splits_pq_c
         .unwrap();
         let mut hdr_buf = [0u8; 256];
         let n = tcp.read(&mut hdr_buf).await.unwrap();
-        assert!(std::str::from_utf8(&hdr_buf[..n]).unwrap().contains("200 Connection Established"));
+        assert!(
+            std::str::from_utf8(&hdr_buf[..n])
+                .unwrap()
+                .contains("200 Connection Established")
+        );
 
         let excl_ch = build_pq_client_hello("pq-excluded.example.test", 1650);
         assert!(excl_ch.len() > 1700);
@@ -505,9 +516,18 @@ async fn stealth_rule_exempts_antidpi_before_tls_handshake_in_layer1_and_layer2(
 
     // Mock DNS resolving our test hostnames to 127.0.0.1!
     let mock_dns = Arc::new(MockDnsUpstream::new(vec![
-        ("stealth-exempt.example.test", MockAnswer::A(Ipv4Addr::LOCALHOST)),
-        ("normal-split.example.test", MockAnswer::A(Ipv4Addr::LOCALHOST)),
-        ("app-exempt.example.test", MockAnswer::A(Ipv4Addr::LOCALHOST)),
+        (
+            "stealth-exempt.example.test",
+            MockAnswer::A(Ipv4Addr::LOCALHOST),
+        ),
+        (
+            "normal-split.example.test",
+            MockAnswer::A(Ipv4Addr::LOCALHOST),
+        ),
+        (
+            "app-exempt.example.test",
+            MockAnswer::A(Ipv4Addr::LOCALHOST),
+        ),
     ]));
 
     let rules_text = "\
@@ -781,10 +801,9 @@ async fn http_keep_alive_evicts_dead_upstream_and_recovers_seamlessly() {
 
     // Open ONE persistent client Keep-Alive connection to the proxy.
     let client_tcp = TcpStream::connect(proxy.local_addr()).await.unwrap();
-    let (mut sender, conn) =
-        hyper::client::conn::http1::handshake(TokioIo::new(client_tcp))
-            .await
-            .unwrap();
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(client_tcp))
+        .await
+        .unwrap();
     tokio::spawn(async move {
         let _ = conn.await;
     });
@@ -941,10 +960,9 @@ async fn large_responses_over_16mib_stream_without_truncation_and_har_records_ex
     .unwrap();
 
     let client_tcp = TcpStream::connect(proxy.local_addr()).await.unwrap();
-    let (mut sender, conn) =
-        hyper::client::conn::http1::handshake(TokioIo::new(client_tcp))
-            .await
-            .unwrap();
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(client_tcp))
+        .await
+        .unwrap();
     tokio::spawn(async move {
         let _ = conn.await;
     });
@@ -1079,6 +1097,40 @@ impl Body for ChunkBody {
 }
 
 #[tokio::test]
+async fn bound_proxy_waits_for_the_vpn_route_before_serving_clients() {
+    let (proxy, ready) = DesktopProxyServer::bind(
+        SocketAddr::from(([127, 0, 0, 1], 0)),
+        make_offline_resolver(""),
+        Arc::new(TlsMitmEngine::new()),
+        ServiceConfig::default(),
+        Arc::new(HttpRuleIndex::empty()),
+        None,
+        false,
+    )
+    .await
+    .unwrap();
+    let mut client = TcpStream::connect(proxy.local_addr()).await.unwrap();
+    client.write_all(format!("GET http://{VIRTUAL_LOCAL_API_HOST}/cert.cer HTTP/1.1\r\nHost: {VIRTUAL_LOCAL_API_HOST}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    let mut response = String::new();
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(40),
+            client.read_to_string(&mut response)
+        )
+        .await
+        .is_err()
+    );
+    assert!(response.is_empty());
+    ready.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), client.read_to_string(&mut response))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+    proxy.stop().await;
+}
+
+#[tokio::test]
 async fn dynamic_cert_cer_tracks_layer2_ca_activation_rotation_and_clearing() {
     // Start DesktopProxyServer in Layer 1 zero-CA mode (NO Intermediate CA installed yet).
     let tls_engine = Arc::new(TlsMitmEngine::new());
@@ -1101,10 +1153,9 @@ async fn dynamic_cert_cer_tracks_layer2_ca_activation_rotation_and_clearing() {
         let addr = proxy.local_addr();
         async move {
             let tcp = TcpStream::connect(addr).await.unwrap();
-            let (mut sender, conn) =
-                hyper::client::conn::http1::handshake(TokioIo::new(tcp))
-                    .await
-                    .unwrap();
+            let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
+                .await
+                .unwrap();
             tokio::spawn(async move {
                 let _ = conn.await;
             });
@@ -1278,7 +1329,7 @@ impl UpstreamTransport for MockDnsUpstream {
 
 #[tokio::test]
 async fn outbound_dialer_uses_encrypted_dns_resolver_for_direct_dials_and_bypasses_for_chained_proxy()
-{
+ {
     let origin_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin_port = origin_listener.local_addr().unwrap().port();
     let origin_task = tokio::spawn(async move {
@@ -1307,7 +1358,10 @@ async fn outbound_dialer_uses_encrypted_dns_resolver_for_direct_dials_and_bypass
     });
 
     let mock_dns = Arc::new(MockDnsUpstream::new(vec![
-        ("encrypted-ok.example.test", MockAnswer::A(Ipv4Addr::LOCALHOST)),
+        (
+            "encrypted-ok.example.test",
+            MockAnswer::A(Ipv4Addr::LOCALHOST),
+        ),
         (
             "cloaked.example.test",
             MockAnswer::CnameAndA("bad-tracker.example.test", Ipv4Addr::LOCALHOST),
@@ -1315,7 +1369,10 @@ async fn outbound_dialer_uses_encrypted_dns_resolver_for_direct_dials_and_bypass
         ("rebind.example.test", MockAnswer::A(Ipv4Addr::LOCALHOST)),
     ]));
 
-    let resolver = make_resolver_with_upstream("||bad-tracker.example.test^\n", Arc::clone(&mock_dns) as Arc<dyn UpstreamTransport>);
+    let resolver = make_resolver_with_upstream(
+        "||bad-tracker.example.test^\n",
+        Arc::clone(&mock_dns) as Arc<dyn UpstreamTransport>,
+    );
 
     let proxy = DesktopProxyServer::start_with_options(
         SocketAddr::from(([127, 0, 0, 1], 0)),
@@ -1334,10 +1391,9 @@ async fn outbound_dialer_uses_encrypted_dns_resolver_for_direct_dials_and_bypass
 
     // 1. Direct HTTP request to `encrypted-ok.example.test` resolves via encrypted DnsResolver!
     let tcp = TcpStream::connect(proxy.local_addr()).await.unwrap();
-    let (mut sender, conn) =
-        hyper::client::conn::http1::handshake(TokioIo::new(tcp))
-            .await
-            .unwrap();
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
+        .await
+        .unwrap();
     tokio::spawn(async move {
         let _ = conn.await;
     });
@@ -1346,7 +1402,10 @@ async fn outbound_dialer_uses_encrypted_dns_resolver_for_direct_dials_and_bypass
         .send_request(
             Request::builder()
                 .uri(format!("http://encrypted-ok.example.test:{origin_port}/hi"))
-                .header(header::HOST, format!("encrypted-ok.example.test:{origin_port}"))
+                .header(
+                    header::HOST,
+                    format!("encrypted-ok.example.test:{origin_port}"),
+                )
                 .body(Full::new(Bytes::new()))
                 .unwrap(),
         )
@@ -1461,7 +1520,9 @@ async fn outbound_dialer_uses_encrypted_dns_resolver_for_direct_dials_and_bypass
     .unwrap();
 
     let q_before_chained = mock_dns.query_count();
-    let mut c = TcpStream::connect(chained_proxy.local_addr()).await.unwrap();
+    let mut c = TcpStream::connect(chained_proxy.local_addr())
+        .await
+        .unwrap();
     c.write_all(
         b"CONNECT chained-domain.example.test:443 HTTP/1.1\r\nHost: chained-domain.example.test:443\r\n\r\n",
     )
@@ -1469,14 +1530,21 @@ async fn outbound_dialer_uses_encrypted_dns_resolver_for_direct_dials_and_bypass
     .unwrap();
     let mut resp_buf = [0u8; 256];
     let n = c.read(&mut resp_buf).await.unwrap();
-    assert!(std::str::from_utf8(&resp_buf[..n]).unwrap().contains("200 Connection Established"));
+    assert!(
+        std::str::from_utf8(&resp_buf[..n])
+            .unwrap()
+            .contains("200 Connection Established")
+    );
     c.write_all(b"PING").await.unwrap();
     let mut chained_banner = [0u8; 10];
     c.read_exact(&mut chained_banner).await.unwrap();
     assert_eq!(&chained_banner, b"CHAINED_OK");
 
     let seen_connect = connect_line_rx.await.unwrap();
-    assert_eq!(seen_connect, "CONNECT chained-domain.example.test:443 HTTP/1.1");
+    assert_eq!(
+        seen_connect,
+        "CONNECT chained-domain.example.test:443 HTTP/1.1"
+    );
     assert_eq!(
         mock_dns.query_count(),
         q_before_chained,
@@ -1508,8 +1576,14 @@ async fn outbound_dialer_handles_dnsrewrite_ip_dnstype_fallback_and_paused_block
     });
 
     let mock_dns = Arc::new(MockDnsUpstream::new(vec![
-        ("v4-fallback.example.test", MockAnswer::A(Ipv4Addr::LOCALHOST)),
-        ("v6-only.example.test", MockAnswer::Aaaa(Ipv6Addr::LOCALHOST)),
+        (
+            "v4-fallback.example.test",
+            MockAnswer::A(Ipv4Addr::LOCALHOST),
+        ),
+        (
+            "v6-only.example.test",
+            MockAnswer::Aaaa(Ipv6Addr::LOCALHOST),
+        ),
     ]));
 
     let resolver = make_resolver_with_upstream(

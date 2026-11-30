@@ -23,10 +23,9 @@ use tokio::{
 };
 
 use super::{
-    CollectedBody, MAX_BUFFERED_HTTP_BODY_BYTES, PipelineContext, ProxyBody,
-    build_hyper_response, check_target_blocked, collect_body_or_stream,
-    extract_request_host_port, full_proxy_body, normalize_origin_form_uri, now_ms,
-    strip_proxy_hop_headers, tls_mitm::UpstreamHttpSender,
+    CollectedBody, MAX_BUFFERED_HTTP_BODY_BYTES, PipelineContext, ProxyBody, build_hyper_response,
+    check_target_blocked, collect_body_or_stream, extract_request_host_port, full_proxy_body,
+    normalize_origin_form_uri, now_ms, strip_proxy_hop_headers, tls_mitm::UpstreamHttpSender,
 };
 use crate::{
     ProxyError,
@@ -60,7 +59,9 @@ pub(super) enum UpstreamTransport {
 /// Serves a plain HTTP/1.1 Keep-Alive connection (zero-CA or Tier 3 system proxy) through the
 /// full 10-stage `FilterPipeline`, reusing persistent upstream connections across requests
 /// while automatically evicting dead/closed upstream sockets.
-pub(super) async fn serve_plain_http_connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+pub(super) async fn serve_plain_http_connection<
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+>(
     session_id: u64,
     client_stream: S,
     default_host: String,
@@ -438,7 +439,9 @@ async fn send_upstream_request(
                 Ok(resp) => Ok((resp, used_proxy_hint)),
                 Err((err, _)) => {
                     tracing::debug!(host = %host, error = %err, "Upstream HTTP send_request failed");
-                    Err(UpstreamFailure::BadGateway("Upstream request failed".into()))
+                    Err(UpstreamFailure::BadGateway(
+                        "Upstream request failed".into(),
+                    ))
                 }
             }
         }
@@ -578,12 +581,7 @@ async fn evict_cached_if_same(
 fn is_idempotent_method(method: &Method) -> bool {
     matches!(
         *method,
-        Method::GET
-            | Method::HEAD
-            | Method::OPTIONS
-            | Method::PUT
-            | Method::DELETE
-            | Method::TRACE
+        Method::GET | Method::HEAD | Method::OPTIONS | Method::PUT | Method::DELETE | Method::TRACE
     )
 }
 

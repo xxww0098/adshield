@@ -159,9 +159,7 @@ impl Lang {
     #[must_use]
     pub const fn activity_logging_paused_desc(self) -> &'static str {
         match self {
-            Self::En => {
-                "DNS filtering stays active, and no queried domains are kept in memory."
-            }
+            Self::En => "DNS filtering stays active, and no queried domains are kept in memory.",
             Self::ZhHans => "本地 DNS 防护仍在运行，内存中不会保留任何查询域名。",
             Self::ZhHant => "本機 DNS 防護仍在執行，記憶體中不會保留任何查詢網域。",
             Self::Ja => {

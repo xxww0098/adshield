@@ -42,6 +42,8 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class AdShieldVpnService : VpnService() {
     companion object {
+        private val running = AtomicBoolean(false)
+        val isRunning: Boolean get() = running.get()
         private const val TAG = "AdShieldVpnService"
         private const val PREFS_NAME = "adshield_vpn_prefs"
         private const val CHANNEL_ID = "adshield_vpn_channel"
@@ -50,6 +52,7 @@ class AdShieldVpnService : VpnService() {
         const val ACTION_START = "com.adshield.app.vpn.START"
         const val ACTION_STOP = "com.adshield.app.vpn.STOP"
         const val ACTION_UPDATE_CONFIG = "com.adshield.app.vpn.UPDATE_CONFIG"
+        const val ACTION_UPDATE_BYPASS = "com.adshield.app.vpn.UPDATE_BYPASS"
         const val ACTION_UPDATE_STATUS = "com.adshield.app.vpn.UPDATE_STATUS"
         const val ACTION_CLEAR_DATA = "com.adshield.app.vpn.CLEAR_DATA"
         const val EXTRA_STATE_DIR = "state_dir"
@@ -69,12 +72,12 @@ class AdShieldVpnService : VpnService() {
 
     // Owned exclusively by `lifecycleExecutor` so create/reload/shutdown/destroy never race.
     private var vpnInterface: ParcelFileDescriptor? = null
+    private var appliedBypass = emptySet<String>()
     private var engineHandle: Long = 0L
     private var readerThread: Thread? = null
     private var packetExecutor: ExecutorService? = null
     private var activeSessionFlag: AtomicBoolean? = null
 
-    private val running = AtomicBoolean(false)
     private val lifecycleGeneration = AtomicInteger(0)
     private val lastStatsNotifyMs = AtomicLong(0L)
     private val lastNotifiedBlocked = AtomicLong(-1L)
@@ -89,23 +92,19 @@ class AdShieldVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                val gen = lifecycleGeneration.incrementAndGet()
-                running.set(false)
+                val gen = nextGeneration(stopped = true)
                 enqueueLifecycle {
-                    val stillLatest = lifecycleGeneration.get() == gen
-                    stopTunnelOnLifecycleThread(removeNotification = stillLatest)
-                    stopSelf(startId)
+                    if (gen == lifecycleGeneration.get()) stopTunnelOnLifecycleThread()
+                    finishIfCurrent(gen, startId)
                 }
                 return START_NOT_STICKY
             }
             ACTION_CLEAR_DATA -> {
-                val gen = lifecycleGeneration.incrementAndGet()
-                running.set(false)
+                val gen = nextGeneration(stopped = true)
                 enqueueLifecycle {
-                    val stillLatest = lifecycleGeneration.get() == gen
-                    stopTunnelOnLifecycleThread(removeNotification = stillLatest)
+                    if (gen == lifecycleGeneration.get()) stopTunnelOnLifecycleThread()
                     clearLocalData()
-                    stopSelf(startId)
+                    finishIfCurrent(gen, startId)
                 }
                 return START_NOT_STICKY
             }
@@ -113,6 +112,18 @@ class AdShieldVpnService : VpnService() {
                 val stateDirPath = intent.getStringExtra(EXTRA_STATE_DIR)
                 enqueueLifecycle {
                     reloadConfigOnLifecycleThread(stateDirPath, startId)
+                }
+                return if (running.get()) START_STICKY else START_NOT_STICKY
+            }
+            ACTION_UPDATE_BYPASS -> {
+                val gen = lifecycleGeneration.get()
+                val dir = intent.getStringExtra(EXTRA_STATE_DIR)
+                val packages = intent.getStringArrayListExtra(EXTRA_BYPASS_PACKAGES)
+                enqueueLifecycle {
+                    if (gen == lifecycleGeneration.get()) {
+                        if (running.get()) startTunnelOnLifecycleThread(dir, packages, gen, startId, bypassUpdate = true)
+                        else stopSelf(startId)
+                    }
                 }
                 return if (running.get()) START_STICKY else START_NOT_STICKY
             }
@@ -141,8 +152,8 @@ class AdShieldVpnService : VpnService() {
                 }
                 // Android O+ requires `startForeground(...)` synchronously in `onStartCommand`
                 // whenever started via `startForegroundService(...)`.
+                val gen = nextGeneration(stopped = false)
                 startForegroundNotification()
-                val gen = lifecycleGeneration.incrementAndGet()
                 val stateDirPath = intent?.getStringExtra(EXTRA_STATE_DIR)
                 val bypassPackages = intent?.getStringArrayListExtra(EXTRA_BYPASS_PACKAGES)
                 enqueueLifecycle {
@@ -153,21 +164,32 @@ class AdShieldVpnService : VpnService() {
         }
     }
 
-    override fun onRevoke() {
+    private fun nextGeneration(stopped: Boolean): Int = synchronized(lifecycleGeneration) {
+        if (stopped) running.set(false)
         lifecycleGeneration.incrementAndGet()
-        running.set(false)
-        enqueueLifecycle {
-            stopTunnelOnLifecycleThread(removeNotification = true)
-            stopSelf()
+    }
+
+    private fun finishIfCurrent(generation: Int, startId: Int) = synchronized(lifecycleGeneration) {
+        if (generation == lifecycleGeneration.get()) {
+            removeForegroundNotification()
+            if (startId > 0) stopSelf(startId) else if (startId == 0) stopSelf()
         }
-        super.onRevoke()
+    }
+
+    override fun onRevoke() {
+        val gen = nextGeneration(stopped = true)
+        enqueueLifecycle {
+            if (gen == lifecycleGeneration.get()) stopTunnelOnLifecycleThread()
+            finishIfCurrent(gen, 0)
+        }
+
     }
 
     override fun onDestroy() {
-        lifecycleGeneration.incrementAndGet()
-        running.set(false)
+        val gen = nextGeneration(stopped = true)
         enqueueLifecycle {
-            stopTunnelOnLifecycleThread(removeNotification = true)
+            if (gen == lifecycleGeneration.get()) stopTunnelOnLifecycleThread()
+            finishIfCurrent(gen, -1)
         }
         lifecycleExecutor.shutdown()
         super.onDestroy()
@@ -249,42 +271,14 @@ class AdShieldVpnService : VpnService() {
         stateDirPath: String?,
         bypassPackagesExtra: List<String>?,
         generation: Int,
-        startId: Int
+        startId: Int,
+        bypassUpdate: Boolean = false
     ) {
         if (lifecycleGeneration.get() != generation) {
             // Superseded by a newer START/STOP command already queued behind us.
             return
         }
-        stopTunnelOnLifecycleThread(removeNotification = false)
-
         val stateDir = resolveStateDir(stateDirPath)
-        val hasManifest = File(stateDir, "active-lists.json").isFile
-        val initConfigJson = buildInitConfigJson(stateDir, hasManifest)
-
-        val handle = AdShieldNative.nativeCreate(initConfigJson)
-        if (handle == 0L) {
-            Log.e(TAG, "Failed to initialize Rust AdShield engine")
-            if (lifecycleGeneration.get() == generation) {
-                removeForegroundNotification()
-            }
-            stopSelf(startId)
-            return
-        }
-
-        if (stateDir.isDirectory) {
-            val rc = AdShieldNative.nativeReloadFromDir(handle, stateDir.absolutePath)
-            if (rc != 0) {
-                Log.w(TAG, "Initial nativeReloadFromDir returned $rc")
-            }
-        }
-
-        // Abort cleanly if a newer START/STOP arrived while loading rules off-thread.
-        if (lifecycleGeneration.get() != generation) {
-            AdShieldNative.nativeShutdown(handle)
-            AdShieldNative.nativeDestroy(handle)
-            return
-        }
-
         val bypassPackages = bypassPackagesExtra ?: loadPersistedBypassPackages(stateDir)
         val builder = Builder()
             .setSession("AdShield Local DNS")
@@ -303,31 +297,67 @@ class AdShieldVpnService : VpnService() {
             // Self package is guaranteed present.
         }
 
-        for (pkg in bypassPackages) {
+        val effectiveBypass = mutableSetOf<String>()
+        for (entry in bypassPackages) {
+            val pkg = entry.trim()
+            if (pkg.isEmpty() || pkg == packageName || pkg in effectiveBypass) continue
             try {
                 builder.addDisallowedApplication(pkg)
+                effectiveBypass.add(pkg)
             } catch (_: PackageManager.NameNotFoundException) {
                 Log.w(TAG, "Skipped one bypassed package (not installed)")
             }
         }
 
-        val pfd = builder.establish()
-        if (pfd == null) {
-            Log.e(TAG, "VpnService.Builder.establish() returned null (permission not granted)")
-            AdShieldNative.nativeShutdown(handle)
-            AdShieldNative.nativeDestroy(handle)
-            if (lifecycleGeneration.get() == generation) {
-                removeForegroundNotification()
-            }
-            stopSelf(startId)
+        if (bypassUpdate && effectiveBypass == appliedBypass) return
+        stopTunnelOnLifecycleThread()
+
+        val hasManifest = File(stateDir, "active-lists.json").isFile
+        val initConfigJson = buildInitConfigJson(stateDir, hasManifest)
+
+        val handle = AdShieldNative.nativeCreate(initConfigJson)
+        if (handle == 0L) {
+            Log.e(TAG, "Failed to initialize Rust AdShield engine")
+            finishIfCurrent(generation, startId)
             return
         }
 
+        if (stateDir.isDirectory) {
+            val rc = AdShieldNative.nativeReloadFromDir(handle, stateDir.absolutePath)
+            if (rc != 0) {
+                Log.w(TAG, "Initial nativeReloadFromDir returned $rc")
+            }
+        }
+
+        // Abort cleanly if a newer START/STOP arrived while loading rules off-thread.
+        if (lifecycleGeneration.get() != generation) {
+            AdShieldNative.nativeShutdown(handle)
+            AdShieldNative.nativeDestroy(handle)
+            return
+        }
+
+        val pfd = try { builder.establish() } catch (e: Exception) {
+            Log.e(TAG, "VPN interface creation failed", e)
+            null
+        }
         val sessionActive = AtomicBoolean(true)
-        engineHandle = handle
-        vpnInterface = pfd
-        activeSessionFlag = sessionActive
-        running.set(true)
+        val installed = synchronized(lifecycleGeneration) {
+            if (pfd != null && lifecycleGeneration.get() == generation) {
+                engineHandle = handle
+                vpnInterface = pfd
+                appliedBypass = effectiveBypass
+                activeSessionFlag = sessionActive
+                running.set(true)
+                true
+            } else false
+        }
+        if (pfd == null || !installed) {
+            try { pfd?.close() } catch (e: IOException) { Log.e(TAG, "Closing stale VPN interface", e) }
+            AdShieldNative.nativeShutdown(handle)
+            AdShieldNative.nativeDestroy(handle)
+            finishIfCurrent(generation, startId)
+            return
+        }
 
         val executor = ThreadPoolExecutor(
             WORKER_POOL_SIZE,
@@ -423,7 +453,7 @@ class AdShieldVpnService : VpnService() {
         }
     }
 
-    private fun stopTunnelOnLifecycleThread(removeNotification: Boolean) {
+    private fun stopTunnelOnLifecycleThread() {
         activeSessionFlag?.set(false)
         activeSessionFlag = null
         running.set(false)
@@ -483,9 +513,7 @@ class AdShieldVpnService : VpnService() {
             }
         }
 
-        if (removeNotification) {
-            removeForegroundNotification()
-        }
+
     }
 
     private fun removeForegroundNotification() {

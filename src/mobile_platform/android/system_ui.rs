@@ -9,8 +9,8 @@ use jni::{
 };
 
 use super::{
-    FLAG_ACTIVITY_NEW_TASK, FLAG_ACTIVITY_SINGLE_TOP, clear_jni_exception, put_string_extra,
-    sdk_int, with_android_context,
+    FLAG_ACTIVITY_NEW_TASK, FLAG_ACTIVITY_SINGLE_TOP, battery_settings_intents,
+    clear_jni_exception, put_string_extra, sdk_int, with_android_context,
 };
 
 const STATUS_CHANNEL_ID: &str = "adshield_live_status";
@@ -21,20 +21,62 @@ const PERMISSION_GRANTED: i32 = 0;
 const PENDING_INTENT_FLAGS: i32 = 0x0C00_0000; // FLAG_UPDATE_CURRENT | FLAG_IMMUTABLE
 const ANDROID_IC_DIALOG_INFO: i32 = 0x0108_009b;
 
+fn connectivity_manager<'local>(
+    env: &mut JNIEnv<'local>,
+    context: &JObject<'_>,
+) -> jni::errors::Result<JObject<'local>> {
+    let name = env.new_string("connectivity")?;
+    env.call_method(
+        context,
+        "getSystemService",
+        "(Ljava/lang/String;)Ljava/lang/Object;",
+        &[JValue::Object(&name)],
+    )?
+    .l()
+}
+
+/// Check before VpnService.prepare(), which can revoke a previously selected VPN.
+pub(super) fn has_vpn_transport(
+    env: &mut JNIEnv<'_>,
+    context: &JObject<'_>,
+) -> jni::errors::Result<bool> {
+    let cm = connectivity_manager(env, context)?;
+    let networks = env
+        .call_method(&cm, "getAllNetworks", "()[Landroid/net/Network;", &[])?
+        .l()?;
+    let networks = jni::objects::JObjectArray::from(networks);
+    let vpn = env
+        .get_static_field("android/net/NetworkCapabilities", "TRANSPORT_VPN", "I")?
+        .i()?;
+    for index in 0..env.get_array_length(&networks)? {
+        let network = env.get_object_array_element(&networks, index)?;
+        let network = env.auto_local(network);
+        let caps = env
+            .call_method(
+                &cm,
+                "getNetworkCapabilities",
+                "(Landroid/net/Network;)Landroid/net/NetworkCapabilities;",
+                &[JValue::Object(&network)],
+            )?
+            .l()?;
+        let caps = env.auto_local(caps);
+        if !caps.is_null()
+            && env
+                .call_method(&caps, "hasTransport", "(I)Z", &[JValue::Int(vpn)])?
+                .z()?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(in crate::mobile_platform) fn is_private_dns_active() -> Option<String> {
     with_android_context(|env, context| {
         if sdk_int(env) < 28 {
             return Ok(None);
         }
-        let service_name = env.new_string("connectivity")?;
-        let cm = env
-            .call_method(
-                context,
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
-                &[JValue::Object(&service_name)],
-            )?
-            .l()?;
+        let cm = connectivity_manager(env, context)?;
         if cm.is_null() {
             return Ok(None);
         }
@@ -86,9 +128,12 @@ pub(in crate::mobile_platform) fn is_private_dns_active() -> Option<String> {
 }
 
 pub(in crate::mobile_platform) fn open_network_settings() -> bool {
-    ["android.settings.WIRELESS_SETTINGS", "android.settings.SETTINGS"]
-        .into_iter()
-        .any(|action| launch_settings_detached(action, None))
+    [
+        "android.settings.WIRELESS_SETTINGS",
+        "android.settings.SETTINGS",
+    ]
+    .into_iter()
+    .any(|action| launch_settings_detached(action, None))
 }
 
 fn can_post_notifications(env: &mut JNIEnv<'_>, context: &JObject<'_>, nm: &JObject<'_>) -> bool {
@@ -504,10 +549,7 @@ fn launch_settings_for_result(
         // Never set FLAG_ACTIVITY_NEW_TASK with startActivityForResult, or Android cancels
         // the result immediately before the user finishes in the settings activity.
         let intent = build_settings_intent(env, action, data_uri, false)?;
-        Ok(
-            Box::pin(nsh_android::activity::start_for_result(env, &intent))
-                as ActivityResultFuture,
-        )
+        Ok(Box::pin(nsh_android::activity::start_for_result(env, &intent)) as ActivityResultFuture)
     })
 }
 
@@ -533,17 +575,7 @@ pub(in crate::mobile_platform) async fn request_ignore_battery_optimizations() -
     .filter(|p| !p.is_empty())
     .map(|pkg| format!("package:{pkg}"));
 
-    // Open standard system battery optimization & app details settings screens without using
-    // restricted battery-exemption permissions or direct prompt intents.
-    let mut candidates: Vec<(&str, Option<&str>)> = vec![(
-        "android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS",
-        None,
-    )];
-    if let Some(uri) = pkg_uri.as_deref() {
-        candidates.push(("android.settings.APPLICATION_DETAILS_SETTINGS", Some(uri)));
-    }
-
-    for (action, uri) in candidates {
+    for (action, uri) in battery_settings_intents(pkg_uri.as_deref()) {
         if let Some(fut) = launch_settings_for_result(action, uri) {
             match fut.await {
                 Ok(_) => return true,

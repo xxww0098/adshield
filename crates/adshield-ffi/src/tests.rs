@@ -35,8 +35,7 @@ fn ffi_lifecycle_tun_blocking_and_exports_work_safely() {
 
         // Load a user-supplied subscription rule list via FFI.
         let list_id = CString::new("user-privacy").unwrap();
-        let list_rules =
-            CString::new("||tracker-test.example.invalid^\n##.ad-banner\n").unwrap();
+        let list_rules = CString::new("||tracker-test.example.invalid^\n##.ad-banner\n").unwrap();
         assert_eq!(
             adshield_engine_load_rules(handle, list_id.as_ptr(), list_rules.as_ptr()),
             ADSHIELD_OK
@@ -51,8 +50,7 @@ fn ffi_lifecycle_tun_blocking_and_exports_work_safely() {
 
         // Process a raw IPv4 TUN DNS packet for a blocked domain
         let dns_q =
-            build_query_packet(0xABCD, "tracker-test.example.invalid", DnsRecordType::A)
-                .unwrap();
+            build_query_packet(0xABCD, "tracker-test.example.invalid", DnsRecordType::A).unwrap();
         let tun_pkt = build_ipv4_udp_packet(
             Ipv4Addr::new(10, 111, 222, 1),
             Ipv4Addr::new(10, 111, 222, 2),
@@ -200,11 +198,7 @@ fn ffi_transactional_rollback_live_config_update_and_concurrent_tun_processing()
         let concurrent_list = CString::new("concurrent-sub").unwrap();
         let concurrent_rules = CString::new("||tracker-test.example.invalid^\n").unwrap();
         assert_eq!(
-            adshield_engine_load_rules(
-                handle,
-                concurrent_list.as_ptr(),
-                concurrent_rules.as_ptr()
-            ),
+            adshield_engine_load_rules(handle, concurrent_list.as_ptr(), concurrent_rules.as_ptr()),
             ADSHIELD_OK
         );
         let cfg_update = CString::new(r#"{"block_mode":"NxDomain"}"#).unwrap();
@@ -565,8 +559,8 @@ fn compact_tunnel_reload_keeps_query_logging_disabled() {
             ADSHIELD_OK
         );
 
-        let q = build_query_packet(0x4242, "tracker-test.example.invalid", DnsRecordType::A)
-            .unwrap();
+        let q =
+            build_query_packet(0x4242, "tracker-test.example.invalid", DnsRecordType::A).unwrap();
         let pkt = build_ipv4_udp_packet(
             Ipv4Addr::new(10, 0, 0, 2),
             Ipv4Addr::new(10, 0, 0, 1),
@@ -630,10 +624,8 @@ fn jni_handle_roundtrip_preserves_arm64_tagged_pointers() {
 fn ffi_applies_custom_sdns_stamp_and_falls_back_cleanly_to_upstream_id() {
     const VALID_DOH_STAMP: &str =
         "sdns://AgAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3QKL2Rucy1xdWVyeQ";
-    const VALID_DNSCRYPT_STAMP: &str =
-        "sdns://AQAAAAAAAAAADTEyNy4wLjAuMTo0NDMgEREREREREREREREREREREREREREREREREREREREREREcMi5kbnNjcnlwdC1jZXJ0LmV4YW1wbGUudGVzdA";
-    const VALID_DOQ_STAMP: &str =
-        "sdns://BAAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3Q";
+    const VALID_DNSCRYPT_STAMP: &str = "sdns://AQAAAAAAAAAADTEyNy4wLjAuMTo0NDMgEREREREREREREREREREREREREREREREREREREREREREcMi5kbnNjcnlwdC1jZXJ0LmV4YW1wbGUudGVzdA";
+    const VALID_DOQ_STAMP: &str = "sdns://BAAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3Q";
     const HOSTNAME_ONLY_DOH_STAMP: &str =
         "sdns://AgAAAAAAAAAAAAAPZG5zLmN1c3RvbS50ZXN0Ci9kbnMtcXVlcnk";
 
@@ -646,7 +638,10 @@ fn ffi_applies_custom_sdns_stamp_and_falls_back_cleanly_to_upstream_id() {
     unsafe {
         let handle = adshield_engine_new(init_doh.as_ptr());
         assert!(!handle.is_null());
-        assert_eq!((*handle).resolver.config().upstream_label, "DoH · dns.example.test");
+        assert_eq!(
+            (*handle).resolver.config().upstream_label,
+            "DoH · dns.example.test"
+        );
 
         // 2. Live config update switches to DNSCrypt stamp (enabled in `adshield-ffi`).
         let upd_dnscrypt = CString::new(format!(
@@ -713,10 +708,8 @@ fn ffi_applies_custom_sdns_stamp_and_falls_back_cleanly_to_upstream_id() {
         );
 
         // 5. Reload from dir applies custom_sdns_stamp and clearing it reverts to `upstream_id`.
-        let dir = std::env::temp_dir().join(format!(
-            "adshield-ffi-sdns-reload-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("adshield-ffi-sdns-reload-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(
@@ -725,15 +718,24 @@ fn ffi_applies_custom_sdns_stamp_and_falls_back_cleanly_to_upstream_id() {
         )
         .unwrap();
         let dir_c = CString::new(dir.to_str().unwrap()).unwrap();
-        assert_eq!(adshield_engine_reload_from_dir(handle, dir_c.as_ptr()), ADSHIELD_OK);
-        assert_eq!((*handle).resolver.config().upstream_label, "DoH · dns.example.test");
+        assert_eq!(
+            adshield_engine_reload_from_dir(handle, dir_c.as_ptr()),
+            ADSHIELD_OK
+        );
+        assert_eq!(
+            (*handle).resolver.config().upstream_label,
+            "DoH · dns.example.test"
+        );
 
         fs::write(
             dir.join("resolver-config.json"),
             r#"{"upstream_id":"cloudflare-dot","custom_sdns_stamp":null}"#,
         )
         .unwrap();
-        assert_eq!(adshield_engine_reload_from_dir(handle, dir_c.as_ptr()), ADSHIELD_OK);
+        assert_eq!(
+            adshield_engine_reload_from_dir(handle, dir_c.as_ptr()),
+            ADSHIELD_OK
+        );
         assert_eq!((*handle).resolver.config().upstream_label, "Cloudflare DoT");
 
         let _ = fs::remove_dir_all(&dir);

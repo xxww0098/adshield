@@ -388,8 +388,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for AntiDpiWriter<S> {
                         let room = MAX_ANTIDPI_BUFFER_BYTES.saturating_sub(accum.len());
                         let take = buf.len().min(room).max(1);
                         accum.extend_from_slice(&buf[..take]);
-                        this.state =
-                            AntiDpiState::Draining(DrainingState::raw(accum, Some(take)));
+                        this.state = AntiDpiState::Draining(DrainingState::raw(accum, Some(take)));
                         continue;
                     }
 
@@ -440,25 +439,24 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for AntiDpiWriter<S> {
                     };
 
                     if tls_st == PrefixStatus::Complete {
-                        let draining =
-                            match split_tls_client_hello_record(&accum, &this.config) {
-                                Some((first, second)) => {
-                                    DrainingState::split(first, second, Some(take))
-                                }
-                                None => DrainingState::raw(accum, Some(take)),
-                            };
+                        let draining = match split_tls_client_hello_record(&accum, &this.config) {
+                            Some((first, second)) => {
+                                DrainingState::split(first, second, Some(take))
+                            }
+                            None => DrainingState::raw(accum, Some(take)),
+                        };
                         this.state = AntiDpiState::Draining(draining);
                         continue;
                     }
 
                     if http_st == PrefixStatus::Complete {
-                        let draining =
-                            match obfuscate_plain_http_first_packet(&accum, &this.config) {
-                                Some((first, second)) => {
-                                    DrainingState::split(first, second, Some(take))
-                                }
-                                None => DrainingState::raw(accum, Some(take)),
-                            };
+                        let draining = match obfuscate_plain_http_first_packet(&accum, &this.config)
+                        {
+                            Some((first, second)) => {
+                                DrainingState::split(first, second, Some(take))
+                            }
+                            None => DrainingState::raw(accum, Some(take)),
+                        };
                         this.state = AntiDpiState::Draining(draining);
                         continue;
                     }
@@ -689,9 +687,7 @@ mod tests {
             _cx: &mut Context<'_>,
             buf: &[u8],
         ) -> Poll<io::Result<usize>> {
-            if self.pending_once_after_first_write
-                && !self.writes.is_empty()
-                && !self.pending_fired
+            if self.pending_once_after_first_write && !self.writes.is_empty() && !self.pending_fired
             {
                 self.pending_fired = true;
                 return Poll::Pending;
@@ -710,7 +706,11 @@ mod tests {
     }
 
     fn parse_two_tls_records(raw: &[u8]) -> (Vec<u8>, Vec<u8>) {
-        assert!(raw.len() >= 10, "expected two TLS records, got {} bytes", raw.len());
+        assert!(
+            raw.len() >= 10,
+            "expected two TLS records, got {} bytes",
+            raw.len()
+        );
         assert_eq!(&raw[0..3], &[0x16, 0x03, 0x01]);
         let l1 = usize::from(u16::from_be_bytes([raw[3], raw[4]]));
         let r1 = raw[..5 + l1].to_vec();
@@ -725,7 +725,10 @@ mod tests {
     #[tokio::test]
     async fn fragmented_multi_write_pq_client_hello_is_buffered_and_split() {
         let ch = build_synthetic_client_hello("pq-sni.example.test", 1600);
-        assert!(ch.len() > 1650, "must test post-quantum >1.6 KiB ClientHello");
+        assert!(
+            ch.len() > 1650,
+            "must test post-quantum >1.6 KiB ClientHello"
+        );
         let cfg = AntiDpiConfig {
             enabled: true,
             split_strategy: AntiDpiSplitStrategy::MiddleOfSni,
@@ -748,7 +751,11 @@ mod tests {
         let mut recombined = Vec::new();
         recombined.extend_from_slice(&r1[5..]);
         recombined.extend_from_slice(&r2[5..]);
-        assert_eq!(recombined, &ch[5..], "recombined handshake payload must match verbatim");
+        assert_eq!(
+            recombined,
+            &ch[5..],
+            "recombined handshake payload must match verbatim"
+        );
     }
 
     #[test]
@@ -766,7 +773,10 @@ mod tests {
 
         // 1. First poll_write writes fragment 1, then hits Poll::Pending on fragment 2!
         let p1 = Pin::new(&mut writer).poll_write(&mut cx, &ch);
-        assert!(matches!(p1, Poll::Pending), "expected Pending on fragment 2");
+        assert!(
+            matches!(p1, Poll::Pending),
+            "expected Pending on fragment 2"
+        );
 
         // 2. Caller calls poll_flush before retrying poll_write — drains fragment 2!
         let pf = Pin::new(&mut writer).poll_flush(&mut cx);
@@ -809,9 +819,8 @@ mod tests {
         let (up_tx, mut up_rx) = tokio::io::duplex(4096);
         let mut wrapped_up = AntiDpiWriter::new(up_tx, cfg, Arc::new(AtomicBool::new(false)));
 
-        let copy_task = tokio::spawn(async move {
-            copy_bidirectional(&mut client_rx, &mut wrapped_up).await
-        });
+        let copy_task =
+            tokio::spawn(async move { copy_bidirectional(&mut client_rx, &mut wrapped_up).await });
 
         // Client sends 1 byte, pauses (causing copy_bidirectional to call poll_flush!),
         // then sends the rest, then reads server echo.
@@ -874,7 +883,11 @@ mod tests {
         let mut w2 = AntiDpiWriter::new(sink2, cfg, Arc::new(AtomicBool::new(true)));
         w2.write_all(&ch).await.unwrap();
         let rec2 = w2.into_inner();
-        assert_eq!(rec2.writes.len(), 1, "exempt stream must NOT split ClientHello");
+        assert_eq!(
+            rec2.writes.len(),
+            1,
+            "exempt stream must NOT split ClientHello"
+        );
         assert_eq!(rec2.writes[0], ch);
     }
 }

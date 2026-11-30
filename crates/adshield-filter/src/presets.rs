@@ -52,13 +52,11 @@ pub fn validate_subscription_payload(
         return Err("HTML/XML/JSON document rejected (possible captive portal)");
     }
 
-    let has_valid_rule = text.lines().any(|line| {
-        match parse_rule_line(line) {
-            ParseLineResult::DnsRules(rules) => !rules.is_empty(),
-            ParseLineResult::Cosmetic(_) | ParseLineResult::HttpPath(_) => true,
-            ParseLineResult::Comment => false,
-            ParseLineResult::Skipped => is_advanced_http_filter_rule_line(line),
-        }
+    let has_valid_rule = text.lines().any(|line| match parse_rule_line(line) {
+        ParseLineResult::DnsRules(rules) => !rules.is_empty(),
+        ParseLineResult::Cosmetic(_) | ParseLineResult::HttpPath(_) => true,
+        ParseLineResult::Comment => false,
+        ParseLineResult::Skipped => is_advanced_http_filter_rule_line(line),
     });
     if !has_valid_rule {
         return Err("payload contained zero valid filter rules");
@@ -74,7 +72,10 @@ fn is_advanced_http_filter_rule_line(line: &str) -> bool {
     let trimmed = line.trim();
     if trimmed.is_empty()
         || trimmed.starts_with('!')
-        || trimmed.starts_with('#') && !trimmed.starts_with("#%#") && !trimmed.starts_with("#$#") && !trimmed.starts_with("#?#")
+        || trimmed.starts_with('#')
+            && !trimmed.starts_with("#%#")
+            && !trimmed.starts_with("#$#")
+            && !trimmed.starts_with("#?#")
         || trimmed.starts_with('[')
     {
         return false;

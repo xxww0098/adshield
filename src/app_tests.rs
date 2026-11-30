@@ -5,17 +5,22 @@ use adshield_filter::{
     BUILTIN_PRESETS, DnsRecordType, FilterEngine, FilterEngineBuilder, GithubMirrorMode,
 };
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 use crate::state::{is_newer_semver, parse_github_release_version};
 use crate::{
     i18n::{AppLanguage, Lang, resolve_locale_tag},
     state::{
-        CustomRuleMode, MAX_SUBSCRIPTION_PAYLOAD_BYTES, OPEN_SOURCE_NOTICES_TEXT,
-        PendingDeepLink, ThemeAccent, build_local_import_metadata,
-        default_upstream_id_for_lang, derive_subscription_name_from_url,
-        display_url_without_query, domain_matches_important_rule, format_user_rule_input,
-        has_packaged_updater, parse_persisted_state, percent_decode_simple,
-        validate_custom_subscription_url, validate_subscription_payload,
+        CustomRuleMode, MAX_SUBSCRIPTION_PAYLOAD_BYTES, OPEN_SOURCE_NOTICES_TEXT, PendingDeepLink,
+        ThemeAccent, build_local_import_metadata, default_upstream_id_for_lang,
+        derive_subscription_name_from_url, display_url_without_query,
+        domain_matches_important_rule, format_user_rule_input, has_packaged_updater,
+        parse_persisted_state, percent_decode_simple, validate_custom_subscription_url,
+        validate_subscription_payload,
     },
 };
 
@@ -102,12 +107,9 @@ fn validates_remote_subscription_payloads_against_captive_portals_and_oversized_
         .is_err()
     );
     assert!(
-        validate_subscription_payload(None, b"{\"error\":\"https://example.com/404\"}",)
-            .is_err()
+        validate_subscription_payload(None, b"{\"error\":\"https://example.com/404\"}",).is_err()
     );
-    assert!(
-        validate_subscription_payload(Some("text/plain"), b"! only comments\n# none").is_err()
-    );
+    assert!(validate_subscription_payload(Some("text/plain"), b"! only comments\n# none").is_err());
 
     let oversized = vec![b'a'; MAX_SUBSCRIPTION_PAYLOAD_BYTES + 1];
     assert!(validate_subscription_payload(Some("text/plain"), &oversized).is_err());
@@ -424,10 +426,9 @@ fn emits_layout_animation_on_every_desktop_window_resize_step() {
         if (w - 750.0).abs() < f32::EPSILON {
             for expected in ["Protection", "Filters", "Activity", "Settings"] {
                 assert!(
-                    batch
-                        .items
-                        .iter()
-                        .any(|item| matches!(item, MountItem::Text { text, .. } if text.text == expected)),
+                    batch.items.iter().any(
+                        |item| matches!(item, MountItem::Text { text, .. } if text.text == expected)
+                    ),
                     "expected MountItem::Text for {expected} at w={w}"
                 );
             }
@@ -589,6 +590,8 @@ fn enforces_consent_gating_logging_toggle_deep_link_confirmation_and_full_clear_
         // Agree & Enable accepts consent, persists, and enables protection.
         ctrl.toggle_protection();
         ctrl.accept_privacy_consent_and_enable();
+        assert!(!ctrl.protection_enabled.get_untracked());
+        ctrl.receive_ios_status(true, false);
         assert!(ctrl.privacy_consent_accepted.get_untracked());
         assert!(!ctrl.show_privacy_consent_modal.get_untracked());
         assert!(ctrl.protection_enabled.get_untracked());
@@ -663,6 +666,7 @@ fn enforces_consent_gating_logging_toggle_deep_link_confirmation_and_full_clear_
 
         ctrl.handle_deep_link("adshield://pause");
         ctrl.confirm_pending_deep_link();
+        ctrl.receive_ios_status(false, false);
         assert!(!ctrl.protection_enabled.get_untracked());
 
         // Plaintext http:// add-list deep link is rejected immediately without queuing.
@@ -716,6 +720,7 @@ fn enforces_consent_gating_logging_toggle_deep_link_confirmation_and_full_clear_
         // 5. Clear All Local Data stops active protection and wipes runtime logs/state;
         //    Reset Defaults clears consent, custom lists, modals, and runtime data cleanly.
         ctrl.toggle_protection();
+        ctrl.receive_ios_status(true, false);
         assert!(ctrl.protection_enabled.get_untracked());
         ctrl.inspect_domain_text("cname-tracker.example.invalid");
         ctrl.clear_all_local_data();
@@ -756,7 +761,12 @@ fn packaged_updater_is_disabled_in_default_and_test_builds() {
     assert!(!has_packaged_updater());
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 #[test]
 fn parses_and_compares_github_release_versions_and_validates_repo_url() {
     assert!(is_newer_semver("0.0.1", "0.0.2"));
@@ -785,8 +795,7 @@ fn parses_and_compares_github_release_versions_and_validates_repo_url() {
     );
 
     // Tampered or off-origin html_url MUST be rejected.
-    let tampered =
-        r#"{"tag_name":"v9.9.9","html_url":"https://attacker.example.test/release"}"#;
+    let tampered = r#"{"tag_name":"v9.9.9","html_url":"https://attacker.example.test/release"}"#;
     assert_eq!(parse_github_release_version(tampered), None);
     let http_downgrade = r#"{"tag_name":"v0.2.0","html_url":"http://github.com/xxww0098/adshield/releases/tag/v0.2.0"}"#;
     assert_eq!(parse_github_release_version(http_downgrade), None);
@@ -1225,8 +1234,7 @@ fn phase5_abp_sdns_deep_links_and_layer2_https_mitm_wizard_gate() {
 
         // 3. `sdns://` deep link parses a valid DoH stamp and queues explicit confirmation.
         // Minimal valid DoH stamp: proto=0x02, props=0 (8B), addr="1.1.1.1", hashes=0, host="dns.example.test", path="/dns-query"
-        let valid_sdns =
-            "sdns://AgAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3QKL2Rucy1xdWVyeQ";
+        let valid_sdns = "sdns://AgAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3QKL2Rucy1xdWVyeQ";
         assert!(adshield_dns::DnsStamp::parse(valid_sdns).is_ok());
         ctrl.handle_deep_link(valid_sdns);
         assert!(matches!(
@@ -1264,9 +1272,7 @@ fn phase5_abp_sdns_deep_links_and_layer2_https_mitm_wizard_gate() {
 
 #[test]
 fn delight_medallion_and_hero_hover_respect_reduce_motion() {
-    use crate::ui::motion::{
-        HeroShieldMotion, MEDALLION_LOCK_DEGREES, scallop_medallion_rotate,
-    };
+    use crate::ui::motion::{HeroShieldMotion, MEDALLION_LOCK_DEGREES, scallop_medallion_rotate};
     use nsh_core::{
         AttributedText, Core, Points, Size, TextEngine, TextLayout,
         element::{Environment, Root},
@@ -1374,13 +1380,19 @@ fn rule_inspector_quick_override_and_undo_sync_verdict_without_inflating_stats()
         ctrl.quick_block_domain("example.com");
         let blocked = ctrl.last_inspection.get_untracked().expect("blocked");
         assert!(blocked.outcome.is_blocked());
-        assert_eq!(ctrl.traffic_stats.get_untracked().total_queries, total_before);
+        assert_eq!(
+            ctrl.traffic_stats.get_untracked().total_queries,
+            total_before
+        );
 
         // Undo from the action toast reverts both rule and visible verdict cleanly.
         ctrl.trigger_toast_action();
         let reverted = ctrl.last_inspection.get_untracked().expect("reverted");
         assert!(!reverted.outcome.is_blocked());
-        assert_eq!(ctrl.traffic_stats.get_untracked().total_queries, total_before);
+        assert_eq!(
+            ctrl.traffic_stats.get_untracked().total_queries,
+            total_before
+        );
 
         VERIFIED.with(|f| f.set(true));
         nsh_core::prelude::view()
@@ -1467,10 +1479,11 @@ fn first_run_onboarding_checklist_flow_and_render() {
         let ctrl = AppController::init();
         assert!(!ctrl.onboarding_dismissed.get_untracked());
 
-        // Step 1: enable protection via privacy consent flow.
+        // Step 1: consent followed by the OS connection confirmation.
         ctrl.toggle_protection();
         assert!(ctrl.show_privacy_consent_modal.get_untracked());
         ctrl.accept_privacy_consent_and_enable();
+        ctrl.receive_ios_status(true, false);
         assert!(ctrl.privacy_consent_accepted.get_untracked());
         assert!(ctrl.protection_enabled.get_untracked());
 
@@ -1479,7 +1492,10 @@ fn first_run_onboarding_checklist_flow_and_render() {
             .set("||ads.custom-test.invalid^".to_owned());
         ctrl.add_custom_rule_from_input();
         ctrl.run_onboarding_sample_test();
-        let custom_check = ctrl.last_inspection.get_untracked().expect("sample test result");
+        let custom_check = ctrl
+            .last_inspection
+            .get_untracked()
+            .expect("sample test result");
         assert!(custom_check.outcome.is_blocked());
         assert_eq!(custom_check.domain, "ads.custom-test.invalid");
 
@@ -1487,7 +1503,10 @@ fn first_run_onboarding_checklist_flow_and_render() {
         ctrl.custom_rule_input.set("||doubleclick.net^".to_owned());
         ctrl.add_custom_rule_from_input();
         ctrl.run_onboarding_sample_test();
-        let known_check = ctrl.last_inspection.get_untracked().expect("known tracker result");
+        let known_check = ctrl
+            .last_inspection
+            .get_untracked()
+            .expect("known tracker result");
         assert!(known_check.outcome.is_blocked());
         assert_eq!(known_check.domain, "doubleclick.net");
 
@@ -1513,7 +1532,9 @@ fn first_run_onboarding_checklist_flow_and_render() {
             ..Default::default()
         });
         core.mount_root(&Root::of::<OnboardingFlowProbe>());
-        let _ = core.commit().expect("protection screen with onboarding commits cleanly");
+        let _ = core
+            .commit()
+            .expect("protection screen with onboarding commits cleanly");
         assert!(FLOW_OK.with(|f| f.get()));
     }
 }
@@ -1638,8 +1659,8 @@ fn adaptive_screens_commit_cleanly_across_phone_landscape_tablet_and_narrow_desk
             protection::protection_screen,
             settings::settings_screen,
             theme::{
-                is_bento_layout, is_compact_height, is_large_text, is_ultra_narrow,
-                is_wide_layout, sidebar_width,
+                is_bento_layout, is_compact_height, is_large_text, is_ultra_narrow, is_wide_layout,
+                sidebar_width,
             },
         },
     };
@@ -1715,9 +1736,10 @@ fn adaptive_screens_commit_cleanly_across_phone_landscape_tablet_and_narrow_desk
             .child(settings_screen(s_ctrl))
             .child(toast_overlay(t_ctrl))
             .child(modal_overlay(m_ctrl))
-            .child(when(move || !is_wide_layout(), move || {
-                bottom_nav(ctrl.clone())
-            }))
+            .child(when(
+                move || !is_wide_layout(),
+                move || bottom_nav(ctrl.clone()),
+            ))
     }
 
     let cases = [

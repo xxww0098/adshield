@@ -21,8 +21,44 @@ final class AdShieldHostBridge {
         .completeFileProtectionUntilFirstUserAuthentication,
     ]
 
+    static let shared = AdShieldHostBridge()
+    let commands = TunnelCommands()
+    private var manager: NETunnelProviderManager?
+    private var observer: NSObjectProtocol?
+    var request: UInt64? = 0
+
+    private func observe(_ manager: NETunnelProviderManager?) {
+        if self.manager === manager { return }
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        self.manager = manager
+        observer = nil
+        guard let connection = manager?.connection else { return }
+        observer = NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: connection, queue: .main) { [weak self] _ in
+            guard let self, let request = self.request, connection === self.manager?.connection else { return }
+            adshield_ios_vpn_status(request, Self.statusCode(connection.status))
+        }
+    }
+
+    private static func statusCode(_ status: NEVPNStatus) -> UInt8 {
+        switch status {
+        case .connected: return 1
+        case .connecting, .reasserting: return 2
+        case .disconnecting: return 3
+        default: return 0
+        }
+    }
+
+    var status: UInt8 { Self.statusCode(manager?.connection.status ?? .invalid) }
+
+    func getStatus(completion: @escaping (Error?) -> Void) {
+        NETunnelProviderManager.loadAllFromPreferences { managers, error in
+            if error == nil { self.observe(Self.tunnelManager(in: managers)) }
+            completion(error)
+        }
+    }
+
     private let stateLock = NSLock()
-    private var silentBackgroundEnabled = true
+    private var silentBackgroundEnabled = false
     private var showStatusNotification = false
 
     /// Starts or stops the local `NEPacketTunnelProvider` VPN configuration.
@@ -31,27 +67,34 @@ final class AdShieldHostBridge {
     /// protection automatically reconnects silently across screen lock and network handoffs.
     /// When the user explicitly pauses protection, On-Demand is disabled before stopping the
     /// tunnel so iOS does not immediately reconnect it.
-    func setTunnelEnabled(_ enabled: Bool, completion: @escaping (Result<Bool, Error>) -> Void) {
+    func setTunnelEnabled(_ enabled: Bool, current: @escaping () -> Bool, completion: @escaping (Result<Bool, Error>) -> Void) {
         NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, error in
             if let error {
                 completion(.failure(error))
                 return
             }
-            guard let self else {
-                completion(.success(enabled))
+            guard let self, current() else {
+                completion(.failure(CancellationError()))
                 return
             }
+            let ownManager = Self.tunnelManager(in: managers)
+            self.observe(ownManager)
 
             if !enabled {
                 self.clearStatusNotification()
-                guard let manager = managers?.first else {
+                guard let manager = ownManager else {
                     completion(.success(false))
                     return
                 }
                 if manager.isOnDemandEnabled {
                     manager.isOnDemandEnabled = false
                     manager.onDemandRules = nil
-                    manager.saveToPreferences { _ in
+                    manager.saveToPreferences { error in
+                        if let error {
+                            completion(.failure(error))
+                            return
+                        }
+                        guard current() else { completion(.failure(CancellationError())); return }
                         manager.connection.stopVPNTunnel()
                         completion(.success(false))
                     }
@@ -63,7 +106,7 @@ final class AdShieldHostBridge {
             }
 
             let silentBackground = self.readSilentBackgroundFlag()
-            let manager = managers?.first ?? NETunnelProviderManager()
+            let manager = ownManager ?? NETunnelProviderManager()
             let proto = NETunnelProviderProtocol()
             proto.providerBundleIdentifier = Self.tunnelBundleId
             proto.serverAddress = "AdShield Local DNS"
@@ -84,7 +127,12 @@ final class AdShieldHostBridge {
                         return
                     }
                     do {
-                        try manager.connection.startVPNTunnel()
+                        guard current() else { throw CancellationError() }
+                        self.observe(manager)
+                        switch manager.connection.status {
+                        case .connected, .connecting, .reasserting: break
+                        default: try manager.connection.startVPNTunnel()
+                        }
                         completion(.success(true))
                     } catch {
                         completion(.failure(error))
@@ -101,6 +149,7 @@ final class AdShieldHostBridge {
         userRules: String,
         activeListIds: [String],
         subscriptions: [String: String],
+        current: @escaping () -> Bool,
         completion: @escaping (Error?) -> Void
     ) {
         guard let dir = FileManager.default.containerURL(
@@ -134,7 +183,13 @@ final class AdShieldHostBridge {
             }
 
             // 2. Write resolver config and user rules atomically with file protection.
-            try Self.writeProtectedUTF8(configJson, to: dir.appendingPathComponent("resolver-config.json"))
+            guard var resolverConfig = try JSONSerialization.jsonObject(with: Data(configJson.utf8)) as? [String: Any] else {
+                throw CocoaError(.coderInvalidValue)
+            }
+            // The extension only runs while the OS tunnel is active, including on-demand starts.
+            resolverConfig["protection_enabled"] = true
+            let configData = try JSONSerialization.data(withJSONObject: resolverConfig)
+            try Self.writeProtectedData(configData, to: dir.appendingPathComponent("resolver-config.json"))
             try Self.writeProtectedUTF8(userRules, to: dir.appendingPathComponent("user-rules.txt"))
 
             // 3. Commit `active-lists.json` last so `adshield_engine_reload_from_dir` sees
@@ -154,9 +209,8 @@ final class AdShieldHostBridge {
         }
 
         // Extract optional background behavior preferences from `resolver-config.json`.
-        if let data = configJson.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        {
+        let preferences = (try? JSONSerialization.jsonObject(with: Data(configJson.utf8))) as? [String: Any]
+        if let obj = preferences {
             stateLock.lock()
             if let silent = obj["silent_background"] as? Bool {
                 silentBackgroundEnabled = silent
@@ -167,38 +221,40 @@ final class AdShieldHostBridge {
             stateLock.unlock()
         }
 
-        let silentBackground = readSilentBackgroundFlag()
-
-        // Notify the running NEPacketTunnelProvider (if connected) to hot-reload in memory
-        // and keep iOS VPN On-Demand synchronized with the user's silent background toggle.
         NETunnelProviderManager.loadAllFromPreferences { managers, error in
             if let error {
                 completion(error)
                 return
             }
-            if let manager = managers?.first,
-               manager.isEnabled,
-               manager.isOnDemandEnabled != silentBackground
-            {
-                manager.isOnDemandEnabled = silentBackground
-                manager.onDemandRules = silentBackground ? [NEOnDemandRuleConnect()] : nil
-                manager.saveToPreferences { _ in }
+            guard let manager = Self.tunnelManager(in: managers), manager.isEnabled,
+                  let session = manager.connection as? NETunnelProviderSession,
+                  session.status == .connected else {
+                completion(nil)
+                return
             }
-            if let session = managers?.first?.connection as? NETunnelProviderSession,
-               session.status == .connected,
-               let msg = "reload".data(using: .utf8)
-            {
-                do {
-                    try session.sendProviderMessage(msg) { _ in
-                        completion(nil)
-                    }
-                    return
-                } catch {
+            func reload(_ error: Error?) {
+                if let error {
                     completion(error)
                     return
                 }
+                do {
+                    try session.sendProviderMessage(Data("reload".utf8), responseHandler: nil)
+                    completion(nil)
+                } catch {
+                    completion(error)
+                }
             }
-            completion(nil)
+            // Only an explicit change to the background switch may re-arm this connected tunnel.
+            if current(), preferences?["update_on_demand"] as? Bool == true,
+               preferences?["protection_enabled"] as? Bool == true,
+               let silent = preferences?["silent_background"] as? Bool,
+               manager.isOnDemandEnabled != silent {
+                manager.isOnDemandEnabled = silent
+                manager.onDemandRules = silent ? [NEOnDemandRuleConnect()] : nil
+                manager.saveToPreferences(completionHandler: reload)
+            } else {
+                reload(nil)
+            }
         }
     }
 
@@ -289,6 +345,12 @@ final class AdShieldHostBridge {
         }
     }
 
+    private static func tunnelManager(in managers: [NETunnelProviderManager]?) -> NETunnelProviderManager? {
+        managers?.first {
+            ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == tunnelBundleId
+        }
+    }
+
     private func readSilentBackgroundFlag() -> Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
@@ -356,5 +418,82 @@ final class AdShieldHostBridge {
                     "App Group container \(appGroupId) unavailable (check signing entitlements)"
             ]
         )
+    }
+}
+
+typealias HostReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>, Bool) -> Void
+
+@_cdecl("adshield_ios_dispatch")
+func adshield_ios_dispatch(_ method: UnsafePointer<CChar>, _ json: UnsafePointer<CChar>,
+                          _ context: UnsafeMutableRawPointer?, _ callback: @escaping HostReply) {
+    let name = String(cString: method)
+    // Copy the temporary Rust buffers before handing work to the main queue.
+    let data = Data(bytes: json, count: strlen(json))
+    DispatchQueue.main.async {
+        func fail(_ error: Error) {
+            error.localizedDescription.withCString { callback(context, $0, true) }
+        }
+        do {
+            guard let args = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw CocoaError(.coderInvalidValue)
+            }
+            let bridge = AdShieldHostBridge.shared
+            let toggle = name == "vpn.setEnabled"
+            // Detach events from an earlier VPN command as soon as a new intention arrives.
+            if toggle { bridge.request = nil }
+            let request = (args["request"] as? NSNumber)?.uint64Value ?? 0
+            bridge.commands.enqueue(superseding: toggle) { current, done in
+                func finish(_ result: [String: Any] = [:], _ error: Error? = nil) {
+                    defer { DispatchQueue.main.async { done() } }
+                    if let error { fail(error); return }
+                    do {
+                        let data = try JSONSerialization.data(withJSONObject: result)
+                        String(decoding: data, as: UTF8.self).withCString { callback(context, $0, false) }
+                    } catch { fail(error) }
+                }
+                func status(_ enabled: Bool? = nil, _ error: Error? = nil) {
+                    let state = bridge.status
+                    var result: [String: Any] = ["active": state == 1, "pending": state == 2 || state == 3]
+                    if let enabled {
+                        result["enabled"] = enabled
+                        result["pending"] = enabled ? state != 1 : state != 0
+                    }
+                    finish(result, error)
+                }
+                switch name {
+                case "vpn.getStatus":
+                    bridge.getStatus { status(nil, $0) }
+                case "vpn.setEnabled":
+                    guard let enabled = args["enabled"] as? Bool, current() else { finish([:], CancellationError()); return }
+                    bridge.setTunnelEnabled(enabled, current: current) { result in
+                        if current() { bridge.request = request }
+                        switch result {
+                        case .success: status(enabled)
+                        case .failure(let error): finish([:], error)
+                        }
+                    }
+                case "vpn.syncConfig":
+                    guard let config = args["config"] as? [String: Any], let body = try? JSONSerialization.data(withJSONObject: config),
+                          let rules = args["userRules"] as? String, let ids = args["activeListIds"] as? [String],
+                          let subs = args["subscriptions"] as? [String: String] else { finish([:], CocoaError(.coderInvalidValue)); return }
+                    bridge.syncTunnelConfig(configJson: String(decoding: body, as: UTF8.self), userRules: rules,
+                                            activeListIds: ids, subscriptions: subs, current: current) { finish([:], $0) }
+                case "vpn.clearData": bridge.clearTunnelData { finish([:], $0) }
+                case "vpn.updateStatus":
+                    bridge.updateStatusNotification(active: args["active"] as? Bool == true,
+                        show: args["showStatusNotification"] as? Bool == true, silentBackground: args["silentBackground"] as? Bool,
+                        title: args["title"] as? String ?? "", body: args["body"] as? String ?? "")
+                    finish()
+                case "safari.syncRules":
+                    guard let rules = args["rulesJson"] as? String else { finish([:], CocoaError(.coderInvalidValue)); return }
+                    // Safari reloads independently of VPN preferences.
+                    bridge.syncSafariRules(json: rules) { error in
+                        if let error { fail(error) } else { "{}".withCString { callback(context, $0, false) } }
+                    }
+                    done()
+                default: finish([:], CocoaError(.featureUnsupported))
+                }
+            }
+        } catch { fail(error) }
     }
 }

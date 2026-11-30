@@ -67,7 +67,9 @@ pub fn decompress_body_bounded(
     match encoding {
         ContentEncodingKind::Identity => {
             if body.len() > max_bytes {
-                return Err(ProxyError::ContentTransform("body exceeds inspection cap".into()));
+                return Err(ProxyError::ContentTransform(
+                    "body exceeds inspection cap".into(),
+                ));
             }
             Ok(body.to_vec())
         }
@@ -314,11 +316,16 @@ pub fn apply_xmlprune_rules(body: &str, rules: &[String]) -> (String, bool) {
             .next()
             .unwrap_or("")
             .trim();
-        if tag.is_empty() || !tag.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '_' || c == '-') {
+        if tag.is_empty()
+            || !tag
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '_' || c == '-')
+        {
             continue;
         }
         let escaped_tag = regex::escape(tag);
-        let pattern = format!(r"(?is)<{escaped_tag}\b[^>]*/>|<{escaped_tag}\b[^>]*>.*?</{escaped_tag}\s*>");
+        let pattern =
+            format!(r"(?is)<{escaped_tag}\b[^>]*/>|<{escaped_tag}\b[^>]*>.*?</{escaped_tag}\s*>");
         if let Ok(re) = RegexBuilder::new(&pattern).size_limit(256 * 1024).build() {
             let next = re.replace_all(&current, "");
             if next.as_ref() != current.as_str() {
@@ -413,7 +420,11 @@ pub fn extract_csp_nonce(csp_header: &str) -> Option<String> {
     let rest = &csp_header[idx + 7..];
     let end = rest.find('\'')?;
     let nonce = rest[..end].trim();
-    if nonce.is_empty() || !nonce.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '-' | '_')) {
+    if nonce.is_empty()
+        || !nonce
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '-' | '_'))
+    {
         return None;
     }
     Some(nonce.to_owned())
@@ -439,13 +450,7 @@ fn parse_html_removal_rule(raw: &str) -> Option<ParsedHtmlRemovalRule> {
         && let Some(end_rel) = selector[tc_idx..].find(']')
     {
         let inner = &selector[tc_idx + "[tag-content=".len()..tc_idx + end_rel];
-        tag_content = Some(
-            inner
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .to_owned(),
-        );
+        tag_content = Some(inner.trim().trim_matches('"').trim_matches('\'').to_owned());
         selector.replace_range(tc_idx..=tc_idx + end_rel, "");
     }
     // Strip `[max-length=...]` or `[min-length=...]` pseudo-attributes not native to CSS.

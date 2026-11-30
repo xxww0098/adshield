@@ -42,15 +42,15 @@ const OID_CT_SCT_LIST: &str = "1.3.6.1.4.1.11129.2.4.2";
 
 /// CA/Browser Forum standard Extended Validation policy OID + widely deployed CA EV OIDs.
 const EV_POLICY_OIDS: &[&str] = &[
-    "2.23.140.1.1",           // CA/B Forum EV baseline
-    "2.16.840.1.114412.2.1",  // DigiCert EV
-    "2.16.840.1.114028.10.1.2", // Entrust EV
+    "2.23.140.1.1",               // CA/B Forum EV baseline
+    "2.16.840.1.114412.2.1",      // DigiCert EV
+    "2.16.840.1.114028.10.1.2",   // Entrust EV
     "1.3.6.1.4.1.6449.1.2.1.5.1", // Sectigo/Comodo EV
-    "1.3.6.1.4.1.4146.1.1",   // GlobalSign EV
+    "1.3.6.1.4.1.4146.1.1",       // GlobalSign EV
     "2.16.840.1.114414.1.7.23.3", // Starfield EV
     "2.16.840.1.114413.1.7.23.3", // GoDaddy EV
-    "2.16.756.1.89.1.2.1.1",  // SwissSign EV
-    "1.3.6.1.4.1.34697.2.1",  // AffirmTrust EV
+    "2.16.756.1.89.1.2.1.1",      // SwissSign EV
+    "1.3.6.1.4.1.34697.2.1",      // AffirmTrust EV
 ];
 
 /// Local, 100% offline CRLite-style certificate revocation store (zero cloud lookups).
@@ -163,7 +163,9 @@ impl OcspCache {
         if !inner.map.contains_key(&leaf_sha256) {
             inner.order.push_back(leaf_sha256);
         }
-        inner.map.insert(leaf_sha256, (status, Instant::now() + clamped));
+        inner
+            .map
+            .insert(leaf_sha256, (status, Instant::now() + clamped));
         while inner.map.len() > inner.capacity {
             if let Some(oldest) = inner.order.pop_front() {
                 inner.map.remove(&oldest);
@@ -296,8 +298,8 @@ pub fn extract_peer_evidence(
     intermediates: &[CertificateDer<'_>],
     stapled_ocsp: &[u8],
 ) -> Result<PeerCertEvidence, TlsError> {
-    let (_, cert) = parse_x509_certificate(end_entity.as_ref())
-        .map_err(|e| TlsError::X509(e.to_string()))?;
+    let (_, cert) =
+        parse_x509_certificate(end_entity.as_ref()).map_err(|e| TlsError::X509(e.to_string()))?;
 
     let leaf_der = end_entity.as_ref().to_vec();
     let mut chain_der = Vec::with_capacity(1 + intermediates.len());
@@ -503,13 +505,9 @@ pub async fn verify_peer_async(
         } else if cfg.allow_network_ocsp
             && let Some(ocsp_url) = evidence.ocsp_urls.first()
             && let Some(issuer_der) = evidence.chain_der.get(1)
-            && let Ok(status) = fetch_ocsp_status_async(
-                ocsp_url,
-                &evidence.leaf_der,
-                issuer_der,
-                cfg.ocsp_timeout,
-            )
-            .await
+            && let Ok(status) =
+                fetch_ocsp_status_async(ocsp_url, &evidence.leaf_der, issuer_der, cfg.ocsp_timeout)
+                    .await
         {
             ocsp_cache.insert(evidence.leaf_sha256, status, Duration::from_secs(3600));
             if status == OcspStatus::Revoked {
@@ -657,13 +655,14 @@ async fn fetch_ocsp_status_async(
 }
 
 fn build_minimal_ocsp_request(leaf_der: &[u8], issuer_der: &[u8]) -> Result<Vec<u8>, TlsError> {
-    let (_, leaf) =
-        parse_x509_certificate(leaf_der).map_err(|e| TlsError::X509(e.to_string()))?;
+    let (_, leaf) = parse_x509_certificate(leaf_der).map_err(|e| TlsError::X509(e.to_string()))?;
     let (_, issuer) =
         parse_x509_certificate(issuer_der).map_err(|e| TlsError::X509(e.to_string()))?;
 
-    let issuer_name_hash =
-        ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, issuer.subject().as_raw());
+    let issuer_name_hash = ring::digest::digest(
+        &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
+        issuer.subject().as_raw(),
+    );
     let issuer_key_hash = ring::digest::digest(
         &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
         issuer.public_key().subject_public_key.data.as_ref(),

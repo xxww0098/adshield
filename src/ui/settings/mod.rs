@@ -10,13 +10,18 @@ mod mobile_privacy;
 
 use nsh_core::prelude::*;
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-use general::updates_card;
-use general::appearance_and_language_card;
 use desktop::{desktop_advanced_protection_card, desktop_integration_card};
 use dns::{
     engine_options_card, github_acceleration_card, memory_proxy_and_cache_card, upstream_dns_card,
 };
+use general::appearance_and_language_card;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
+use general::updates_card;
 use mobile_privacy::{
     android_bypass_card, ios_integration_card, mobile_background_card, privacy_legal_card,
 };
@@ -52,7 +57,12 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
     let ios_ctrl = ctrl.clone();
     let android_ctrl = ctrl.clone();
     let privacy_ctrl = ctrl;
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "android"
+    ))]
     let updates_ctrl = privacy_ctrl.clone();
 
     let appearance_section = move |c: AppController| {
@@ -269,11 +279,24 @@ pub fn settings_screen(ctrl: AppController) -> impl IntoElement {
                 move || b_privacy(b_privacy_ctrl2.clone()),
             ))
             .child({
-                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                #[cfg(any(
+                    target_os = "macos",
+                    target_os = "windows",
+                    target_os = "linux",
+                    target_os = "android"
+                ))]
                 {
-                    when(move || is_desktop, move || updates_card(updates_ctrl.clone()))
+                    when(
+                        move || is_desktop || is_android,
+                        move || updates_card(updates_ctrl.clone()),
+                    )
                 }
-                #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+                #[cfg(not(any(
+                    target_os = "macos",
+                    target_os = "windows",
+                    target_os = "linux",
+                    target_os = "android"
+                )))]
                 {
                     view()
                 }

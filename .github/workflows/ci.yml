@@ -50,6 +50,7 @@ jobs:
         run: |
           chmod +x ./scripts/build-android-vpn-jar.sh
           ./scripts/build-android-vpn-jar.sh
+          bash tests/native/android/run.sh
 
   e2e-ui-test:
     name: Headless E2E UI Tests (nsh test)
@@ -95,6 +96,22 @@ jobs:
           cargo build --release --target aarch64-apple-darwin -p adshield-netext-ffi --features ech-aws-lc
           cargo build --release --target aarch64-apple-darwin -p adshield-macos-helper
           cargo build --release --target aarch64-apple-darwin -p adshield-nm
+
+      - name: Verify atomic proxy changes using private macOS preferences
+        run: |
+          clang -fobjc-arc -framework Foundation -framework Security -framework SystemConfiguration \
+            tests/native/macos/proxy_transaction.m platform/macos/AppBridge/ProxyPreferences.m -o "$RUNNER_TEMP/test-proxy-prefs"
+          sudo -n "$RUNNER_TEMP/test-proxy-prefs"
+
+      - name: Verify mobile VPN command ordering and iOS extensions
+        run: |
+          swiftc platform/ios/TunnelCommands.swift tests/native/ios/main.swift -o "$RUNNER_TEMP/test-vpn-commands"
+          "$RUNNER_TEMP/test-vpn-commands"
+          sim_target=aarch64-apple-ios-sim
+          if [[ "$(uname -m)" == x86_64 ]]; then sim_target=x86_64-apple-ios; fi
+          rustup target add "$sim_target"
+          cargo check --locked -p adshield --lib --target "$sim_target"
+          python3 scripts/ios-extensions.py build iphonesimulator
 
       - name: Verify Swift NetworkExtension SysExt compile & link
         run: |

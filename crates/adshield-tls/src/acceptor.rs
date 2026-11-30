@@ -75,7 +75,10 @@ pub fn parse_raw_client_hello_handshake(
     }
 
     // Cipher suites
-    let cs_len = usize::from(u16::from_be_bytes([handshake[cursor], handshake[cursor + 1]]));
+    let cs_len = usize::from(u16::from_be_bytes([
+        handshake[cursor],
+        handshake[cursor + 1],
+    ]));
     cursor += 2 + cs_len;
     if cursor + 1 > body_end {
         return None;
@@ -95,7 +98,10 @@ pub fn parse_raw_client_hello_handshake(
     }
 
     // Extensions
-    let ext_total = usize::from(u16::from_be_bytes([handshake[cursor], handshake[cursor + 1]]));
+    let ext_total = usize::from(u16::from_be_bytes([
+        handshake[cursor],
+        handshake[cursor + 1],
+    ]));
     cursor += 2;
     let ext_end = (cursor + ext_total).min(body_end);
 
@@ -107,7 +113,10 @@ pub fn parse_raw_client_hello_handshake(
     while cursor + 4 <= ext_end {
         let ext_start = cursor;
         let ext_type = u16::from_be_bytes([handshake[cursor], handshake[cursor + 1]]);
-        let ext_len = usize::from(u16::from_be_bytes([handshake[cursor + 2], handshake[cursor + 3]]));
+        let ext_len = usize::from(u16::from_be_bytes([
+            handshake[cursor + 2],
+            handshake[cursor + 3],
+        ]));
         cursor += 4;
         if cursor + ext_len > ext_end {
             break;

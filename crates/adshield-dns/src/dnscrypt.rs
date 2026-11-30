@@ -100,7 +100,8 @@ impl DnscryptClient {
         rng.fill(&mut client_nonce)
             .map_err(|_| DnsError::Upstream("CSPRNG failed".into()))?;
 
-        let packet = encrypt_query_packet(&cert, &client_pk, &shared_key, &client_nonce, query_wire);
+        let packet =
+            encrypt_query_packet(&cert, &client_pk, &shared_key, &client_nonce, query_wire);
 
         let bind_addr: SocketAddr = if self.addr.is_ipv4() {
             SocketAddr::from(([0, 0, 0, 0], 0))
@@ -141,7 +142,8 @@ impl DnscryptClient {
         let now_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX));
-        let cert = extract_and_verify_cert_from_txt_response(&buf[..n], &self.provider_pk, now_unix)?;
+        let cert =
+            extract_and_verify_cert_from_txt_response(&buf[..n], &self.provider_pk, now_unix)?;
         *self.cached_cert.lock() = Some((cert.clone(), Instant::now() + Duration::from_secs(3600)));
         Ok(cert)
     }
@@ -212,7 +214,9 @@ pub fn extract_and_verify_cert_from_txt_response(
     }
 
     best.ok_or_else(|| {
-        DnsError::Upstream("no valid Ed25519-signed DNSCrypt certificate found in TXT response".into())
+        DnsError::Upstream(
+            "no valid Ed25519-signed DNSCrypt certificate found in TXT response".into(),
+        )
     })
 }
 
@@ -227,7 +231,9 @@ pub fn verify_cert_bytes(
     now_unix: u32,
 ) -> Result<DnscryptCert, DnsError> {
     if raw.len() < 124 || &raw[0..4] != CERT_MAGIC {
-        return Err(DnsError::Upstream("invalid DNSCrypt certificate header".into()));
+        return Err(DnsError::Upstream(
+            "invalid DNSCrypt certificate header".into(),
+        ));
     }
     let es_version = u16::from_be_bytes([raw[4], raw[5]]);
     let cipher = match es_version {
@@ -256,7 +262,9 @@ pub fn verify_cert_bytes(
     let ts_end = u32::from_be_bytes([raw[120], raw[121], raw[122], raw[123]]);
 
     if now_unix != 0 && (now_unix < ts_start || now_unix > ts_end) {
-        return Err(DnsError::Upstream("DNSCrypt certificate outside validity window".into()));
+        return Err(DnsError::Upstream(
+            "DNSCrypt certificate outside validity window".into(),
+        ));
     }
 
     Ok(DnscryptCert {
@@ -313,10 +321,14 @@ pub fn decrypt_response_packet(
     packet: &[u8],
 ) -> Result<Vec<u8>, DnsError> {
     if packet.len() < 8 + 24 + 16 || &packet[0..8] != RESOLVER_MAGIC {
-        return Err(DnsError::Upstream("invalid DNSCrypt response header".into()));
+        return Err(DnsError::Upstream(
+            "invalid DNSCrypt response header".into(),
+        ));
     }
     if &packet[8..20] != expected_client_nonce {
-        return Err(DnsError::Upstream("DNSCrypt response nonce mismatch".into()));
+        return Err(DnsError::Upstream(
+            "DNSCrypt response nonce mismatch".into(),
+        ));
     }
     let mut nonce24 = [0u8; 24];
     nonce24.copy_from_slice(&packet[8..32]);
@@ -854,7 +866,8 @@ mod tests {
 
             let shared_key = derive_shared_key(cert.cipher, &[0x19u8; 32]);
             let client_nonce = [0x33u8; 12];
-            let query = build_query_packet(0x9999, "dnscrypt.example.test", DnsRecordType::A).unwrap();
+            let query =
+                build_query_packet(0x9999, "dnscrypt.example.test", DnsRecordType::A).unwrap();
             let encrypted_q =
                 encrypt_query_packet(&cert, &[0x11u8; 32], &shared_key, &client_nonce, &query);
             assert!(encrypted_q.len() >= 8 + 32 + 12 + 16 + MIN_PADDED_QUERY_LEN);
@@ -875,7 +888,8 @@ mod tests {
             reply_wire[2] = 0x81;
             reply_wire[3] = 0x80;
             let padded_reply = pad_dnscrypt_payload(&reply_wire);
-            let boxed_reply = secretbox_seal(cert.cipher, &shared_key, &resp_nonce24, &padded_reply);
+            let boxed_reply =
+                secretbox_seal(cert.cipher, &shared_key, &resp_nonce24, &padded_reply);
             let mut resp_pkt = Vec::new();
             resp_pkt.extend_from_slice(RESOLVER_MAGIC);
             resp_pkt.extend_from_slice(&resp_nonce24);

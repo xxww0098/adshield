@@ -125,13 +125,14 @@ pub fn apply_rcs_patch(base_text: &str, patch_text: &str) -> Result<String, Diff
                 detail: "missing line/count separator",
             });
         };
-        let pos: usize = pos_str
-            .trim()
-            .parse()
-            .map_err(|_| DiffPatchError::MalformedDirective {
-                line: line_no,
-                detail: "invalid line number",
-            })?;
+        let pos: usize =
+            pos_str
+                .trim()
+                .parse()
+                .map_err(|_| DiffPatchError::MalformedDirective {
+                    line: line_no,
+                    detail: "invalid line number",
+                })?;
         let count: usize =
             count_str
                 .trim()

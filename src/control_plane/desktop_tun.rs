@@ -47,7 +47,9 @@ impl Ipv4Cidr {
                 "Fake-DNS CIDR prefix /{prefix_len} out of safe range /8../28"
             )));
         }
-        let mask = u32::MAX.checked_shl(u32::from(32 - prefix_len)).unwrap_or(0);
+        let mask = u32::MAX
+            .checked_shl(u32::from(32 - prefix_len))
+            .unwrap_or(0);
         Ok(Self {
             network: u32::from(ip) & mask,
             prefix_len,

@@ -115,11 +115,21 @@ pub fn App() -> impl IntoElement {
 
             let vis_ctrl = content_ctrl.clone();
             let vis_win = win.clone();
+            let was_focused = Cell::new(false);
             effect(move || {
                 let is_open = vis_ctrl.window_open.get();
-                let os_active = lifecycle() != Lifecycle::Background;
-                let win_shown = vis_win.state().is_none_or(|s| s.visible && !s.minimized);
-                vis_ctrl.set_ui_visible(is_open && os_active && win_shown);
+                let lc = lifecycle();
+                let state = vis_win.state();
+                let visible = is_open
+                    && lc != Lifecycle::Background
+                    && state.as_ref().is_none_or(|s| s.visible && !s.minimized);
+                let focused =
+                    visible && lc == Lifecycle::Active && state.as_ref().is_none_or(|s| s.focused);
+                let refocused = !was_focused.replace(focused) && focused;
+                if refocused && vis_ctrl.ui_visible.get_untracked() {
+                    vis_ctrl.refresh_proxy_ownership();
+                }
+                vis_ctrl.set_ui_visible(visible);
             });
 
             let clamped = Rc::new(Cell::new(false));
@@ -169,9 +179,7 @@ pub fn App() -> impl IntoElement {
         let keyboard_visible = move || is_mobile_os && keyboard_height().0 > 20.0;
         let has_in_app_back = move || {
             !is_desktop
-                && (active_tab.get() != AppTab::Protection
-                    || show_diag.get()
-                    || show_adv.get())
+                && (active_tab.get() != AppTab::Protection || show_diag.get() || show_adv.get())
         };
 
         view()

@@ -174,9 +174,7 @@ mod macos_impl {
                 }
             }
 
-            if matched_local_port
-                && let Some(pid) = current_pid
-            {
+            if matched_local_port && let Some(pid) = current_pid {
                 return Some(ResolvedSocketOwner {
                     pid,
                     executable_path: lookup_proc_pidpath(pid),

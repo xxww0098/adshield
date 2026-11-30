@@ -221,9 +221,7 @@ pub fn render_scriptlet_js(call: &ScriptletCall) -> Option<String> {
                 "(function(){{var c={classes}.split('|'),s={sel};var run=function(){{document.querySelectorAll(s).forEach(function(el){{c.forEach(function(k){{el.classList.remove(k);}});}});}};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run);else run();}})();"
             ))
         }
-        "noeval" => Some(
-            "(function(){window.eval=function(){return undefined;};})();".to_owned(),
-        ),
+        "noeval" => Some("(function(){window.eval=function(){return undefined;};})();".to_owned()),
         "set-cookie" => {
             let name = escape_js_string(call.args.first()?);
             let val = escape_js_string(call.args.get(1).map_or("1", String::as_str));

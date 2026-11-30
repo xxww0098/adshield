@@ -149,18 +149,22 @@ pub(super) fn desktop_advanced_protection_card(ctrl: AppController) -> impl Into
                             .test_id("https-ca-trust-guide")
                             .gap_1()
                             .child(
-                                text(move || language.get().resolve().desktop_https_ca_guide_title())
-                                    .text_size(px(Type::CAPTION))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(Palette::AMBER),
+                                text(move || {
+                                    language.get().resolve().desktop_https_ca_guide_title()
+                                })
+                                .text_size(px(Type::CAPTION))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::AMBER),
                             )
                             .child(
-                                text(move || language.get().resolve().desktop_https_ca_guide_body())
-                                    .max_w(px(PROSE_MAX_WIDTH))
-                                    .text_size(px(Type::CAPTION))
-                                    .line_height(px(Leading::CAPTION))
-                                    .text_pretty()
-                                    .text_color(Palette::TEXT_SECONDARY),
+                                text(move || {
+                                    language.get().resolve().desktop_https_ca_guide_body()
+                                })
+                                .max_w(px(PROSE_MAX_WIDTH))
+                                .text_size(px(Type::CAPTION))
+                                .line_height(px(Leading::CAPTION))
+                                .text_pretty()
+                                .text_color(Palette::TEXT_SECONDARY),
                             )
                             .child(when(
                                 move || ca_cert_path.get().is_some(),
@@ -253,11 +257,9 @@ pub(super) fn desktop_advanced_protection_card(ctrl: AppController) -> impl Into
                 })),
         )
         .child(divider())
-        .child(
-            view().pt_1().child(card_header(ICON_SHIELD, move || {
-                SharedString::from(language.get().resolve().desktop_stealth_card_title())
-            })),
-        )
+        .child(view().pt_1().child(card_header(ICON_SHIELD, move || {
+            SharedString::from(language.get().resolve().desktop_stealth_card_title())
+        })))
         .child(toggle_row(
             move || SharedString::from(language.get().resolve().desktop_stealth_master_title()),
             move || SharedString::from(language.get().resolve().desktop_stealth_master_desc()),
@@ -347,11 +349,9 @@ pub(super) fn desktop_advanced_protection_card(ctrl: AppController) -> impl Into
             move |_| c_dpi.toggle_antidpi_enabled(),
         ))
         .child(divider())
-        .child(
-            view().pt_1().child(card_header(ICON_GLOBE, move || {
-                SharedString::from(language.get().resolve().desktop_adv_dns_card_title())
-            })),
-        )
+        .child(view().pt_1().child(card_header(ICON_GLOBE, move || {
+            SharedString::from(language.get().resolve().desktop_adv_dns_card_title())
+        })))
         .child(toggle_row(
             move || SharedString::from(language.get().resolve().desktop_doh_intercept_title()),
             move || SharedString::from(language.get().resolve().desktop_doh_intercept_desc()),

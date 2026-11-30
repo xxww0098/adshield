@@ -7,6 +7,7 @@ use crate::{
     state::{AppController, AppTab, ExportFormat, FilterSubTab, MobileNotifStatusKind},
     ui::{
         icons::{ICON_APPS, ICON_BELL, ICON_LOCK, ICON_SHIELD},
+        protection::android_battery_settings_row,
         theme::{
             FONT_MONO, Leading, PROSE_MAX_WIDTH, Palette, Radius, Type, action_button, badge, card,
             card_header, divider, inline_field_error, input_action_row, text_input, toggle_row,
@@ -25,9 +26,6 @@ pub(super) fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
     let show_status = ctrl.show_status_notification;
     let silent_bg = ctrl.background_silent_mode;
     let guide_dismissed = ctrl.mobile_guide_dismissed;
-    let battery_ok = ctrl.battery_unrestricted;
-    let battery_confirmed = ctrl.battery_unrestricted_confirmed;
-    let battery_visited = ctrl.battery_setup_visited;
     let private_dns = ctrl.private_dns_host;
 
     let badge_ctrl = ctrl.clone();
@@ -38,7 +36,6 @@ pub(super) fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
     let toggle_silent_ctrl = ctrl.clone();
     let perm_ctrl = ctrl.clone();
     let battery_ctrl = ctrl.clone();
-    let battery_confirm_ctrl = ctrl.clone();
     let net_ctrl = ctrl.clone();
     let settings_ctrl = ctrl.clone();
     let reopen_ctrl = ctrl.clone();
@@ -108,6 +105,10 @@ pub(super) fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
             accent,
             move |_| toggle_silent_ctrl.toggle_background_silent_mode(),
         ))
+        .child(when(
+            move || is_android,
+            move || android_battery_settings_row(battery_ctrl.clone()),
+        ))
         .child(divider())
         .child(
             view()
@@ -127,43 +128,6 @@ pub(super) fn mobile_background_card(ctrl: AppController) -> impl IntoElement {
                     true,
                     accent,
                     move || perm_ctrl.request_mobile_notification_permission(),
-                ))
-                .child(when(
-                    move || is_android,
-                    move || {
-                        let bat = battery_ctrl.clone();
-                        action_button(
-                            move || {
-                                SharedString::from(language.get().resolve().btn_battery_whitelist())
-                            },
-                            "Request Battery Optimization Whitelist",
-                            false,
-                            accent,
-                            move || bat.request_android_battery_whitelist(),
-                        )
-                    },
-                ))
-                .child(when(
-                    move || {
-                        is_android
-                            && battery_visited.get()
-                            && battery_ok.get() != Some(true)
-                            && !battery_confirmed.get()
-                    },
-                    move || {
-                        let confirm = battery_confirm_ctrl.clone();
-                        action_button(
-                            move || {
-                                SharedString::from(
-                                    language.get().resolve().btn_confirm_battery_unrestricted(),
-                                )
-                            },
-                            "Confirm Battery Unrestricted In Settings",
-                            true,
-                            accent,
-                            move || confirm.confirm_android_battery_unrestricted(),
-                        )
-                    },
                 ))
                 .child(action_button(
                     move || SharedString::from(language.get().resolve().btn_app_settings()),
@@ -526,9 +490,7 @@ pub(super) fn privacy_legal_card(ctrl: AppController) -> impl IntoElement {
                 )
                 .child(action_button(
                     move || {
-                        SharedString::from(
-                            language.get().resolve().btn_view_open_source_notices(),
-                        )
+                        SharedString::from(language.get().resolve().btn_view_open_source_notices())
                     },
                     "View Open-Source Notices",
                     false,

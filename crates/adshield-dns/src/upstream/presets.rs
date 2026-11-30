@@ -228,4 +228,3 @@ pub const UPSTREAM_PRESETS: &[UpstreamPreset] = &[
 pub fn upstream_preset_by_id(id: &str) -> Option<&'static UpstreamPreset> {
     UPSTREAM_PRESETS.iter().find(|preset| preset.id == id)
 }
-

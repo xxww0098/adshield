@@ -240,7 +240,9 @@ impl NetExtEngine {
         cfg: ServiceConfig,
         host_ctx: &HostNetworkContext,
     ) -> Result<ReconfigPlan, String> {
-        self.container.save_config(&cfg).map_err(|e| e.to_string())?;
+        self.container
+            .save_config(&cfg)
+            .map_err(|e| e.to_string())?;
         self.flow_gate.set_config(cfg.clone());
         self.pipeline_ctx.filters.set_config(cfg.clone());
         self.pipeline_ctx
@@ -346,12 +348,7 @@ impl NetExtEngine {
 
     /// Opens a bounded-window (256 KiB) virtual TCP flow task feeding `adshield-proxy`'s
     /// `ProxyPeelStage -> Peel -> Filter -> Wrap` pipeline and returns its numeric `flow_id`.
-    pub fn open_tcp_flow(
-        &self,
-        dst_host: String,
-        dst_port: u16,
-        app_name: Option<String>,
-    ) -> u64 {
+    pub fn open_tcp_flow(&self, dst_host: String, dst_port: u16, app_name: Option<String>) -> u64 {
         let Some(rt) = self.runtime.as_ref() else {
             return 0;
         };
@@ -671,7 +668,9 @@ impl NetExtEngine {
             close_rx,
             task: Mutex::new(None),
         });
-        self.h3_sessions.lock().insert(session_id, Arc::clone(&session));
+        self.h3_sessions
+            .lock()
+            .insert(session_id, Arc::clone(&session));
 
         let rt = self.runtime.as_ref()?;
         let ctx = Arc::clone(&self.pipeline_ctx);
@@ -829,8 +828,12 @@ fn install_snapshot_into_engines(
     ]);
     let network_engine = Arc::new(http_index.network_engine().clone());
 
-    pipeline_ctx.resolver.replace_engine(Arc::new(filter_engine));
-    pipeline_ctx.resolver.set_network_rules(Some(network_engine));
+    pipeline_ctx
+        .resolver
+        .replace_engine(Arc::new(filter_engine));
+    pipeline_ctx
+        .resolver
+        .set_network_rules(Some(network_engine));
     pipeline_ctx.filters.set_rules(Arc::new(http_index));
     flow_gate.set_snapshot(snap);
     Ok(())
@@ -1081,8 +1084,9 @@ pub unsafe extern "C" fn adshield_netext_install_intermediate_ca(
         // SAFETY: Validated non-null handle.
         let engine = unsafe { &*handle };
         // SAFETY: Caller guarantees each buffer is valid for its byte length.
-        let inter = unsafe { std::slice::from_raw_parts(intermediate_der_ptr, intermediate_der_len) }
-            .to_vec();
+        let inter =
+            unsafe { std::slice::from_raw_parts(intermediate_der_ptr, intermediate_der_len) }
+                .to_vec();
         // SAFETY: Caller guarantees each buffer is valid for its byte length.
         let root = unsafe { std::slice::from_raw_parts(root_der_ptr, root_der_len) }.to_vec();
         // SAFETY: Caller guarantees each buffer is valid for its byte length.
@@ -1277,10 +1281,7 @@ pub unsafe extern "C" fn adshield_netext_read_tcp_server_bytes(
 ///
 /// `handle` must be null or a valid pointer to [`NetExtEngine`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn adshield_netext_close_tcp_flow(
-    handle: *const NetExtEngine,
-    flow_id: u64,
-) {
+pub unsafe extern "C" fn adshield_netext_close_tcp_flow(handle: *const NetExtEngine, flow_id: u64) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if !handle.is_null() && flow_id != 0 {
             // SAFETY: Validated non-null handle.

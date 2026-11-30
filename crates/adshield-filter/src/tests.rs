@@ -265,8 +265,7 @@ fn exports_valid_safari_json_and_mobileconfig() {
     let engine = builder.build().expect("user rules compile cleanly");
 
     let safari_json = export_safari_content_blocker_json(&engine, 1000).expect("safari json");
-    let parsed: serde_json::Value =
-        serde_json::from_str(&safari_json).expect("valid JSON array");
+    let parsed: serde_json::Value = serde_json::from_str(&safari_json).expect("valid JSON array");
     let arr = parsed.as_array().expect("JSON array");
     assert!(!arr.is_empty());
     assert!(arr.iter().any(|r| {
@@ -359,6 +358,95 @@ fn skips_unsupported_dns_modifiers_and_handles_badfilter_dnstype_order() {
             .evaluate("myads42.tracker.example", DnsRecordType::A)
             .is_blocked()
     );
+}
+
+#[test]
+fn vpn_dns_export_keeps_active_dns_rules_and_exceptions() {
+    let mut builder = FilterEngineBuilder::new();
+    builder.add_subscription_list("vpn", "tracker.test\nDOMAIN,exact.test,REJECT\nDOMAIN-KEYWORD,ads,REJECT\n0.0.0.0 one.test two.test\n||removed.test^\nweb.test##.ad\n||web.test/banner.js");
+    builder.add_user_rules("@@||safe.tracker.test^$important\n||removed.test^$badfilter\n/ads[0-9]+$/$dnstype=A\n||scoped.test^$denyallow=ok.scoped.test # comment");
+    let engine = builder.build().unwrap();
+    let list = export_dns_filter_list(&engine);
+    assert_eq!(
+        list.lines().collect::<Vec<_>>(),
+        [
+            "||tracker.test^",
+            "|exact.test^",
+            "*ads*",
+            "|one.test^",
+            "|two.test^",
+            "@@||safe.tracker.test^$important",
+            "/ads[0-9]+$/$dnstype=A",
+            "||scoped.test^$denyallow=ok.scoped.test",
+        ]
+    );
+    assert!(export_dns_filter_list(&FilterEngine::empty()).is_empty());
+}
+
+#[test]
+fn dns_export_matches_local_precedence_and_compiled_modifiers() {
+    for important in ["", "$important"] {
+        let mut builder = FilterEngineBuilder::new();
+        builder.add_subscription_list("sub", &format!("@@||ads.example^{important}"));
+        builder.add_user_rules(&format!("||ads.example^{important}"));
+        let engine = builder.build().unwrap();
+        assert!(
+            engine
+                .evaluate("ads.example", DnsRecordType::A)
+                .is_blocked()
+        );
+        assert_eq!(
+            export_dns_filter_list(&engine),
+            format!("||ads.example^{important}\n")
+        );
+    }
+    let mut builder = FilterEngineBuilder::new();
+    builder.add_subscription_list(
+        "sub",
+        "@@||match.test^$dnstype=TYPE1
+||scope.test^$denyallow=ok.scope.test|*.invalid
+||caa.test^$dnstype=257",
+    );
+    builder.add_user_rules(
+        "||match.test^$dnstype=1|A|~AAAA
+@@||exception.test^$denyallow=exception.test",
+    );
+    let engine = builder.build().unwrap();
+    let list = export_dns_filter_list(&engine);
+    assert_eq!(
+        list,
+        "||match.test^$dnstype=A\n||scope.test^$denyallow=ok.scope.test\n||caa.test^$dnstype=CAA\n@@||exception.test^\n"
+    );
+    assert!(engine.evaluate("match.test", DnsRecordType::A).is_blocked());
+    assert!(
+        !engine
+            .evaluate("match.test", DnsRecordType::Aaaa)
+            .is_blocked()
+    );
+
+    let mut builder = FilterEngineBuilder::new();
+    builder.add_subscription_list("sub", "@@||example.test^");
+    builder.add_user_rules(
+        "||child.example.test^
+||unknown.test^$dnstype=65280",
+    );
+    let list = export_dns_filter_list(&builder.build().unwrap());
+    assert!(list.starts_with(crate::export::DNS_EXPORT_WARNING));
+    assert!(list.contains("Some user rules use $important"));
+    assert!(list.contains("unsupported DNS record types"));
+    assert!(list.contains("@@||example.test^\n||child.example.test^$important"));
+    assert!(!list.contains("unknown.test"));
+
+    let mut builder = FilterEngineBuilder::new();
+    builder.add_subscription_list(
+        "sub",
+        "@@||example.test^\n||blocked.safe.child.example.test^$important",
+    );
+    builder.add_user_rules("||child.example.test^\n@@||safe.child.example.test^");
+    let list = export_dns_filter_list(&builder.build().unwrap());
+    assert!(list.starts_with(crate::export::DNS_EXPORT_WARNING));
+    assert!(list.contains("subscription exceptions"));
+    assert!(list.contains("||child.example.test^\n"));
 }
 
 #[test]
@@ -561,8 +649,7 @@ invalid..domain##.bad-global
     let idx_cosmetic = find_idx("css-display-none", ".promo-slot");
     // Tier 2: normal allow & normal `$denyallow`
     let idx_normal_allow = find_idx("ignore-previous-rules", "critical-malware\\.test");
-    let idx_normal_denyallow =
-        find_idx("ignore-previous-rules", "ok\\.denyallow-normal\\.test");
+    let idx_normal_denyallow = find_idx("ignore-previous-rules", "ok\\.denyallow-normal\\.test");
     // Tier 3: `$important` block MUST come AFTER normal allowlists so it overrides them!
     let idx_important_block = find_idx("block", "critical-malware\\.test");
     // Tier 4: `$important` allow & `$important` `$denyallow` MUST come AFTER `$important` blocks!

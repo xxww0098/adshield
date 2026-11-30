@@ -113,10 +113,7 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                             .gap_1()
                             .child(
                                 text(move || {
-                                    language
-                                        .get()
-                                        .resolve()
-                                        .activity_logging_paused_title()
+                                    language.get().resolve().activity_logging_paused_title()
                                 })
                                 .text_size(px(Type::BODY))
                                 .line_height(px(Leading::BODY))
@@ -125,10 +122,7 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                             )
                             .child(
                                 text(move || {
-                                    language
-                                        .get()
-                                        .resolve()
-                                        .activity_logging_paused_desc()
+                                    language.get().resolve().activity_logging_paused_desc()
                                 })
                                 .max_w(px(PROSE_MAX_WIDTH))
                                 .text_size(px(Type::LABEL))
@@ -138,9 +132,7 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                             ),
                     )
                     .child(action_button(
-                        move || {
-                            SharedString::from(language.get().resolve().btn_enable_logging())
-                        },
+                        move || SharedString::from(language.get().resolve().btn_enable_logging()),
                         "Enable Activity Logging",
                         true,
                         accent,
@@ -173,9 +165,7 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                             let sel_dom = dom.clone();
                             let hover_dom = dom.clone();
                             button()
-                                .accessibility_label(Some(
-                                    format!("Filter by {label_dom}").into(),
-                                ))
+                                .accessibility_label(Some(format!("Filter by {label_dom}").into()))
                                 .on_press(move || {
                                     if search_sig.get_untracked() == dom {
                                         search_sig.set(String::new());
@@ -360,7 +350,13 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                 .items_center()
                 .px(move || px(gutter_px()))
                 .pt_1()
-                .pb(move || if is_compact_height() { px(4.0) } else { px(8.0) })
+                .pb(move || {
+                    if is_compact_height() {
+                        px(4.0)
+                    } else {
+                        px(8.0)
+                    }
+                })
                 .child(
                     view()
                         .w_full()

@@ -257,6 +257,20 @@ fn hero_status_card(ctrl: AppController) -> View {
     let shield_motion = HeroShieldMotion::new(enabled);
     let field_motion = HeroFieldMotion::new(enabled, move || traffic.get().blocked_queries);
     let live_dot_op = live_dot_opacity(enabled);
+    let proxy_addr = ctrl.system_proxy_addr;
+    let system_proxy_active = ctrl.system_proxy_active;
+    let requested = ctrl.ios_requested;
+    let status_copy = move || {
+        let lang = language.get().resolve();
+        let active = enabled.get();
+        if let Some(next) = requested.get() {
+            (lang.ios_vpn_transition(next), "")
+        } else if active && !system_proxy_active.get() && proxy_addr.get().is_some() {
+            lang.manual_proxy_status()
+        } else {
+            (lang.protection_headline(active), lang.hero_subtitle(active))
+        }
+    };
 
     view()
         .test_id("hero-status-card")
@@ -317,7 +331,12 @@ fn hero_status_card(ctrl: AppController) -> View {
                                 )
                                 .child(
                                     text(move || {
-                                        language.get().resolve().status_pill(enabled.get())
+                                        let lang = language.get().resolve();
+                                        if requested.get().is_some() {
+                                            "iOS VPN"
+                                        } else {
+                                            lang.status_pill(enabled.get())
+                                        }
                                     })
                                     .text_size(px(Type::CAPTION))
                                     .line_height(px(Leading::CAPTION))
@@ -338,30 +357,26 @@ fn hero_status_card(ctrl: AppController) -> View {
                                 .min_w(px(0.0))
                                 .gap_1()
                                 .child(
-                                    text(move || {
-                                        language.get().resolve().protection_headline(enabled.get())
-                                    })
-                                    .style_when(
-                                        move || !is_ultra_narrow() && !is_large_text(),
-                                        |s| s.truncate(),
-                                    )
-                                    .text_size(px(Type::HERO))
-                                    .line_height(px(Leading::HERO))
-                                    .letter_spacing(px(Tracking::HERO))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(Palette::TEXT_PRIMARY),
+                                    text(move || status_copy().0)
+                                        .style_when(
+                                            move || !is_ultra_narrow() && !is_large_text(),
+                                            |s| s.truncate(),
+                                        )
+                                        .text_size(px(Type::HERO))
+                                        .line_height(px(Leading::HERO))
+                                        .letter_spacing(px(Tracking::HERO))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(Palette::TEXT_PRIMARY),
                                 )
                                 .child(
-                                    text(move || {
-                                        language.get().resolve().hero_subtitle(enabled.get())
-                                    })
-                                    .style_when(
-                                        move || !is_ultra_narrow() && !is_large_text(),
-                                        |s| s.truncate(),
-                                    )
-                                    .text_size(px(Type::LABEL))
-                                    .line_height(px(Leading::LABEL))
-                                    .text_color(Palette::TEXT_MUTED),
+                                    text(move || status_copy().1)
+                                        .style_when(
+                                            move || !is_ultra_narrow() && !is_large_text(),
+                                            |s| s.truncate(),
+                                        )
+                                        .text_size(px(Type::LABEL))
+                                        .line_height(px(Leading::LABEL))
+                                        .text_color(Palette::TEXT_MUTED),
                                 ),
                         )
                         .child(
@@ -515,7 +530,9 @@ fn hero_status_card(ctrl: AppController) -> View {
                         })
                         .child(
                             text(move || {
-                                language.get().resolve().hero_toggle_action(enabled.get())
+                                language.get().resolve().hero_toggle_action(
+                                    requested.get().unwrap_or_else(|| enabled.get()),
+                                )
                             })
                             .truncate()
                             .text_size(px(Type::CAPTION))
@@ -693,11 +710,9 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                     .bg(move || accent.get().tokens().primary),
                             )
                             .child(
-                                text(move || {
-                                    language.get().resolve().telemetry_legend_blocked()
-                                })
-                                .text_size(px(Type::CAPTION))
-                                .text_color(Palette::TEXT_MUTED),
+                                text(move || language.get().resolve().telemetry_legend_blocked())
+                                    .text_size(px(Type::CAPTION))
+                                    .text_color(Palette::TEXT_MUTED),
                             ),
                     )
                     .child(
@@ -713,11 +728,9 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                     .bg(move || accent.get().tokens().series_muted),
                             )
                             .child(
-                                text(move || {
-                                    language.get().resolve().telemetry_legend_allowed()
-                                })
-                                .text_size(px(Type::CAPTION))
-                                .text_color(Palette::TEXT_MUTED),
+                                text(move || language.get().resolve().telemetry_legend_allowed())
+                                    .text_size(px(Type::CAPTION))
+                                    .text_color(Palette::TEXT_MUTED),
                             ),
                     )
             },
@@ -805,7 +818,11 @@ fn activity_wave_card(ctrl: AppController) -> View {
                 let mut p = Painter::new().line_width(1.0).stroke_style(grid_color);
                 for frac in [0.25f32, 0.5, 0.75] {
                     let gy = WAVE_TOP_PAD + WAVE_USABLE_H * frac;
-                    p = p.begin_path().move_to(x_first, gy).line_to(x_last, gy).stroke();
+                    p = p
+                        .begin_path()
+                        .move_to(x_first, gy)
+                        .line_to(x_last, gy)
+                        .stroke();
                 }
                 p = p
                     .stroke_style(base_color)
@@ -1018,15 +1035,13 @@ fn activity_wave_card(ctrl: AppController) -> View {
                                 .bind_scale(&saved_scale)
                                 .bind_opacity(&saved_op)
                                 .child(
-                                    text(move || {
-                                        format_bytes(traffic.get().estimated_bytes_saved)
-                                    })
-                                    .text_size(px(Type::METRIC))
-                                    .line_height(px(Leading::METRIC))
-                                    .letter_spacing(px(Tracking::METRIC))
-                                    .font_weight(FontWeight::BOLD)
-                                    .tabular_nums()
-                                    .text_color(Palette::TEXT_PRIMARY),
+                                    text(move || format_bytes(traffic.get().estimated_bytes_saved))
+                                        .text_size(px(Type::METRIC))
+                                        .line_height(px(Leading::METRIC))
+                                        .letter_spacing(px(Tracking::METRIC))
+                                        .font_weight(FontWeight::BOLD)
+                                        .tabular_nums()
+                                        .text_color(Palette::TEXT_PRIMARY),
                                 ),
                         )
                         .child(
@@ -1110,9 +1125,11 @@ fn protection_overview_card(ctrl: AppController) -> View {
                             if !enabled.get() {
                                 lang.desktop_proxy_paused_note().to_owned()
                             } else if let Some(addr) = sys_proxy_addr.get() {
-                                if sys_proxy_active.get() {
-                                    let upstream = chained_upstream.get();
-                                    lang.fmt_desktop_proxy_active(&addr, upstream.as_deref())
+                                if sys_proxy_active.get() || chained_upstream.get().is_some() {
+                                    lang.fmt_desktop_proxy_route(
+                                        &addr,
+                                        chained_upstream.get().as_deref(),
+                                    )
                                 } else {
                                     lang.fmt_desktop_proxy_manual(&addr)
                                 }
@@ -1396,9 +1413,8 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
             .is_some_and(|r| r.outcome.is_blocked())
             || traffic.get().blocked_queries > 0
     };
-    let done_count = move || {
-        usize::from(step1_done()) + usize::from(step2_done()) + usize::from(step3_done())
-    };
+    let done_count =
+        move || usize::from(step1_done()) + usize::from(step2_done()) + usize::from(step3_done());
     let all_done = move || done_count() == 3;
 
     card()
@@ -1525,62 +1541,67 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                     step2_done,
                     move || step1_done() && !step2_done(),
                     accent,
-                    view().flex_row().flex_wrap().items_center().gap_2().child(when(
-                        move || !step2_done(),
-                        move || {
-                            let sc = starter_ctrl.clone();
-                            let rc = retry_ctrl.clone();
-                            let uc = custom_url_ctrl.clone();
-                            view()
-                                .flex_row()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_2()
-                                .child(action_button_busy(
-                                    ICON_REFRESH,
-                                    move || {
-                                        let lang = language.get().resolve();
-                                        SharedString::from(if refreshing.get() {
-                                            lang.onboarding_badge_syncing()
-                                        } else if sub_err.get().is_some() {
-                                            lang.btn_retry()
-                                        } else {
-                                            lang.btn_use_starter_pack()
-                                        })
-                                    },
-                                    "Load Starter Filter Pack",
-                                    true,
-                                    move || refreshing.get(),
-                                    accent,
-                                    move || {
-                                        if refreshing.get_untracked() {
-                                            return;
-                                        }
-                                        if sub_err.get_untracked().is_some()
-                                            && !rc.subscriptions.get_untracked().is_empty()
-                                        {
-                                            rc.refresh_subscriptions();
-                                        } else {
-                                            sc.subscribe_recommended_starter_pack();
-                                        }
-                                    },
-                                ))
-                                .child(action_button(
-                                    move || {
-                                        SharedString::from(
-                                            language.get().resolve().btn_custom_url(),
-                                        )
-                                    },
-                                    "Add Custom Filter URL",
-                                    false,
-                                    accent,
-                                    move || {
-                                        uc.filter_subtab.set(FilterSubTab::Subscriptions);
-                                        uc.active_tab.set(AppTab::Filters);
-                                    },
-                                ))
-                        },
-                    )),
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(when(
+                            move || !step2_done(),
+                            move || {
+                                let sc = starter_ctrl.clone();
+                                let rc = retry_ctrl.clone();
+                                let uc = custom_url_ctrl.clone();
+                                view()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(action_button_busy(
+                                        ICON_REFRESH,
+                                        move || {
+                                            let lang = language.get().resolve();
+                                            SharedString::from(if refreshing.get() {
+                                                lang.onboarding_badge_syncing()
+                                            } else if sub_err.get().is_some() {
+                                                lang.btn_retry()
+                                            } else {
+                                                lang.btn_use_starter_pack()
+                                            })
+                                        },
+                                        "Load Starter Filter Pack",
+                                        true,
+                                        move || refreshing.get(),
+                                        accent,
+                                        move || {
+                                            if refreshing.get_untracked() {
+                                                return;
+                                            }
+                                            if sub_err.get_untracked().is_some()
+                                                && !rc.subscriptions.get_untracked().is_empty()
+                                            {
+                                                rc.refresh_subscriptions();
+                                            } else {
+                                                sc.subscribe_recommended_starter_pack();
+                                            }
+                                        },
+                                    ))
+                                    .child(action_button(
+                                        move || {
+                                            SharedString::from(
+                                                language.get().resolve().btn_custom_url(),
+                                            )
+                                        },
+                                        "Add Custom Filter URL",
+                                        false,
+                                        accent,
+                                        move || {
+                                            uc.filter_subtab.set(FilterSubTab::Subscriptions);
+                                            uc.active_tab.set(AppTab::Filters);
+                                        },
+                                    ))
+                            },
+                        )),
                     view().child(when(
                         move || !step2_done() && sub_err.get().is_some(),
                         move || {
@@ -1631,25 +1652,22 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                                 )
                             },
                         ))
-                        .child(when(
-                            step3_done,
-                            move || {
-                                let mc = more_tests_ctrl.clone();
-                                action_button(
-                                    move || {
-                                        SharedString::from(
-                                            language.get().resolve().btn_open_inspector(),
-                                        )
-                                    },
-                                    "Open Rule Inspector",
-                                    false,
-                                    accent,
-                                    move || {
-                                        mc.show_diagnostics.set(true);
-                                    },
-                                )
-                            },
-                        )),
+                        .child(when(step3_done, move || {
+                            let mc = more_tests_ctrl.clone();
+                            action_button(
+                                move || {
+                                    SharedString::from(
+                                        language.get().resolve().btn_open_inspector(),
+                                    )
+                                },
+                                "Open Rule Inspector",
+                                false,
+                                accent,
+                                move || {
+                                    mc.show_diagnostics.set(true);
+                                },
+                            )
+                        })),
                     view().child(when(
                         move || last_inspection.get().is_some(),
                         move || {
@@ -1884,7 +1902,6 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
     let silent_bg = ctrl.background_silent_mode;
     let battery_ok = ctrl.battery_unrestricted;
     let battery_confirmed = ctrl.battery_unrestricted_confirmed;
-    let battery_visited = ctrl.battery_setup_visited;
     let private_dns = ctrl.private_dns_host;
 
     let hide_ctrl = ctrl.clone();
@@ -1895,7 +1912,6 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
     let cta_ctrl = ctrl.clone();
     let notif_ctrl = ctrl.clone();
     let battery_ctrl = ctrl.clone();
-    let battery_confirm_ctrl = ctrl.clone();
     let net_ctrl = ctrl.clone();
     let ios_export_ctrl = ctrl.clone();
     let settings_ctrl = ctrl.clone();
@@ -1903,7 +1919,8 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
     let battery_ready = move || battery_ok.get() == Some(true) || battery_confirmed.get();
 
     let is_ready = std::rc::Rc::new(move || {
-        let notif_ready = ready_ctrl.lockscreen_notif_guide_status() == MobileNotifStatusKind::Ready;
+        let notif_ready =
+            ready_ctrl.lockscreen_notif_guide_status() == MobileNotifStatusKind::Ready;
         if is_android {
             notif_ready && battery_ready() && private_dns.get().is_none()
         } else {
@@ -2026,71 +2043,9 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
             accent,
             move || notif_ctrl.trigger_lockscreen_status_action(),
         ))
-        // Step 2 (Android): Unrestricted Battery Optimization / Keep-Alive
         .child(when(
             move || is_android,
-            move || {
-                let bat_ctrl = battery_ctrl.clone();
-                let confirm_ctrl = battery_confirm_ctrl.clone();
-                mobile_guide_step_row(
-                    move || {
-                        SharedString::from(language.get().resolve().mobile_step_battery_title())
-                    },
-                    move || SharedString::from(language.get().resolve().mobile_step_battery_desc()),
-                    move || {
-                        let lang = language.get().resolve();
-                        SharedString::from(if battery_ok.get() == Some(true) {
-                            lang.mobile_bg_badge_granted()
-                        } else if battery_confirmed.get() {
-                            lang.mobile_bg_badge_confirmed()
-                        } else {
-                            lang.mobile_bg_badge_setup()
-                        })
-                    },
-                    battery_ready,
-                    || false,
-                    move || SharedString::from(language.get().resolve().btn_go_configure()),
-                    "Configure Battery Whitelist",
-                    accent,
-                    move || bat_ctrl.request_android_battery_whitelist(),
-                )
-                .child(when(
-                    move || !battery_ready() && battery_visited.get(),
-                    move || {
-                        let confirm_ctrl = confirm_ctrl.clone();
-                        view()
-                            .test_id("android-battery-oem-confirm-row")
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .flex_wrap()
-                            .gap_2()
-                            .pt_1()
-                            .child(
-                                view().flex_1().min_w(px(140.0)).child(
-                                    text(move || {
-                                        language.get().resolve().mobile_battery_oem_confirm_prompt()
-                                    })
-                                    .text_size(px(Type::CAPTION))
-                                    .line_height(px(Leading::CAPTION))
-                                    .text_pretty()
-                                    .text_color(Palette::TEXT_SECONDARY),
-                                ),
-                            )
-                            .child(action_button(
-                                move || {
-                                    SharedString::from(
-                                        language.get().resolve().btn_confirm_battery_unrestricted(),
-                                    )
-                                },
-                                "Confirm Battery Unrestricted",
-                                true,
-                                accent,
-                                move || confirm_ctrl.confirm_android_battery_unrestricted(),
-                            ))
-                    },
-                ))
-            },
+            move || android_battery_settings_row(battery_ctrl.clone()),
         ))
         // Step 2 (iOS): System-level silent encrypted DNS profile + Safari Blocker
         .child(when(
@@ -2144,6 +2099,71 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
             accent,
             move || settings_ctrl.open_mobile_system_settings(),
         ))
+}
+
+pub(super) fn android_battery_settings_row(ctrl: AppController) -> View {
+    let language = ctrl.language;
+    let accent = ctrl.accent;
+    let battery_ok = ctrl.battery_unrestricted;
+    let battery_confirmed = ctrl.battery_unrestricted_confirmed;
+    let battery_visited = ctrl.battery_setup_visited;
+    let battery_ready = move || battery_ok.get() == Some(true) || battery_confirmed.get();
+    let confirm_ctrl = ctrl.clone();
+
+    mobile_guide_step_row(
+        move || SharedString::from(language.get().resolve().mobile_step_battery_title()),
+        move || SharedString::from(language.get().resolve().mobile_step_battery_desc()),
+        move || {
+            let lang = language.get().resolve();
+            SharedString::from(if battery_ok.get() == Some(true) {
+                lang.mobile_bg_badge_granted()
+            } else if battery_confirmed.get() {
+                lang.mobile_bg_badge_confirmed()
+            } else {
+                lang.mobile_bg_badge_setup()
+            })
+        },
+        battery_ready,
+        || false,
+        move || SharedString::from(language.get().resolve().btn_battery_whitelist()),
+        "Open App Battery Settings",
+        accent,
+        move || ctrl.request_android_battery_whitelist(),
+    )
+    .child(when(
+        move || !battery_ready() && battery_visited.get(),
+        move || {
+            let confirm_ctrl = confirm_ctrl.clone();
+            view()
+                .test_id("android-battery-oem-confirm-row")
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .pt_1()
+                .child(
+                    view().flex_1().min_w(px(140.0)).child(
+                        text(move || language.get().resolve().mobile_battery_oem_confirm_prompt())
+                            .text_size(px(Type::CAPTION))
+                            .line_height(px(Leading::CAPTION))
+                            .text_pretty()
+                            .text_color(Palette::TEXT_SECONDARY),
+                    ),
+                )
+                .child(action_button(
+                    move || {
+                        SharedString::from(
+                            language.get().resolve().btn_confirm_battery_unrestricted(),
+                        )
+                    },
+                    "Confirm Battery Unrestricted",
+                    true,
+                    accent,
+                    move || confirm_ctrl.confirm_android_battery_unrestricted(),
+                ))
+        },
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2338,9 +2358,13 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                         chip3.inspect_domain_text("threat-test.example.invalid");
                     },
                 ))
-                .child(chip_button("example.com", "Quick test example.com", move || {
-                    chip4.inspect_domain_text("example.com");
-                })),
+                .child(chip_button(
+                    "example.com",
+                    "Quick test example.com",
+                    move || {
+                        chip4.inspect_domain_text("example.com");
+                    },
+                )),
         )
         .child({
             let override_ctrl = ctrl;
@@ -2454,10 +2478,11 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                                                     move || {
                                                         let lang = language.get().resolve();
                                                         SharedString::from(
-                                                            last_inspection.get().map_or(
-                                                                "—",
-                                                                |r| lang.outcome_badge(r.outcome),
-                                                            ),
+                                                            last_inspection
+                                                                .get()
+                                                                .map_or("—", |r| {
+                                                                    lang.outcome_badge(r.outcome)
+                                                                }),
                                                         )
                                                     },
                                                     move || {

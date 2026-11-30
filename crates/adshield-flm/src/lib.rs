@@ -181,7 +181,14 @@ impl FilterListManager {
                 enabled = excluded.enabled,
                 last_update_time = excluded.last_update_time
             "#,
-            params![id, name, source_kind.as_db_str(), url, i64::from(enabled), now as i64],
+            params![
+                id,
+                name,
+                source_kind.as_db_str(),
+                url,
+                i64::from(enabled),
+                now as i64
+            ],
         )?;
         Ok(())
     }
@@ -407,7 +414,9 @@ impl FilterListManager {
         let mut stmt = conn.prepare(
             "SELECT id, raw_body FROM filter_lists WHERE raw_body IS NOT NULL AND length(raw_body) > 0",
         )?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         let mut map = BTreeMap::new();
         for row in rows {
             let (id, body) = row?;
@@ -426,7 +435,9 @@ impl FilterListManager {
         let mut stmt = conn.prepare(
             "SELECT id, synced_channel FROM filter_lists WHERE synced_channel IS NOT NULL AND length(synced_channel) > 0",
         )?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         let mut map = BTreeMap::new();
         for row in rows {
             let (id, ch) = row?;
@@ -462,8 +473,8 @@ impl FilterListManager {
     /// Returns [`FlmError::Sqlite`] if querying fails.
     pub fn list_user_rules(&self) -> Result<Vec<String>, FlmError> {
         let conn = self.lock_conn();
-        let mut stmt =
-            conn.prepare("SELECT rule_text FROM user_rules WHERE enabled != 0 ORDER BY ordinal ASC")?;
+        let mut stmt = conn
+            .prepare("SELECT rule_text FROM user_rules WHERE enabled != 0 ORDER BY ordinal ASC")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         let mut out = Vec::new();
         for row in rows {
@@ -549,7 +560,9 @@ impl FilterListManager {
                     |row| row.get(0),
                 )
                 .unwrap_or(0);
-            let next_gen = u64::try_from(last_gen.max(0)).unwrap_or(0).saturating_add(1);
+            let next_gen = u64::try_from(last_gen.max(0))
+                .unwrap_or(0)
+                .saturating_add(1);
 
             let mut sub_stmt = conn.prepare(
                 "SELECT raw_body FROM filter_lists WHERE enabled != 0 AND raw_body IS NOT NULL ORDER BY id ASC",
@@ -638,7 +651,10 @@ impl FilterListManager {
         let conn = self.lock_conn();
         conn.execute(
             "UPDATE snapshot_meta SET snapshot_path = ?2 WHERE generation = ?1",
-            params![descriptor.generation as i64, out_path.to_string_lossy().as_ref()],
+            params![
+                descriptor.generation as i64,
+                out_path.to_string_lossy().as_ref()
+            ],
         )?;
 
         Ok(descriptor)
@@ -886,7 +902,10 @@ mod tests {
 
             let bytes = std::fs::read(&snap_path).expect("read snapshot");
             let snap = OwnedSnapshot::from_bytes(bytes).expect("verify snapshot");
-            assert!(snap.evaluate_domain("tracker-b.example.invalid").is_blocked());
+            assert!(
+                snap.evaluate_domain("tracker-b.example.invalid")
+                    .is_blocked()
+            );
             assert!(
                 !snap
                     .evaluate_domain("safe.tracker-a.example.invalid")
@@ -897,7 +916,10 @@ mod tests {
                     .is_blocked()
             );
 
-            let meta = flm.latest_snapshot_meta().expect("meta").expect("some meta");
+            let meta = flm
+                .latest_snapshot_meta()
+                .expect("meta")
+                .expect("some meta");
             assert_eq!(meta.generation, 1);
             assert_eq!(meta.blake3_hex, desc.blake3_hex);
 

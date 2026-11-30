@@ -24,6 +24,9 @@ use adshield_proto::{ControlError, RuntimeStatus, RuntimeTier, ServiceConfig, Sn
 pub type ProxySyncFuture =
     Pin<Box<dyn Future<Output = Option<Result<RuntimeStatus, (String, String)>>>>>;
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub type ProxyOwnershipFuture = Pin<Box<dyn Future<Output = Option<bool>>>>;
+
 /// Deferred async work produced by toggling the standalone in-process local UDP DNS server.
 #[cfg(not(target_arch = "wasm32"))]
 pub enum LocalDnsToggleAction {
@@ -192,16 +195,18 @@ pub trait ControlPlaneBackend {
 
     /// Updates live desktop HTTP/HTTPS filter rules and config on an active proxy server.
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    fn set_http_rules(
-        &mut self,
-        _rules: Arc<adshield_proxy::HttpRuleIndex>,
-        _cfg: &ServiceConfig,
-    ) {
+    fn set_http_rules(&mut self, _rules: Arc<adshield_proxy::HttpRuleIndex>, _cfg: &ServiceConfig) {
     }
 
     /// Synchronizes the active Root CA DER certificate (served at `/cert.cer`) into a live proxy backend.
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     fn set_root_ca_der(&mut self, _root_ca_der: Option<Vec<u8>>) {}
+
+    /// Reads OS ownership of the current listener. A superseded observation returns no status.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    fn observe_proxy_ownership(&self) -> Option<ProxyOwnershipFuture> {
+        None
+    }
 
     /// Prepares asynchronous desktop proxy start/reconfigure or stop/OS-restore work.
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -228,10 +233,16 @@ pub trait ControlPlaneBackend {
 
 /// Instantiates the canonical [`ControlPlaneBackend`] for the detected host environment.
 #[must_use]
-pub fn create_backend(is_desktop: bool, is_mobile: bool, is_headless: bool) -> Box<dyn ControlPlaneBackend> {
+pub fn create_backend(
+    is_desktop: bool,
+    is_mobile: bool,
+    is_headless: bool,
+) -> Box<dyn ControlPlaneBackend> {
     let tier = detect_preferred_tier(is_desktop, is_mobile, is_headless);
     match tier {
-        RuntimeTier::MacOsNetExt if cfg!(target_os = "macos") && macos_netext::is_tier1_eligible() => {
+        RuntimeTier::MacOsNetExt
+            if cfg!(target_os = "macos") && macos_netext::is_tier1_eligible() =>
+        {
             Box::new(macos_netext::MacOsNetExtBackend::new())
         }
         // Defensive P0 fallback: never construct an inactive Tier 1 stub if eligibility is false.
@@ -338,7 +349,10 @@ mod tests {
             let st = backend
                 .apply_config(&cfg)
                 .expect("Tier 3 desktop backend must accept config cleanly");
-            assert!(st.running);
+            assert!(
+                !st.running,
+                "configuration alone does not claim the system proxy"
+            );
         }
     }
 
@@ -431,10 +445,14 @@ mod tests {
                 .expect("bind blocker UDP socket");
             let busy_port = blocker.local_addr().expect("blocker addr").port();
 
-            let fallback_srv = start_local_dns_with_preferred_port(busy_port, Arc::clone(&resolver))
-                .await
-                .expect("fallback bind must succeed when preferred port is busy");
-            assert_eq!(fallback_srv.local_addr().ip(), std::net::Ipv4Addr::LOCALHOST);
+            let fallback_srv =
+                start_local_dns_with_preferred_port(busy_port, Arc::clone(&resolver))
+                    .await
+                    .expect("fallback bind must succeed when preferred port is busy");
+            assert_eq!(
+                fallback_srv.local_addr().ip(),
+                std::net::Ipv4Addr::LOCALHOST
+            );
             assert_ne!(fallback_srv.local_addr().port(), 0);
             assert_ne!(fallback_srv.local_addr().port(), busy_port);
             fallback_srv.stop().await;

@@ -325,7 +325,10 @@ impl LocalApiTokenStore {
         let mut guard = self.temporary_bypasses.lock();
         let now = Instant::now();
         guard.retain(|_, exp| *exp > now);
-        guard.insert(target_url.to_owned(), now + ttl.min(Duration::from_secs(300)));
+        guard.insert(
+            target_url.to_owned(),
+            now + ttl.min(Duration::from_secs(300)),
+        );
     }
 
     /// Returns `true` if `target_url` has an active temporary bypass.
@@ -341,7 +344,6 @@ impl LocalApiTokenStore {
         false
     }
 }
-
 
 fn hex_decode(hex: &str) -> Result<Vec<u8>, ()> {
     if !hex.len().is_multiple_of(2) {

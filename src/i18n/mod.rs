@@ -151,7 +151,6 @@ pub fn resolve_locale_tag(raw: &str) -> Option<Lang> {
     }
 }
 
-
 impl Lang {
     /// Standard BCP-47 locale tag passed to NSH's native GitHub Releases updater.
     #[must_use]

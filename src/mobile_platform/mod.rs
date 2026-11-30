@@ -17,6 +17,13 @@
 //! - **iOS / Desktop / Web**: clean no-op fallbacks so [`crate::state::AppController`] uses NSH's
 //!   native `UserNotifications`, `open_app_settings()`, and `host_call`/`host_post("vpn.*", ...)`.
 
+#[cfg(target_os = "ios")]
+pub(crate) mod ios;
+#[cfg(target_os = "ios")]
+pub(crate) use ios::{host_call, host_post};
+#[cfg(not(target_os = "ios"))]
+pub(crate) use nsh_core::prelude::{host_call, host_post};
+
 #[cfg(all(not(target_arch = "wasm32"), any(target_os = "android", test)))]
 mod android;
 
@@ -76,56 +83,14 @@ pub fn android_is_vpn_running() -> bool {
     }
 }
 
-/// Checks whether Android VPN consent is already granted (`VpnService.prepare(context) == null`).
-#[must_use]
-pub fn android_is_vpn_prepared() -> bool {
-    #[cfg(target_os = "android")]
-    {
-        android::vpn::is_vpn_prepared()
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        false
-    }
-}
+#[cfg(target_os = "android")]
+pub(crate) use android::vpn::{request_vpn_consent, start_prepared_vpn};
 
-/// Requests Android VPN consent if needed (showing the OS "Connection request" dialog via
-/// `nsh_android::activity::start_for_result`) and starts `AdShieldVpnService`.
-///
-/// Returns:
-/// - `Ok(true)` when consent is granted and `AdShieldVpnService` was launched;
-/// - `Ok(false)` when the user declined the OS VPN consent dialog;
-/// - `Err(msg)` when starting the consent activity or service failed.
-#[allow(clippy::unused_async)]
-pub async fn android_prepare_and_start_vpn(
-    bypass_packages: Vec<String>,
-    title: String,
-    body: String,
-    upstream_id: String,
-    custom_sdns_stamp: Option<String>,
-) -> Result<bool, String> {
-    #[cfg(target_os = "android")]
-    {
-        android::vpn::prepare_and_start_vpn(
-            bypass_packages,
-            title,
-            body,
-            upstream_id,
-            custom_sdns_stamp,
-        )
-        .await
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = (
-            bypass_packages,
-            title,
-            body,
-            upstream_id,
-            custom_sdns_stamp,
-        );
-        Ok(false)
-    }
+#[cfg(target_os = "android")]
+pub(crate) enum AndroidVpnConsent {
+    Granted,
+    Declined,
+    OtherVpnActive,
 }
 
 /// Stops `AdShieldVpnService` and tears down the local TUN interface.
@@ -181,6 +146,11 @@ pub fn android_update_vpn_status(title: &str, body: &str) -> bool {
         let _ = (title, body);
         false
     }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_cache_dir() -> Option<std::path::PathBuf> {
+    android::context_dir("getCacheDir")
 }
 
 /// Returns the app-private Android subscription cache directory (`filesDir/adshield_vpn/subscriptions`).
@@ -333,8 +303,7 @@ pub fn android_is_background_restricted() -> Option<bool> {
     }
 }
 
-/// Opens Android's standard battery optimization settings list (falling back to the app's
-/// system Application Details settings screen) without using restricted permissions.
+/// Opens AdShield's battery usage page, with App Info and the system optimization list as fallbacks.
 #[allow(clippy::unused_async)]
 pub async fn android_request_ignore_battery_optimizations() -> bool {
     #[cfg(target_os = "android")]

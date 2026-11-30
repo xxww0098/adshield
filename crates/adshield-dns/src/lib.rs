@@ -16,9 +16,7 @@ pub mod upstream;
 pub mod wire;
 
 pub use crate::{
-    cache::{
-        CacheLookup, CacheStats, DEFAULT_CACHE_CAPACITY, DnsCache, EchConfigCache,
-    },
+    cache::{CacheLookup, CacheStats, DEFAULT_CACHE_CAPACITY, DnsCache, EchConfigCache},
     error::DnsError,
     log_store::{
         DEFAULT_MAX_LOG_ENTRIES, DomainHitCount, QueryLogEntry, QueryLogStore, QueryOutcome,
@@ -53,7 +51,6 @@ pub use crate::{
     server::{DEFAULT_MAX_INFLIGHT_QUERIES, LocalDnsServer},
     upstream::MultiUpstream,
 };
-
 
 #[cfg(test)]
 mod tests;

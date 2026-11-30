@@ -25,17 +25,17 @@ pub mod presets;
 #[cfg(not(target_arch = "wasm32"))]
 mod transport;
 
-pub use self::{
-    multi::UpstreamStrategy,
-    presets::{UPSTREAM_PRESETS, UpstreamPreset, UpstreamPresetKind, upstream_preset_by_id},
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use self::http_framing::{
+    HttpParseStatus, parse_http_dns_response, try_parse_http_dns_response,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use self::multi::MultiUpstream;
 #[cfg(not(target_arch = "wasm32"))]
 pub use self::transport::NetworkUpstream;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) use self::http_framing::{
-    HttpParseStatus, parse_http_dns_response, try_parse_http_dns_response,
+pub use self::{
+    multi::UpstreamStrategy,
+    presets::{UPSTREAM_PRESETS, UpstreamPreset, UpstreamPresetKind, upstream_preset_by_id},
 };
 
 /// Default network exchange timeout for upstream DNS queries.
@@ -272,7 +272,8 @@ impl UpstreamProtocol {
                 fallback_addrs,
                 ..
             } => {
-                let mut out = Vec::with_capacity(usize::from(addr.is_some()) + fallback_addrs.len());
+                let mut out =
+                    Vec::with_capacity(usize::from(addr.is_some()) + fallback_addrs.len());
                 if let Some(primary) = addr {
                     out.push(*primary);
                 }
@@ -537,7 +538,6 @@ pub fn parse_resolv_conf_nameservers(content: &str) -> Vec<SocketAddr> {
     out
 }
 
-
 /// Boxed async result returned by [`UpstreamTransport::exchange`].
 pub type ExchangeFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, DnsError>> + Send + 'a>>;
 
@@ -556,7 +556,6 @@ pub trait UpstreamTransport: Send + Sync + std::fmt::Debug {
         self.exchange(query_wire)
     }
 }
-
 
 /// WebAssembly stub for [`NetworkUpstream`].
 #[cfg(target_arch = "wasm32")]

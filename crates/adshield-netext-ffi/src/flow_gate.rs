@@ -13,9 +13,7 @@
 
 use std::{net::IpAddr, sync::Arc};
 
-use adshield_filter::{
-    OwnedSnapshot, SnapshotVerdict, domain_matches_suffix, normalize_domain,
-};
+use adshield_filter::{OwnedSnapshot, SnapshotVerdict, domain_matches_suffix, normalize_domain};
 use adshield_proto::{FilteredAppEntry, ServiceConfig, wildcard_glob_matches};
 use adshield_tls::{QuicInitialReassembler, QuicReassemblyOutcome, SslExclusionPolicy};
 use parking_lot::{Mutex, RwLock};
@@ -339,9 +337,7 @@ impl FlowGate {
         };
         match target {
             FlowTarget::Ip(ip) => self.route_udp_datagram(ip, dst_port, payload, app),
-            FlowTarget::Domain(domain) => {
-                self.route_udp_domain(&domain, dst_port, payload, app)
-            }
+            FlowTarget::Domain(domain) => self.route_udp_domain(&domain, dst_port, payload, app),
         }
     }
 
@@ -446,8 +442,7 @@ fn build_ssl_policy(cfg: &ServiceConfig) -> SslExclusionPolicy {
 
 fn is_domain_excluded(normalized_domain: &str, excluded_domains: &[String]) -> bool {
     excluded_domains.iter().any(|raw| {
-        normalize_domain(raw)
-            .is_some_and(|ex| domain_matches_suffix(normalized_domain, &ex))
+        normalize_domain(raw).is_some_and(|ex| domain_matches_suffix(normalized_domain, &ex))
     })
 }
 

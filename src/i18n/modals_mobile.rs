@@ -227,11 +227,11 @@ impl Lang {
     #[must_use]
     pub const fn mobile_step_battery_title(self) -> &'static str {
         match self {
-            Self::En => "Unrestricted battery (silent keep-alive)",
-            Self::ZhHans => "忽略电池优化（后台静默保活）",
-            Self::ZhHant => "忽略電池最佳化（背景靜默保活）",
-            Self::Ja => "バッテリー最適化を除外（常駐保護）",
-            Self::Ko => "배터리 최적화 제외 (백그라운드 유지)",
+            Self::En => "Unrestricted background battery use",
+            Self::ZhHans => "允许后台无限制用电",
+            Self::ZhHant => "允許背景無限制用電",
+            Self::Ja => "バックグラウンドのバッテリー使用を制限しない",
+            Self::Ko => "백그라운드 배터리 사용 제한 해제",
         }
     }
 
@@ -239,15 +239,19 @@ impl Lang {
     pub const fn mobile_step_battery_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "Set battery usage to Unrestricted in system settings so background DNS filtering stays reliable."
+                "Choose Unrestricted in AdShield’s battery settings to keep filtering DNS while the screen is locked."
             }
-            Self::ZhHans => "在系统设置中允许后台无限制运行，防止省电策略中断本机加密 DNS 防护。",
-            Self::ZhHant => "在系統設定中允許背景無限制執行，避免省電策略中斷本機加密 DNS 防護。",
+            Self::ZhHans => {
+                "在 AdShield 的「电池」或「省电策略」中选择「无限制」，让锁屏后的 DNS 过滤持续运行。"
+            }
+            Self::ZhHant => {
+                "在 AdShield 的「電池」或「省電策略」中選擇「無限制」，讓 DNS 過濾在鎖定螢幕後繼續運作。"
+            }
             Self::Ja => {
-                "システム設定でバッテリー使用を「制限なし」にするとバックグラウンド保護が安定します。"
+                "AdShield のバッテリー設定で「制限なし」を選ぶと、画面ロック中も DNS フィルタリングを続けられます。"
             }
             Self::Ko => {
-                "시스템 설정에서 배터리 사용을 '제한 없음'으로 설정하면 백그라운드 DNS 보호가 안정적으로 유지됩니다."
+                "AdShield 배터리 설정에서 '제한 없음'을 선택하면 화면이 잠겨도 DNS 필터링을 계속할 수 있습니다."
             }
         }
     }
@@ -505,11 +509,11 @@ impl Lang {
     #[must_use]
     pub const fn btn_battery_whitelist(self) -> &'static str {
         match self {
-            Self::En => "Battery Whitelist",
-            Self::ZhHans => "忽略电池优化",
-            Self::ZhHant => "忽略電池最佳化",
-            Self::Ja => "バッテリー除外",
-            Self::Ko => "배터리 최적화 제외",
+            Self::En => "Battery settings",
+            Self::ZhHans => "设置省电策略",
+            Self::ZhHant => "設定省電策略",
+            Self::Ja => "バッテリー設定",
+            Self::Ko => "배터리 설정",
         }
     }
 
@@ -604,22 +608,26 @@ impl Lang {
     #[must_use]
     pub const fn toast_android_battery_guide(self) -> &'static str {
         match self {
-            Self::En => "Set Battery to Unrestricted and lock AdShield in Recents",
-            Self::ZhHans => "请在电池策略中选择「无限制」，并在多任务界面锁定 AdShield",
-            Self::ZhHant => "請在電池策略中選擇「無限制」，並在多工介面鎖定 AdShield",
-            Self::Ja => "バッテリー設定を「制限なし」にし、タスク一覧でロックしてください",
-            Self::Ko => "배터리 설정을 '제한 없음'으로 바꾸고 최근 앱에서 잠금 고정하세요",
+            Self::En => "Open Settings → Apps → AdShield → Battery and choose Unrestricted.",
+            Self::ZhHans => {
+                "请打开「系统设置 → 应用 → AdShield」，在「电池」或「省电策略」中选择「无限制」。"
+            }
+            Self::ZhHant => {
+                "請開啟「系統設定 → 應用程式 → AdShield」，在「電池」或「省電策略」中選擇「無限制」。"
+            }
+            Self::Ja => "「設定 → アプリ → AdShield → バッテリー」で「制限なし」を選んでください。",
+            Self::Ko => "'설정 → 앱 → AdShield → 배터리'에서 '제한 없음'을 선택하세요.",
         }
     }
 
     #[must_use]
     pub const fn toast_android_battery_enabled(self) -> &'static str {
         match self {
-            Self::En => "Unrestricted battery active — silent background protection stays alive",
-            Self::ZhHans => "已确认电池无限制，后台静默防护将保持常驻",
-            Self::ZhHant => "已確認電池無限制，背景靜默防護將保持常駐",
-            Self::Ja => "バッテリー制限なしを確認しました。バックグラウンド保護を維持します",
-            Self::Ko => "배터리 제한 없음이 확인되어 백그라운드 보호가 유지됩니다",
+            Self::En => "Unrestricted battery use confirmed for AdShield.",
+            Self::ZhHans => "已确认 AdShield 的省电策略为「无限制」。",
+            Self::ZhHant => "已確認 AdShield 的省電策略為「無限制」。",
+            Self::Ja => "AdShield のバッテリー設定が「制限なし」であることを確認しました。",
+            Self::Ko => "AdShield 배터리 설정이 '제한 없음'으로 확인되었습니다.",
         }
     }
 
@@ -706,6 +714,27 @@ impl Lang {
             Self::ZhHant => "網路設定",
             Self::Ja => "ネットワーク設定",
             Self::Ko => "네트워크 설정",
+        }
+    }
+
+    #[must_use]
+    pub const fn other_vpn_active(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Another VPN is connected. Keep using it by importing DNS Rules from Filters → Export, or disconnect it before starting AdShield."
+            }
+            Self::ZhHans => {
+                "已有 VPN 连接。可在「规则 → 规则导出」中导出 DNS 规则供该 VPN 使用，或先断开它再开启 AdShield。"
+            }
+            Self::ZhHant => {
+                "已有 VPN 連線。可在「規則 → 規則匯出」中匯出 DNS 規則供該 VPN 使用，或先中斷連線再開啟 AdShield。"
+            }
+            Self::Ja => {
+                "別の VPN が接続中です。「フィルタ → エクスポート」から DNS ルールを読み込むか、VPN を切断してから AdShield を開始してください。"
+            }
+            Self::Ko => {
+                "다른 VPN이 연결되어 있습니다. 필터 → 내보내기에서 DNS 규칙을 가져오거나, VPN 연결을 끊고 AdShield를 시작하세요."
+            }
         }
     }
 
@@ -1146,8 +1175,12 @@ impl Lang {
             Self::En => {
                 "This immediately wipes in-memory query logs, DNS cache, diagnostic disk logs, persisted local HTTPS Root CA files, and local mobile tunnel files."
             }
-            Self::ZhHans => "将立即清除内存查询日志、DNS 缓存、本地诊断日志文件、本地持久化的 HTTPS 根证书及移动端隧道数据。",
-            Self::ZhHant => "將立即清除記憶體查詢日誌、DNS 快取、本機診斷日誌檔、本機持久化的 HTTPS 根憑證及行動端通道資料。",
+            Self::ZhHans => {
+                "将立即清除内存查询日志、DNS 缓存、本地诊断日志文件、本地持久化的 HTTPS 根证书及移动端隧道数据。"
+            }
+            Self::ZhHant => {
+                "將立即清除記憶體查詢日誌、DNS 快取、本機診斷日誌檔、本機持久化的 HTTPS 根憑證及行動端通道資料。"
+            }
             Self::Ja => {
                 "メモリ内クエリログ・DNS キャッシュ・診断ログ・保存済みローカル HTTPS ルート CA・モバイルトンネルデータがすべて消去されます。"
             }
@@ -1273,10 +1306,18 @@ impl Lang {
             Self::En => {
                 "On-Device Root Certificate (Manual Trust Required): A unique CA is generated and stored locally (0600 private key) and never leaves this device. In zero-privilege proxy mode, AdShield does not modify your OS trust store automatically — install and trust the exported certificate (`http://local.adshield.internal/cert.cer` or the saved `root_ca.cer` file) in your OS or browser first."
             }
-            Self::ZhHans => "本地专属根证书（需手动信任）：仅在本机生成并持久化唯一根证书（私钥 0600 权限），永不上传。零特权系统代理模式下 AdShield 不会自动修改系统受信任根证书库，开启后请先通过 http://local.adshield.internal/cert.cer 或本地 root_ca.cer 文件手动安装并信任。",
-            Self::ZhHant => "本機專屬根憑證（需手動信任）：僅於本機產生並持久化唯一根憑證（私鑰 0600 權限），永不上傳。零特權系統代理模式下 AdShield 不會自動修改系統受信任根憑證庫，開啟後請先透過 http://local.adshield.internal/cert.cer 或本機 root_ca.cer 檔案手動安裝並信任。",
-            Self::Ja => "端末内生成の個人用 CA（手動信頼が必要）：この端末専用に生成・保存され（秘密鍵 0600）、外部へ送信されません。ローカルプロキシモードでは OS 信頼ストアを自動変更しないため、http://local.adshield.internal/cert.cer または保存された root_ca.cer を OS／ブラウザへ手動インストールしてください。",
-            Self::Ko => "기기 내 개인 CA(수동 신뢰 필요): 이 기기에서만 생성·저장되며(개인키 0600) 외부로 전송되지 않습니다. 로컬 프록시 모드에서는 OS 신뢰 저장소를 자동 수정하지 않으므로 http://local.adshield.internal/cert.cer 또는 저장된 root_ca.cer 파일을 OS나 브라우저에 직접 설치·신뢰해 주세요.",
+            Self::ZhHans => {
+                "本地专属根证书（需手动信任）：仅在本机生成并持久化唯一根证书（私钥 0600 权限），永不上传。零特权系统代理模式下 AdShield 不会自动修改系统受信任根证书库，开启后请先通过 http://local.adshield.internal/cert.cer 或本地 root_ca.cer 文件手动安装并信任。"
+            }
+            Self::ZhHant => {
+                "本機專屬根憑證（需手動信任）：僅於本機產生並持久化唯一根憑證（私鑰 0600 權限），永不上傳。零特權系統代理模式下 AdShield 不會自動修改系統受信任根憑證庫，開啟後請先透過 http://local.adshield.internal/cert.cer 或本機 root_ca.cer 檔案手動安裝並信任。"
+            }
+            Self::Ja => {
+                "端末内生成の個人用 CA（手動信頼が必要）：この端末専用に生成・保存され（秘密鍵 0600）、外部へ送信されません。ローカルプロキシモードでは OS 信頼ストアを自動変更しないため、http://local.adshield.internal/cert.cer または保存された root_ca.cer を OS／ブラウザへ手動インストールしてください。"
+            }
+            Self::Ko => {
+                "기기 내 개인 CA(수동 신뢰 필요): 이 기기에서만 생성·저장되며(개인키 0600) 외부로 전송되지 않습니다. 로컬 프록시 모드에서는 OS 신뢰 저장소를 자동 수정하지 않으므로 http://local.adshield.internal/cert.cer 또는 저장된 root_ca.cer 파일을 OS나 브라우저에 직접 설치·신뢰해 주세요."
+            }
         }
     }
 
@@ -1330,7 +1371,9 @@ impl Lang {
             }
             Self::ZhHans => "随时关闭：关闭 HTTPS 过滤后立即销毁临时密钥并恢复零证书 DNS 防护。",
             Self::ZhHant => "隨時關閉：關閉 HTTPS 過濾後立即銷毀臨時金鑰並恢復零憑證 DNS 防護。",
-            Self::Ja => "いつでも解除可能：オフにすると一時鍵を即座に破棄しゼロ CA モードへ戻ります。",
+            Self::Ja => {
+                "いつでも解除可能：オフにすると一時鍵を即座に破棄しゼロ CA モードへ戻ります。"
+            }
             Self::Ko => "언제든 해제 가능: 끄면 임시 키가 즉시 파기되고 제로 CA 모드로 복귀합니다.",
         }
     }

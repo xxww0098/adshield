@@ -37,7 +37,11 @@ fn three_layer_ca_minting_rotation_cache_and_zero_ca_default() {
     let leaf = inter_1
         .mint_leaf("app.example.test", &["api.example.test".to_owned()], 500)
         .expect("leaf cert");
-    assert_eq!(leaf.chain_der.len(), 2, "chain must contain [leaf, intermediate]");
+    assert_eq!(
+        leaf.chain_der.len(),
+        2,
+        "chain must contain [leaf, intermediate]"
+    );
 
     engine.install_intermediate_ca(inter_1);
     assert!(engine.is_mitm_ready());
@@ -171,7 +175,10 @@ async fn two_stage_verifier_and_lazy_acceptor_work_end_to_end_offline() {
     let evidence_slot = setup.evidence_slot;
     let tcp = TcpStream::connect(addr).await.unwrap();
     let mut tls = TlsConnector::from(setup.client_config)
-        .connect(ServerName::try_from("origin.example.test".to_owned()).unwrap(), tcp)
+        .connect(
+            ServerName::try_from("origin.example.test".to_owned()).unwrap(),
+            tcp,
+        )
         .await
         .expect("upstream TLS connect");
     tls.write_all(b"PING").await.unwrap();
@@ -213,7 +220,10 @@ async fn two_stage_verifier_and_lazy_acceptor_work_end_to_end_offline() {
         &engine.ocsp_cache(),
     )
     .await;
-    assert!(matches!(ct_res, Err(TlsError::MissingCertificateTransparency)));
+    assert!(matches!(
+        ct_res,
+        Err(TlsError::MissingCertificateTransparency)
+    ));
 
     // 3. Local CRLite revocation blocks handshake right in Stage 1!
     engine.crlite().revoke_leaf_sha256(evidence.leaf_sha256);
@@ -222,7 +232,10 @@ async fn two_stage_verifier_and_lazy_acceptor_work_end_to_end_offline() {
         .unwrap();
     let tcp2 = TcpStream::connect(addr).await.unwrap();
     let revoked_conn = TlsConnector::from(revoked_setup.client_config)
-        .connect(ServerName::try_from("origin.example.test".to_owned()).unwrap(), tcp2)
+        .connect(
+            ServerName::try_from("origin.example.test".to_owned()).unwrap(),
+            tcp2,
+        )
         .await;
     assert!(
         revoked_conn.is_err(),
@@ -232,11 +245,19 @@ async fn two_stage_verifier_and_lazy_acceptor_work_end_to_end_offline() {
     // 4. Verify `parse_client_hello_preview` on a real rustls ClientHello.
     let (client_end, mut server_end) = tokio::io::duplex(4096);
     let ch_setup = engine
-        .build_upstream_client_config(vec![b"h2".to_vec(), b"http/1.1".to_vec()], None, true, false)
+        .build_upstream_client_config(
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()],
+            None,
+            true,
+            false,
+        )
         .unwrap();
     let client_task = tokio::spawn(async move {
         let _ = TlsConnector::from(ch_setup.client_config)
-            .connect(ServerName::try_from("preview.example.test".to_owned()).unwrap(), client_end)
+            .connect(
+                ServerName::try_from("preview.example.test".to_owned()).unwrap(),
+                client_end,
+            )
             .await;
     });
     let mut ch_bytes = vec![0u8; 2048];
@@ -276,7 +297,9 @@ fn parse_client_hello_preview_extracts_sni_and_alpn_from_pq_client_hello_over_16
     exts.extend_from_slice(host);
 
     // ALPN: ["h2", "http/1.1"]
-    let alpn_list: &[u8] = &[2, b'h', b'2', 8, b'h', b't', b't', b'p', b'/', b'1', b'.', b'1'];
+    let alpn_list: &[u8] = &[
+        2, b'h', b'2', 8, b'h', b't', b't', b'p', b'/', b'1', b'.', b'1',
+    ];
     exts.extend_from_slice(&[0x00, 0x10]);
     exts.extend_from_slice(&((2 + alpn_list.len()) as u16).to_be_bytes());
     exts.extend_from_slice(&(alpn_list.len() as u16).to_be_bytes());

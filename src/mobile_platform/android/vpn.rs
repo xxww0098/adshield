@@ -1,6 +1,5 @@
 //! Android `AdShieldVpnService` in-process JNI bridge, packet processor, and fallback state.
 
-use std::{path::Path, sync::Arc};
 #[cfg(target_os = "android")]
 use std::{
     ffi::c_void,
@@ -13,6 +12,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use std::{path::Path, sync::Arc};
 
 use adshield_dns::{
     DnsResolver, NetworkUpstream, ResolverConfig, UPSTREAM_PRESETS, UpstreamProtocol,
@@ -45,8 +45,6 @@ static LIVE_RESOLVER: OnceLock<RwLock<Option<Arc<DnsResolver>>>> = OnceLock::new
 static VPN_RUNTIME: OnceLock<Runtime> = OnceLock::new();
 #[cfg(target_os = "android")]
 static VPN_STATE_TX: OnceLock<watch::Sender<Option<bool>>> = OnceLock::new();
-#[cfg(target_os = "android")]
-static VPN_ACTIVE: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "android")]
 static NATIVES_REGISTERED: AtomicBool = AtomicBool::new(false);
 
@@ -95,7 +93,7 @@ pub(in crate::mobile_platform) fn subscribe_vpn_state() -> watch::Receiver<Optio
 
 #[cfg(target_os = "android")]
 pub(in crate::mobile_platform) fn is_vpn_running() -> bool {
-    VPN_ACTIVE.load(Ordering::Acquire)
+    *vpn_state_sender().borrow() == Some(true)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -172,8 +170,7 @@ fn build_fallback_resolver_from_dir(dir: Option<&Path>) -> Arc<DnsResolver> {
         if let Some(subs_dir) = dir.map(|d| d.join("subscriptions")) {
             for id in &saved.active_list_ids {
                 if let Some(clean) = crate::state::safe_subscription_cache_stem(id)
-                    && let Ok(text) =
-                        std::fs::read_to_string(subs_dir.join(format!("{clean}.txt")))
+                    && let Ok(text) = std::fs::read_to_string(subs_dir.join(format!("{clean}.txt")))
                 {
                     builder.add_subscription_list(id, &text);
                 }
@@ -213,24 +210,7 @@ fn build_fallback_resolver_from_dir(dir: Option<&Path>) -> Arc<DnsResolver> {
 
 #[cfg(target_os = "android")]
 fn vpn_data_dir() -> Option<std::path::PathBuf> {
-    with_android_context(|env, context| {
-        let files_dir = env
-            .call_method(context, "getFilesDir", "()Ljava/io/File;", &[])?
-            .l()?;
-        if files_dir.is_null() {
-            return Ok(None);
-        }
-        let path_obj = env
-            .call_method(&files_dir, "getAbsolutePath", "()Ljava/lang/String;", &[])?
-            .l()?;
-        if path_obj.is_null() {
-            return Ok(None);
-        }
-        let jstr = JString::from(path_obj);
-        let s: String = env.get_string(&jstr)?.into();
-        Ok((!s.is_empty()).then(|| std::path::PathBuf::from(s).join("adshield_vpn")))
-    })
-    .flatten()
+    super::context_dir("getFilesDir").map(|dir| dir.join("adshield_vpn"))
 }
 
 #[cfg(target_os = "android")]
@@ -401,8 +381,7 @@ pub extern "system" fn Java_com_adshield_app_vpn_AdShieldVpnService_nativeOnVpnS
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let is_active = active != 0;
-        VPN_ACTIVE.store(is_active, Ordering::Release);
-        let _ = vpn_state_sender().send(Some(is_active));
+        vpn_state_sender().send_replace(Some(is_active));
     }));
 }
 
@@ -431,14 +410,14 @@ fn ensure_vpn_natives_registered<'local>(
         NativeMethod {
             name: JNIString::from("nativeProcessTunPacket"),
             sig: JNIString::from("([B)[B"),
-            fn_ptr: Java_com_adshield_app_vpn_AdShieldVpnService_nativeProcessTunPacket
-                as *const () as *mut c_void,
+            fn_ptr: Java_com_adshield_app_vpn_AdShieldVpnService_nativeProcessTunPacket as *const ()
+                as *mut c_void,
         },
         NativeMethod {
             name: JNIString::from("nativeGetStatsSummary"),
             sig: JNIString::from("()Ljava/lang/String;"),
-            fn_ptr: Java_com_adshield_app_vpn_AdShieldVpnService_nativeGetStatsSummary
-                as *const () as *mut c_void,
+            fn_ptr: Java_com_adshield_app_vpn_AdShieldVpnService_nativeGetStatsSummary as *const ()
+                as *mut c_void,
         },
         NativeMethod {
             name: JNIString::from("nativeOnVpnStateChanged"),
@@ -453,45 +432,29 @@ fn ensure_vpn_natives_registered<'local>(
 }
 
 #[cfg(target_os = "android")]
-fn start_vpn_service_on_env<'local>(
-    env: &mut JNIEnv<'local>,
-    context: &JObject<'local>,
+pub(crate) fn start_prepared_vpn(
     bypass_packages: &[String],
     status_copy: (&str, &str),
     upstream: (&str, Option<&str>),
-) -> jni::errors::Result<bool> {
-    ensure_vpn_natives_registered(env, context)?;
-    dispatch_vpn_service_intent_full(
-        env,
-        context,
-        ACTION_START,
-        Some(bypass_packages),
-        Some(status_copy),
-        Some(upstream),
-        true,
-    )?;
-    Ok(true)
-}
-
-#[cfg(target_os = "android")]
-pub(in crate::mobile_platform) fn is_vpn_prepared() -> bool {
+) -> bool {
     with_android_context(|env, context| {
-        let prepare_intent = env
-            .call_static_method(
-                "android/net/VpnService",
-                "prepare",
-                "(Landroid/content/Context;)Landroid/content/Intent;",
-                &[JValue::Object(context)],
-            )?
-            .l()?;
-        Ok(prepare_intent.is_null())
+        ensure_vpn_natives_registered(env, context)?;
+        dispatch_vpn_service_intent_full(
+            env,
+            context,
+            ACTION_START,
+            Some(bypass_packages),
+            Some(status_copy),
+            Some(upstream),
+            true,
+        )
     })
-    .unwrap_or(false)
+    .is_some()
 }
 
 #[cfg(target_os = "android")]
 enum PrepareStep {
-    Started(bool),
+    Ready(crate::mobile_platform::AndroidVpnConsent),
     NeedConsent(
         Pin<
             Box<
@@ -507,15 +470,14 @@ enum PrepareStep {
 }
 
 #[cfg(target_os = "android")]
-pub(in crate::mobile_platform) async fn prepare_and_start_vpn(
-    bypass_packages: Vec<String>,
-    title: String,
-    body: String,
-    upstream_id: String,
-    custom_sdns_stamp: Option<String>,
-) -> Result<bool, String> {
+pub(crate) async fn request_vpn_consent()
+-> Result<crate::mobile_platform::AndroidVpnConsent, String> {
+    use crate::mobile_platform::AndroidVpnConsent;
+
     let step = with_android_context(|env, context| {
-        ensure_vpn_natives_registered(env, context)?;
+        if !is_vpn_running() && super::system_ui::has_vpn_transport(env, context)? {
+            return Ok(PrepareStep::Ready(AndroidVpnConsent::OtherVpnActive));
+        }
         let prepare_intent = env
             .call_static_method(
                 "android/net/VpnService",
@@ -525,14 +487,7 @@ pub(in crate::mobile_platform) async fn prepare_and_start_vpn(
             )?
             .l()?;
         if prepare_intent.is_null() {
-            let started = start_vpn_service_on_env(
-                env,
-                context,
-                &bypass_packages,
-                (&title, &body),
-                (&upstream_id, custom_sdns_stamp.as_deref()),
-            )?;
-            Ok(PrepareStep::Started(started))
+            Ok(PrepareStep::Ready(AndroidVpnConsent::Granted))
         } else {
             let fut = nsh_android::activity::start_for_result(env, &prepare_intent);
             Ok(PrepareStep::NeedConsent(Box::pin(fut)))
@@ -544,26 +499,12 @@ pub(in crate::mobile_platform) async fn prepare_and_start_vpn(
     };
 
     match step {
-        PrepareStep::Started(ok) => Ok(ok),
+        PrepareStep::Ready(outcome) => Ok(outcome),
         PrepareStep::NeedConsent(fut) => match fut.await {
             Ok(res) if res.code == nsh_android::activity::RESULT_OK => {
-                let started = with_android_context(|env, context| {
-                    start_vpn_service_on_env(
-                        env,
-                        context,
-                        &bypass_packages,
-                        (&title, &body),
-                        (&upstream_id, custom_sdns_stamp.as_deref()),
-                    )
-                })
-                .unwrap_or(false);
-                if started {
-                    Ok(true)
-                } else {
-                    Err("Failed to launch AdShieldVpnService after VPN consent".to_owned())
-                }
+                Ok(AndroidVpnConsent::Granted)
             }
-            Ok(_) => Ok(false),
+            Ok(_) => Ok(AndroidVpnConsent::Declined),
             Err(err) => Err(err.to_string()),
         },
     }
@@ -573,7 +514,7 @@ pub(in crate::mobile_platform) async fn prepare_and_start_vpn(
 pub(in crate::mobile_platform) fn stop_vpn() -> bool {
     with_android_context(|env, context| {
         dispatch_vpn_service_intent(env, context, ACTION_STOP, None, None, false)?;
-        VPN_ACTIVE.store(false, Ordering::Release);
+        vpn_state_sender().send_replace(Some(false));
         Ok(true)
     })
     .unwrap_or(false)
@@ -587,7 +528,7 @@ pub(in crate::mobile_platform) fn clear_vpn_data() -> bool {
     }
     with_android_context(|env, context| {
         dispatch_vpn_service_intent(env, context, ACTION_CLEAR_DATA, None, None, false)?;
-        VPN_ACTIVE.store(false, Ordering::Release);
+        vpn_state_sender().send_replace(Some(false));
         Ok(true)
     })
     .unwrap_or(false)
@@ -686,7 +627,10 @@ mod tests {
 
         let restored = build_fallback_resolver_from_dir(Some(&dir));
         assert_eq!(restored.config().upstream_label, "DoH · dns.example.test");
-        assert_eq!(restored.config().block_mode, adshield_dns::BlockMode::NxDomain);
+        assert_eq!(
+            restored.config().block_mode,
+            adshield_dns::BlockMode::NxDomain
+        );
 
         // Invalid custom_sdns_stamp must fall back cleanly to `upstream_id` ("quad9-doh").
         persist_vpn_fallback_state_in_dir(
@@ -702,7 +646,10 @@ mod tests {
             },
         );
         let fallback_preset = build_fallback_resolver_from_dir(Some(&dir));
-        assert_eq!(fallback_preset.config().upstream_label, "Quad9 Security DoH");
+        assert_eq!(
+            fallback_preset.config().upstream_label,
+            "Quad9 Security DoH"
+        );
 
         // Legacy fallback snapshot JSON without `custom_sdns_stamp` deserializes cleanly.
         let legacy_json = r#"{"upstream_id":"google-doh","block_mode":"NullIp","cname_uncloaking":true,"cache_enabled":true,"user_rules":[],"active_list_ids":[]}"#;
@@ -711,7 +658,11 @@ mod tests {
         assert!(legacy.custom_sdns_stamp.is_none());
 
         // Live resolver update switches to custom sdns:// and back to preset cleanly when cleared.
-        apply_upstream_config_to_resolver(&fallback_preset, Some("quad9-doh"), Some(VALID_DOH_STAMP));
+        apply_upstream_config_to_resolver(
+            &fallback_preset,
+            Some("quad9-doh"),
+            Some(VALID_DOH_STAMP),
+        );
         assert_eq!(
             fallback_preset.config().upstream_label,
             "DoH · dns.example.test"

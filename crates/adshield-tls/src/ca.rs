@@ -185,10 +185,7 @@ impl RootCaMaterial {
     /// # Errors
     ///
     /// Returns [`TlsError::CertGen`] if signing fails.
-    pub fn mint_intermediate_ca(
-        &self,
-        ttl: Duration,
-    ) -> Result<IntermediateCaMaterial, TlsError> {
+    pub fn mint_intermediate_ca(&self, ttl: Duration) -> Result<IntermediateCaMaterial, TlsError> {
         let clamped_ttl = ttl.clamp(Duration::from_secs(300), Duration::from_secs(7 * 24 * 3600));
         let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
             .map_err(|e| TlsError::CertGen(e.to_string()))?;

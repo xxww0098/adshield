@@ -46,10 +46,24 @@
       "ITSAppUsesNonExemptEncryption": false
     },
     "entitlements": {
-      "com.apple.security.application-groups": [
-        "group.com.adshield.app"
-      ]
-    }
+      "com.apple.developer.networking.networkextension": ["packet-tunnel-provider"],
+      "com.apple.security.application-groups": ["group.com.adshield.app"]
+    },
+    "extensions": [
+      {
+        "path": "target/ios-extensions/iphoneos/PacketTunnelExtension.appex",
+        "simulatorPath": "target/ios-extensions/iphonesimulator/PacketTunnelExtension.appex",
+        "entitlements": {
+          "com.apple.developer.networking.networkextension": ["packet-tunnel-provider"],
+          "com.apple.security.application-groups": ["group.com.adshield.app"]
+        }
+      },
+      {
+        "path": "target/ios-extensions/iphoneos/SafariContentBlocker.appex",
+        "simulatorPath": "target/ios-extensions/iphonesimulator/SafariContentBlocker.appex",
+        "entitlements": { "com.apple.security.application-groups": ["group.com.adshield.app"] }
+      }
+    ]
   },
   "android": {
     "permissions": [

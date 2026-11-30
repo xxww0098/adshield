@@ -161,9 +161,12 @@ pub fn install_platform_shell(ctrl: &AppController) {
         });
     }
 
-    // 4. Silently check GitHub Releases for newer versions on packaged desktop apps (no-op in dev/test/web).
+    // 4. Quiet update check: packaged desktop uses NSH; Android asks GitHub and
+    //    only prompts when a newer release exists. Dev, test, iOS, and Web skip it.
     #[cfg(not(target_arch = "wasm32"))]
-    if ctrl.platform.is_desktop && !crate::system_proxy::is_headless_fake() {
+    if (ctrl.platform.is_desktop || ctrl.platform.is_android)
+        && !crate::system_proxy::is_headless_fake()
+    {
         ctrl.check_for_updates(true);
     }
 
@@ -250,7 +253,11 @@ fn sanitize_deep_link_action(url: &str) -> &str {
 
     if let Some((scheme, rest)) = trimmed.split_once(':') {
         if scheme.eq_ignore_ascii_case("abp") {
-            let action = rest.trim_start_matches('/').split(['?', '#', '/']).next().unwrap_or("");
+            let action = rest
+                .trim_start_matches('/')
+                .split(['?', '#', '/'])
+                .next()
+                .unwrap_or("");
             return if action.eq_ignore_ascii_case("subscribe") {
                 "abp:subscribe"
             } else {
@@ -603,10 +610,7 @@ mod tests {
             ),
             "abp:subscribe"
         );
-        assert_eq!(
-            sanitize_deep_link_action("sdns://AgAAAAAAAAAAAA"),
-            "sdns"
-        );
+        assert_eq!(sanitize_deep_link_action("sdns://AgAAAAAAAAAAAA"), "sdns");
         assert_eq!(sanitize_deep_link_action("not-a-deep-link"), "<invalid>");
     }
 }

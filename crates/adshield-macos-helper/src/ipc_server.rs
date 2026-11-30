@@ -357,12 +357,14 @@ pub async fn read_framed_request<R: AsyncRead + Unpin>(
     }
     let mut payload = vec![0u8; frame_len];
     reader.read_exact(&mut payload).await?;
-    serde_json::from_slice::<HelperRequest>(&payload).map(Some).map_err(|err| {
-        HelperError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("malformed HelperRequest JSON: {err}"),
-        ))
-    })
+    serde_json::from_slice::<HelperRequest>(&payload)
+        .map(Some)
+        .map_err(|err| {
+            HelperError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("malformed HelperRequest JSON: {err}"),
+            ))
+        })
 }
 
 /// Writes one 4-byte big-endian length-prefixed JSON [`HelperResponse`] frame.
@@ -654,11 +656,7 @@ mod macos_peer_audit {
             buffer_size: isize,
             encoding: u32,
         ) -> bool;
-        fn CFNumberGetValue(
-            number: CFNumberRef,
-            the_type: isize,
-            value_ptr: *mut c_void,
-        ) -> bool;
+        fn CFNumberGetValue(number: CFNumberRef, the_type: isize, value_ptr: *mut c_void) -> bool;
         fn CFRelease(cf: CFTypeRef);
     }
 
@@ -725,7 +723,9 @@ mod macos_peer_audit {
             .map(str::to_owned)
     }
 
-    pub(crate) fn resolve_unix_peer_audit_identity(fd: RawFd) -> Result<AuditIdentity, HelperError> {
+    pub(crate) fn resolve_unix_peer_audit_identity(
+        fd: RawFd,
+    ) -> Result<AuditIdentity, HelperError> {
         let mut uid: libc::uid_t = u32::MAX;
         let mut gid: libc::gid_t = u32::MAX;
         // SAFETY: `fd` is a valid open Unix socket descriptor; `uid`/`gid` are writable out-params.
@@ -738,8 +738,7 @@ mod macos_peer_audit {
         // Prefer kernel `audit_token_t` (32 bytes via `LOCAL_PEERTOKEN`, immune to PID reuse),
         // falling back to `LOCAL_PEERPID` if the OS declines token retrieval.
         let mut token = [0u32; 8];
-        let mut token_len =
-            libc::socklen_t::try_from(std::mem::size_of_val(&token)).unwrap_or(32);
+        let mut token_len = libc::socklen_t::try_from(std::mem::size_of_val(&token)).unwrap_or(32);
         // SAFETY: Valid socket `fd` and writable 32-byte `token` buffer.
         let got_token = unsafe {
             libc::getsockopt(
@@ -774,8 +773,7 @@ mod macos_peer_audit {
             }
         } else {
             let mut pid: libc::pid_t = 0;
-            let mut pid_len =
-                libc::socklen_t::try_from(std::mem::size_of_val(&pid)).unwrap_or(4);
+            let mut pid_len = libc::socklen_t::try_from(std::mem::size_of_val(&pid)).unwrap_or(4);
             // SAFETY: Valid socket `fd` and writable `pid` buffer.
             if unsafe {
                 libc::getsockopt(
@@ -845,11 +843,7 @@ mod macos_peer_audit {
         // SAFETY: `static_code` is a valid `SecStaticCodeRef`; `kSecCSSigningInformation` (1 << 1)
         // retrieves Team ID, Signing ID, and CS flags without expensive bundle content hashing.
         let info_status = unsafe {
-            SecCodeCopySigningInformation(
-                static_code,
-                K_SEC_CS_SIGNING_INFORMATION,
-                &mut info_dict,
-            )
+            SecCodeCopySigningInformation(static_code, K_SEC_CS_SIGNING_INFORMATION, &mut info_dict)
         };
         let _info_guard = CfGuard(info_dict);
         if info_status != 0 || info_dict.is_null() {
@@ -900,7 +894,8 @@ mod tests {
     use crate::proc_resolver::parse_xinpgen_header_len;
 
     #[test]
-    fn helper_enforces_audit_policy_0600_ca_isolation_sysext_only_intermediate_and_local_uninstall() {
+    fn helper_enforces_audit_policy_0600_ca_isolation_sysext_only_intermediate_and_local_uninstall()
+    {
         let tmp = std::env::temp_dir().join(format!("adshield-helper-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let ca_dir = tmp.join("ca");
@@ -976,25 +971,35 @@ mod tests {
 
         // 4. Main App (non-root) MUST NOT be allowed to pull ephemeral Intermediate CA private keys!
         assert!(matches!(
-            service.handle_request(&main_app, HelperRequest::MintIntermediateCa { ttl_secs: 86400 }),
+            service.handle_request(
+                &main_app,
+                HelperRequest::MintIntermediateCa { ttl_secs: 86400 }
+            ),
             HelperResponse::Error { .. }
         ));
 
         // 5. Root SysExt succeeds and receives valid 24h Intermediate CA DER + PKCS#8 key.
-        let minted =
-            service.handle_request(&sysext, HelperRequest::MintIntermediateCa { ttl_secs: 86400 });
+        let minted = service.handle_request(
+            &sysext,
+            HelperRequest::MintIntermediateCa { ttl_secs: 86400 },
+        );
         assert!(matches!(
             minted,
-            HelperResponse::IntermediateCaIssued { ttl_secs: 86400, .. }
+            HelperResponse::IntermediateCaIssued {
+                ttl_secs: 86400,
+                ..
+            }
         ));
 
         // 6. Local uninstall cleanup does nothing while app exists; wipes CA locally with ZERO telemetry once removed!
-        let still_there = perform_local_uninstall_cleanup(&fake_app, &RootCaStore::new(&ca_dir), false).unwrap();
+        let still_there =
+            perform_local_uninstall_cleanup(&fake_app, &RootCaStore::new(&ca_dir), false).unwrap();
         assert!(still_there.app_still_present);
         assert!(!still_there.network_telemetry_sent);
 
         std::fs::remove_dir_all(&fake_app).unwrap();
-        let cleaned = perform_local_uninstall_cleanup(&fake_app, &RootCaStore::new(&ca_dir), false).unwrap();
+        let cleaned =
+            perform_local_uninstall_cleanup(&fake_app, &RootCaStore::new(&ca_dir), false).unwrap();
         assert!(!cleaned.app_still_present);
         assert!(cleaned.ca_removed);
         assert!(!cleaned.network_telemetry_sent);
@@ -1011,14 +1016,16 @@ mod tests {
         assert_eq!(rst[9], 6);
         assert_eq!(rst[33], 0x04); // RST flag
         assert_eq!(crate::conn_reset::internet_checksum(&rst[0..20]), 0);
-        assert!(reset_existing_connection(&ResetRequest {
-            local: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 50000),
-            remote: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 443),
-            seq_num: 1,
-            ack_num: 1,
-            explicitly_authorized: false,
-        })
-        .is_err());
+        assert!(
+            reset_existing_connection(&ResetRequest {
+                local: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 50000),
+                remote: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 443),
+                seq_num: 1,
+                ack_num: 1,
+                explicitly_authorized: false,
+            })
+            .is_err()
+        );
 
         let mut hdr = [0u8; 24];
         hdr[0..4].copy_from_slice(&(24u32).to_ne_bytes());
@@ -1136,7 +1143,10 @@ mod tests {
         // 3. Shutdown cleanly removes socket file.
         shutdown_tx.send(true).unwrap();
         server_task.await.unwrap().unwrap();
-        assert!(!sock_path.exists(), "socket must be removed on clean shutdown");
+        assert!(
+            !sock_path.exists(),
+            "socket must be removed on clean shutdown"
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -229,7 +229,11 @@ mod tests {
         for (line, list_id, is_user) in [
             ("203.0.113.0/24$network", "sub", false),
             ("@@203.0.113.10:443$network", "sub", false),
-            ("198.51.100.7:443$network,app=com.apple.Safari", "sub", false),
+            (
+                "198.51.100.7:443$network,app=com.apple.Safari",
+                "sub",
+                false,
+            ),
             ("203.0.113.10:443$network,important", "user", true),
             ("2001:db8:abcd::/48$network", "sub", false),
         ] {
@@ -240,15 +244,31 @@ mod tests {
 
         assert_eq!(engine.len(), 5);
         // Sub CIDR blocks 203.0.113.5
-        assert!(engine.evaluate("203.0.113.5".parse().unwrap(), 80, None).is_blocked());
+        assert!(
+            engine
+                .evaluate("203.0.113.5".parse().unwrap(), 80, None)
+                .is_blocked()
+        );
         // Important block overrides non-important exception on 203.0.113.10:443
-        assert!(engine.evaluate("203.0.113.10".parse().unwrap(), 443, None).is_blocked());
+        assert!(
+            engine
+                .evaluate("203.0.113.10".parse().unwrap(), 443, None)
+                .is_blocked()
+        );
         // Port 80 on 203.0.113.10 still hits CIDR block
-        assert!(engine.evaluate("203.0.113.10".parse().unwrap(), 80, None).is_blocked());
+        assert!(
+            engine
+                .evaluate("203.0.113.10".parse().unwrap(), 80, None)
+                .is_blocked()
+        );
         // App-scoped rule only matches Safari
         assert!(
             engine
-                .evaluate("198.51.100.7".parse().unwrap(), 443, Some("com.apple.Safari"))
+                .evaluate(
+                    "198.51.100.7".parse().unwrap(),
+                    443,
+                    Some("com.apple.Safari")
+                )
                 .is_blocked()
         );
         assert!(

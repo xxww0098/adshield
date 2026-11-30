@@ -14,9 +14,7 @@ pub mod scriptlets;
 use std::{net::SocketAddr, sync::Arc};
 
 use adshield_dns::DnsResolver;
-use adshield_proto::{
-    FilteringEvent, OutboundProxyConfig, ServiceConfig, UpstreamProxy,
-};
+use adshield_proto::{FilteringEvent, OutboundProxyConfig, ServiceConfig, UpstreamProxy};
 use adshield_tls::TlsMitmEngine;
 use parking_lot::RwLock;
 use thiserror::Error;
@@ -38,9 +36,9 @@ pub use crate::{
         resolve_intercepted_doh,
     },
     filters::{
-        FilterPipeline, HarRecorder, ImmediateHttpResponse, LocalApiTokenStore,
-        LocalParentalStore, LocalSafebrowsingStore, RequestFilterAction, RequestFilterState,
-        ResponseBodyPlan, ResponseFilterResult, VIRTUAL_LOCAL_API_HOST, stealth_bits,
+        FilterPipeline, HarRecorder, ImmediateHttpResponse, LocalApiTokenStore, LocalParentalStore,
+        LocalSafebrowsingStore, RequestFilterAction, RequestFilterState, ResponseBodyPlan,
+        ResponseFilterResult, VIRTUAL_LOCAL_API_HOST, stealth_bits,
     },
     ne_rules::{
         ComputedNeRuleSet, HostNetworkContext, NeNetworkRuleSpec, NeRuleProtocol, compute_ne_rules,
@@ -111,8 +109,16 @@ impl DesktopProxyServer {
         rules: Arc<HttpRuleIndex>,
         upstream_proxy: Option<UpstreamProxy>,
     ) -> Result<Self, ProxyError> {
-        Self::start_with_options(bind_addr, resolver, tls, config, rules, upstream_proxy, false)
-            .await
+        Self::start_with_options(
+            bind_addr,
+            resolver,
+            tls,
+            config,
+            rules,
+            upstream_proxy,
+            false,
+        )
+        .await
     }
 
     /// Starts a [`DesktopProxyServer`] with explicit control over loopback upstream dialing
@@ -130,6 +136,35 @@ impl DesktopProxyServer {
         upstream_proxy: Option<UpstreamProxy>,
         allow_loopback_targets: bool,
     ) -> Result<Self, ProxyError> {
+        let (server, ready) = Self::bind(
+            bind_addr,
+            resolver,
+            tls,
+            config,
+            rules,
+            upstream_proxy,
+            allow_loopback_targets,
+        )
+        .await?;
+        let _ = ready.send(());
+        Ok(server)
+    }
+
+    /// Binds the listener and holds queued connections until the caller has configured routing.
+    /// Dropping the sender closes the listener without forwarding any traffic.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProxyError::Io`] when the listener cannot be bound.
+    pub async fn bind(
+        bind_addr: SocketAddr,
+        resolver: Arc<DnsResolver>,
+        tls: Arc<TlsMitmEngine>,
+        config: ServiceConfig,
+        rules: Arc<HttpRuleIndex>,
+        upstream_proxy: Option<UpstreamProxy>,
+        allow_loopback_targets: bool,
+    ) -> Result<(Self, tokio::sync::oneshot::Sender<()>), ProxyError> {
         let listener = TcpListener::bind(bind_addr).await?;
         let local_addr = listener.local_addr()?;
 
@@ -145,7 +180,12 @@ impl DesktopProxyServer {
 
         let loop_ctx = Arc::clone(&ctx);
         let loop_up = Arc::clone(&chained_upstream);
+        let (ready, ready_rx) = tokio::sync::oneshot::channel();
         let handle = tokio::spawn(async move {
+            tokio::select! {
+                result = ready_rx => if result.is_err() { return },
+                _ = shutdown_rx.changed() => return,
+            }
             loop {
                 let permit = tokio::select! {
                     biased;
@@ -198,14 +238,17 @@ impl DesktopProxyServer {
             "DesktopProxyServer (Peel->Filter->Wrap) started"
         );
 
-        Ok(Self {
-            local_addr,
-            ctx,
-            chained_upstream,
-            allow_loopback_for_tests: allow_loopback_targets,
-            shutdown_tx,
-            handle: Some(handle),
-        })
+        Ok((
+            Self {
+                local_addr,
+                ctx,
+                chained_upstream,
+                allow_loopback_for_tests: allow_loopback_targets,
+                shutdown_tx,
+                handle: Some(handle),
+            },
+            ready,
+        ))
     }
 
     /// Returns the actual bound listening socket address.
@@ -226,8 +269,7 @@ impl DesktopProxyServer {
     /// Dynamically updates the chained upstream proxy (ignoring self-loop ports).
     pub fn set_upstream_proxy(&self, upstream_proxy: Option<UpstreamProxy>) {
         let port = self.local_addr.port();
-        *self.chained_upstream.write() =
-            upstream_proxy.filter(|u| !u.matches_local_port(port));
+        *self.chained_upstream.write() = upstream_proxy.filter(|u| !u.matches_local_port(port));
     }
 
     /// Hot-updates the runtime [`ServiceConfig`] without restarting or dropping connections.
@@ -290,11 +332,7 @@ fn build_dialer_for_conn(
     self_port: u16,
     allow_loopback_for_tests: bool,
 ) -> OutboundDialer {
-    let explicit_outbound = cfg
-        .network
-        .outbound_proxy
-        .clone()
-        .filter(|p| p.enabled);
+    let explicit_outbound = cfg.network.outbound_proxy.clone().filter(|p| p.enabled);
 
     let outbound_proxy = explicit_outbound.or_else(|| chained.map(OutboundProxyConfig::from));
 

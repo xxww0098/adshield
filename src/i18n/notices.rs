@@ -67,8 +67,12 @@ impl Lang {
             Self::En => format!("Invalid domain: {domain}. Try example.com or an https:// URL."),
             Self::ZhHans => format!("域名无效: {domain}。请输入如 example.com 或 https:// 链接。"),
             Self::ZhHant => format!("網域無效: {domain}。請輸入如 example.com 或 https:// 連結。"),
-            Self::Ja => format!("無効なドメイン: {domain}。example.com や https:// URL を入力してください。"),
-            Self::Ko => format!("잘못된 도메인: {domain}. example.com 또는 https:// URL을 입력하세요."),
+            Self::Ja => format!(
+                "無効なドメイン: {domain}。example.com や https:// URL を入力してください。"
+            ),
+            Self::Ko => {
+                format!("잘못된 도메인: {domain}. example.com 또는 https:// URL을 입력하세요.")
+            }
         }
     }
 
@@ -130,11 +134,17 @@ impl Lang {
     #[must_use]
     pub fn notice_sub_sync_failed(self, name: &str) -> String {
         match self {
-            Self::En => format!("Added {name}, but sync failed — check URL or connection and retry."),
+            Self::En => {
+                format!("Added {name}, but sync failed — check URL or connection and retry.")
+            }
             Self::ZhHans => format!("已添加 {name}，但同步失败 — 请检查链接或网络后重试。"),
             Self::ZhHant => format!("已新增 {name}，但同步失敗 — 請檢查連結或網路後重試。"),
-            Self::Ja => format!("{name} を追加しましたが同期に失敗しました。URL や接続を確認して再試行してください。"),
-            Self::Ko => format!("{name}을(를) 추가했지만 동기화에 실패했습니다. URL 또는 연결을 확인 후 다시 시도하세요."),
+            Self::Ja => format!(
+                "{name} を追加しましたが同期に失敗しました。URL や接続を確認して再試行してください。"
+            ),
+            Self::Ko => format!(
+                "{name}을(를) 추가했지만 동기화에 실패했습니다. URL 또는 연결을 확인 후 다시 시도하세요."
+            ),
         }
     }
 
@@ -228,7 +238,9 @@ impl Lang {
             Self::En => "No HTTPS filter list URLs added yet. Paste an https:// URL to sync.",
             Self::ZhHans => "尚未添加 HTTPS 规则列表链接，请先粘贴 https:// 链接再同步。",
             Self::ZhHant => "尚未新增 HTTPS 規則清單連結，請先貼上 https:// 連結再同步。",
-            Self::Ja => "HTTPS フィルタリスト URL がまだありません。https:// URL を追加して同期してください。",
+            Self::Ja => {
+                "HTTPS フィルタリスト URL がまだありません。https:// URL を追加して同期してください。"
+            }
             Self::Ko => "추가된 HTTPS 필터 목록 URL이 없습니다. https:// URL을 먼저 추가하세요.",
         }
     }
@@ -263,7 +275,8 @@ impl Lang {
                     "同步失敗 — 請檢查 HTTPS 連結、網路連線或 GitHub 加速設定".to_owned()
                 }
                 Self::Ja => {
-                    "同期に失敗しました — HTTPS URL や接続、GitHub ミラー設定をご確認ください".to_owned()
+                    "同期に失敗しました — HTTPS URL や接続、GitHub ミラー設定をご確認ください"
+                        .to_owned()
                 }
                 Self::Ko => {
                     "동기화 실패 — HTTPS URL, 연결 또는 GitHub 미러 설정을 확인하세요".to_owned()
@@ -374,6 +387,39 @@ impl Lang {
     }
 
     #[must_use]
+    pub const fn notice_copy_requested(self) -> &'static str {
+        match self {
+            Self::En => "Copy requested",
+            Self::ZhHans => "已向系统请求复制",
+            Self::ZhHant => "已向系統要求複製",
+            Self::Ja => "システムにコピーを要求しました",
+            Self::Ko => "시스템에 복사를 요청했습니다",
+        }
+    }
+
+    #[must_use]
+    pub const fn notice_copy_failed(self) -> &'static str {
+        match self {
+            Self::En => "Could not write to the clipboard",
+            Self::ZhHans => "无法写入剪贴板",
+            Self::ZhHant => "無法寫入剪貼簿",
+            Self::Ja => "クリップボードに書き込めませんでした",
+            Self::Ko => "클립보드에 쓸 수 없습니다",
+        }
+    }
+
+    #[must_use]
+    pub const fn notice_share_cancelled(self) -> &'static str {
+        match self {
+            Self::En => "Share cancelled",
+            Self::ZhHans => "已取消分享",
+            Self::ZhHant => "已取消分享",
+            Self::Ja => "共有をキャンセルしました",
+            Self::Ko => "공유가 취소되었습니다",
+        }
+    }
+
+    #[must_use]
     pub fn notice_shared_export(self, fmt: ExportFormat) -> String {
         let label = self.export_format_label(fmt);
         match self {
@@ -410,15 +456,11 @@ impl Lang {
     #[must_use]
     pub fn notice_file_write_failed(self, err: &str) -> String {
         match self {
-            Self::En => format!("Could not save file ({err}). Try Copy Rules or Share instead."),
-            Self::ZhHans => format!("无法保存文件（{err}）。请尝试「复制规则」或「分享」。"),
-            Self::ZhHant => format!("無法儲存檔案（{err}）。請改用「複製規則」或「分享」。"),
-            Self::Ja => format!(
-                "ファイルを保存できませんでした（{err}）。コピーまたは共有をお試しください。"
-            ),
-            Self::Ko => {
-                format!("파일을 저장할 수 없습니다({err}). 규칙 복사 또는 공유를 사용하세요.")
-            }
+            Self::En => format!("Could not save file ({err})"),
+            Self::ZhHans => format!("无法保存文件（{err}）"),
+            Self::ZhHant => format!("無法儲存檔案（{err}）"),
+            Self::Ja => format!("ファイルを保存できませんでした（{err}）"),
+            Self::Ko => format!("파일을 저장할 수 없습니다({err})"),
         }
     }
 
@@ -461,17 +503,11 @@ impl Lang {
     #[must_use]
     pub const fn notice_share_failed(self) -> &'static str {
         match self {
-            Self::En => {
-                "Could not open native share sheet. Use Copy Rules if you want to copy manually."
-            }
-            Self::ZhHans => "无法打开系统分享面板，如需复制请手动点击「复制规则」。",
-            Self::ZhHant => "無法開啟系統分享面板，如需複製請手動點擊「複製規則」。",
-            Self::Ja => {
-                "共有シートを開けませんでした。手動でコピーする場合は「ルールをコピー」を押してください。"
-            }
-            Self::Ko => {
-                "시스템 공유 시트를 열 수 없습니다. 수동으로 복사하려면 '규칙 복사'를 선택하세요."
-            }
+            Self::En => "Could not open the share sheet",
+            Self::ZhHans => "无法打开系统分享面板",
+            Self::ZhHant => "無法開啟系統分享面板",
+            Self::Ja => "共有シートを開けませんでした",
+            Self::Ko => "공유 시트를 열 수 없습니다",
         }
     }
 
@@ -1003,8 +1039,12 @@ impl Lang {
             }
             Self::ZhHans => "将清除自定义规则、添加的规则列表、排除应用及外观设置，且无法撤销。",
             Self::ZhHant => "將清除自訂規則、新增的規則清單、排除應用程式與外觀設定，且無法復原。",
-            Self::Ja => "カスタムルール、追加リスト、除外アプリ、外観設定がすべて初期化されます。元に戻せません。",
-            Self::Ko => "사용자 규칙, 추가된 필터 목록, 제외 앱 및 테마 설정이 모두 초기화되며 되돌릴 수 없습니다.",
+            Self::Ja => {
+                "カスタムルール、追加リスト、除外アプリ、外観設定がすべて初期化されます。元に戻せません。"
+            }
+            Self::Ko => {
+                "사용자 규칙, 추가된 필터 목록, 제외 앱 및 테마 설정이 모두 초기화되며 되돌릴 수 없습니다."
+            }
         }
     }
 
@@ -1022,11 +1062,21 @@ impl Lang {
     #[must_use]
     pub const fn dialog_clear_log_desc(self) -> &'static str {
         match self {
-            Self::En => "Clears recorded DNS queries, traffic counters, and DNS cache. Your rules and protection stay active.",
-            Self::ZhHans => "将清除已记录的 DNS 查询、统计计数与 DNS 缓存，当前规则与防护状态保持不变。",
-            Self::ZhHant => "將清除已記錄的 DNS 查詢、統計計數與 DNS 快取，目前規則與防護狀態維持不變。",
-            Self::Ja => "記録された DNS クエリ、統計、DNS キャッシュを消去します。ルールと保護状態は維持されます。",
-            Self::Ko => "기록된 DNS 쿼리, 통계 및 DNS 캐시를 지웁니다. 규칙과 보호 상태는 그대로 유지됩니다.",
+            Self::En => {
+                "Clears recorded DNS queries, traffic counters, and DNS cache. Your rules and protection stay active."
+            }
+            Self::ZhHans => {
+                "将清除已记录的 DNS 查询、统计计数与 DNS 缓存，当前规则与防护状态保持不变。"
+            }
+            Self::ZhHant => {
+                "將清除已記錄的 DNS 查詢、統計計數與 DNS 快取，目前規則與防護狀態維持不變。"
+            }
+            Self::Ja => {
+                "記録された DNS クエリ、統計、DNS キャッシュを消去します。ルールと保護状態は維持されます。"
+            }
+            Self::Ko => {
+                "기록된 DNS 쿼리, 통계 및 DNS 캐시를 지웁니다. 규칙과 보호 상태는 그대로 유지됩니다."
+            }
         }
     }
 
@@ -1077,11 +1127,21 @@ impl Lang {
     #[must_use]
     pub const fn notice_https_mitm_enabled(self) -> &'static str {
         match self {
-            Self::En => "HTTPS filtering enabled — install & trust the local Root CA to avoid browser TLS warnings",
-            Self::ZhHans => "已开启 HTTPS 内容过滤 — 请手动安装并信任本地根证书（/cert.cer）以避免浏览器 TLS 告警",
-            Self::ZhHant => "已開啟 HTTPS 內容過濾 — 請手動安裝並信任本機根憑證（/cert.cer）以避免瀏覽器 TLS 警告",
-            Self::Ja => "HTTPS フィルタリング有効 — ブラウザの TLS 警告を防ぐためローカルルート CA を手動で信頼してください",
-            Self::Ko => "HTTPS 필터링 활성화됨 — 브라우저 TLS 경고를 방지하려면 로컬 루트 CA를 수동으로 신뢰하세요",
+            Self::En => {
+                "HTTPS filtering enabled — install & trust the local Root CA to avoid browser TLS warnings"
+            }
+            Self::ZhHans => {
+                "已开启 HTTPS 内容过滤 — 请手动安装并信任本地根证书（/cert.cer）以避免浏览器 TLS 告警"
+            }
+            Self::ZhHant => {
+                "已開啟 HTTPS 內容過濾 — 請手動安裝並信任本機根憑證（/cert.cer）以避免瀏覽器 TLS 警告"
+            }
+            Self::Ja => {
+                "HTTPS フィルタリング有効 — ブラウザの TLS 警告を防ぐためローカルルート CA を手動で信頼してください"
+            }
+            Self::Ko => {
+                "HTTPS 필터링 활성화됨 — 브라우저 TLS 경고를 방지하려면 로컬 루트 CA를 수동으로 신뢰하세요"
+            }
         }
     }
 

@@ -35,7 +35,12 @@ pub fn has_packaged_updater() -> bool {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 async fn fetch_text_url(url: &str) -> Result<String, String> {
     let resp = match tokio::time::timeout(Duration::from_secs(10), fetch(url)).await {
         Ok(Ok(r)) => r,
@@ -49,7 +54,12 @@ async fn fetch_text_url(url: &str) -> Result<String, String> {
     String::from_utf8(resp.body).map_err(|_| "invalid UTF-8 response".to_owned())
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 async fn fetch_latest_github_release() -> Result<(String, String), String> {
     // Always fetch release metadata directly from GitHub without third-party mirrors.
     let urls = [GITHUB_LATEST_MANIFEST_URL, GITHUB_LATEST_API_URL];
@@ -72,7 +82,12 @@ async fn fetch_latest_github_release() -> Result<(String, String), String> {
 /// Parses either an NSH `latest.json` manifest (`{"version":"0.0.2"}`) or a GitHub Releases API
 /// response (`{"tag_name":"v0.0.2","html_url":"https://github.com/xxww0098/adshield/..."}`)
 /// into `(version, release_url)`, rejecting any `html_url` outside the official repository.
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 #[must_use]
 pub fn parse_github_release_version(body: &str) -> Option<(String, String)> {
     let val: serde_json::Value = serde_json::from_str(body).ok()?;
@@ -96,7 +111,12 @@ pub fn parse_github_release_version(body: &str) -> Option<(String, String)> {
     Some((raw_ver.to_owned(), url))
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 fn parse_semver_key(raw: &str) -> Option<(u64, u64, u64, bool)> {
     let clean = raw.trim().trim_start_matches(['v', 'V']);
     let without_build = clean.split('+').next()?;
@@ -115,7 +135,12 @@ fn parse_semver_key(raw: &str) -> Option<(u64, u64, u64, bool)> {
 }
 
 /// Returns `true` when `candidate` is strictly newer than `current` under semantic versioning.
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
 #[must_use]
 pub fn is_newer_semver(current: &str, candidate: &str) -> bool {
     let Some(cur) = parse_semver_key(current) else {
@@ -216,6 +241,8 @@ impl AppController {
                 "Entered quiet background mode; keeping core filter engine active"
             );
         } else {
+            self.refresh_ios_vpn_status();
+            self.refresh_proxy_ownership();
             tracing::info!("Returned to foreground mode; synchronizing UI telemetry");
             if self.active_toast.get_untracked().is_some_and(|t| t.exiting) {
                 self.stop_toast_exit_timer();
@@ -290,13 +317,10 @@ impl AppController {
         }
         self.last_wave_traffic.set(traffic);
         let current_ts = now();
-        let elapsed_ms = self
-            .last_wave_bucket_at
-            .get()
-            .map_or(u64::MAX, |prev_ts| {
-                u64::try_from(current_ts.saturating_duration_since(prev_ts).as_millis())
-                    .unwrap_or(u64::MAX)
-            });
+        let elapsed_ms = self.last_wave_bucket_at.get().map_or(u64::MAX, |prev_ts| {
+            u64::try_from(current_ts.saturating_duration_since(prev_ts).as_millis())
+                .unwrap_or(u64::MAX)
+        });
 
         let mut history = self.telemetry_wave.get_untracked();
         let active_total = history.buckets[TELEMETRY_WAVE_BUCKETS - 1].total();
@@ -579,28 +603,43 @@ impl AppController {
         }
     }
 
-    /// Opens AdShield's latest GitHub Releases page on desktop builds only.
-    /// No-op on iOS, Android, and Web builds.
+    /// Opens AdShield's latest GitHub Releases page on desktop and Android.
+    /// No-op on iOS and Web builds.
     pub fn open_github_releases(&self) {
-        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        if self.platform.is_desktop {
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        if self.platform.is_desktop || self.platform.is_android {
             drop(self.spawn_root(async {
                 let _ = open_url(GITHUB_RELEASES_URL).await;
             }));
         }
     }
 
-    /// Checks for updates on desktop builds (native NSH updater when packaged with
-    /// `nsh-updater.json`, falling back to GitHub Releases `latest.json`/API otherwise).
-    /// Compiled as an empty no-op on iOS, Android, and Web builds.
+    /// Checks for updates on desktop and Android.
+    ///
+    /// A packaged desktop build uses the native NSH updater. Otherwise both
+    /// platforms read GitHub `latest.json`, then the Releases API. A quiet
+    /// Android check runs at startup and only speaks when a newer release
+    /// exists. iOS and Web stay a no-op.
     pub fn check_for_updates(&self, quiet: bool) {
-        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "android"
+        ))]
         {
-            if !self.platform.is_desktop {
+            let android = self.platform.is_android;
+            if !self.platform.is_desktop && !android {
                 return;
             }
             let lang = self.lang_untracked();
 
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             if has_packaged_updater() {
                 let options = nsh_core::runtime::UpdatePromptOptions::default()
                     .locale(lang.bcp47_tag())
@@ -609,12 +648,17 @@ impl AppController {
                 return;
             }
 
-            if quiet || self.checking_updates.get_untracked() {
+            // Unpackaged desktop startup stays silent. Android startup still asks GitHub.
+            if (quiet && !android) || self.checking_updates.get_untracked() {
                 return;
             }
 
             self.checking_updates.set(true);
-            let toast_id = self.show_progress_toast(lang.toast_checking_updates());
+            let toast_id = if quiet {
+                0
+            } else {
+                self.show_progress_toast(lang.toast_checking_updates())
+            };
             let ctrl = self.clone();
 
             drop(self.spawn_root(async move {
@@ -624,44 +668,65 @@ impl AppController {
                 match result {
                     Ok((latest_ver, release_url)) if is_newer_semver(APP_VERSION, &latest_ver) => {
                         ctrl.available_update_version.set(Some(latest_ver.clone()));
-                        ctrl.morph_toast(
-                            toast_id,
-                            active_lang.fmt_toast_update_available(&latest_ver),
-                            ToastKind::Action {
-                                action_label: active_lang.btn_download_update().to_owned(),
-                                action: ToastActionKind::OpenUrl(release_url),
-                            },
-                            6500,
-                            true,
-                        );
+                        let message = active_lang.fmt_toast_update_available(&latest_ver);
+                        let label = active_lang.btn_download_update().to_owned();
+                        if quiet {
+                            ctrl.show_action_toast(
+                                message,
+                                label,
+                                ToastActionKind::OpenUrl(release_url),
+                            );
+                        } else {
+                            ctrl.morph_toast(
+                                toast_id,
+                                message,
+                                ToastKind::Action {
+                                    action_label: label,
+                                    action: ToastActionKind::OpenUrl(release_url),
+                                },
+                                6500,
+                                true,
+                            );
+                        }
                     }
                     Ok(_) => {
                         ctrl.available_update_version.set(None);
-                        ctrl.morph_toast(
-                            toast_id,
-                            active_lang.fmt_toast_up_to_date(APP_VERSION),
-                            ToastKind::Status,
-                            3500,
-                            true,
-                        );
+                        if !quiet {
+                            ctrl.morph_toast(
+                                toast_id,
+                                active_lang.fmt_toast_up_to_date(APP_VERSION),
+                                ToastKind::Status,
+                                3500,
+                                true,
+                            );
+                        }
                     }
                     Err(err) => {
                         tracing::warn!(error = %err, "GitHub release check failed");
-                        ctrl.morph_toast(
-                            toast_id,
-                            active_lang.toast_update_check_failed().to_owned(),
-                            ToastKind::Action {
-                                action_label: active_lang.btn_github_releases().to_owned(),
-                                action: ToastActionKind::OpenUrl(GITHUB_RELEASES_URL.to_owned()),
-                            },
-                            5500,
-                            false,
-                        );
+                        if !quiet {
+                            ctrl.morph_toast(
+                                toast_id,
+                                active_lang.toast_update_check_failed().to_owned(),
+                                ToastKind::Action {
+                                    action_label: active_lang.btn_github_releases().to_owned(),
+                                    action: ToastActionKind::OpenUrl(
+                                        GITHUB_RELEASES_URL.to_owned(),
+                                    ),
+                                },
+                                5500,
+                                false,
+                            );
+                        }
                     }
                 }
             }));
         }
-        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "android"
+        )))]
         {
             let _ = quiet;
         }
@@ -738,17 +803,21 @@ impl AppController {
     }
 
     /// Reads Android's live battery-exemption and strict background-restriction states.
-    /// Automatically clears any manual OEM confirmation if Android reports strict restriction.
+    /// A definitive system policy supersedes any previous manual OEM confirmation.
     fn sync_android_battery_signals(&self) -> (Option<bool>, Option<bool>) {
-        let os_ok = crate::mobile_platform::android_is_ignoring_battery_optimizations();
         let bg_restricted = crate::mobile_platform::android_is_background_restricted();
+        let os_ok = if bg_restricted == Some(true) {
+            Some(false)
+        } else {
+            crate::mobile_platform::android_is_ignoring_battery_optimizations()
+        };
         self.battery_unrestricted.set(os_ok);
-        if os_ok == Some(true) {
+        if os_ok == Some(true) || bg_restricted == Some(true) {
             self.battery_setup_visited.set(false);
-        } else if bg_restricted == Some(true) && self.battery_unrestricted_confirmed.get_untracked()
-        {
-            self.battery_unrestricted_confirmed.set(false);
-            self.persist();
+            if self.battery_unrestricted_confirmed.get_untracked() {
+                self.battery_unrestricted_confirmed.set(false);
+                self.persist();
+            }
         }
         (os_ok, bg_restricted)
     }
@@ -1046,7 +1115,10 @@ impl AppController {
     /// Reactively classifies the combined lock-screen status readiness (permission + toggle).
     #[must_use]
     pub fn lockscreen_notif_guide_status(&self) -> MobileNotifStatusKind {
-        match (self.notif_permission.get(), self.show_status_notification.get()) {
+        match (
+            self.notif_permission.get(),
+            self.show_status_notification.get(),
+        ) {
             (NotificationPermission::Granted, true) => MobileNotifStatusKind::Ready,
             (NotificationPermission::Denied, _) => MobileNotifStatusKind::Denied,
             _ => MobileNotifStatusKind::Pending,
@@ -1116,7 +1188,7 @@ impl AppController {
         let next = !self.background_silent_mode.get_untracked();
         self.background_silent_mode.set(next);
         self.persist();
-        self.push_vpn_config_sync();
+        self.sync_vpn_config(true);
         self.sync_mobile_status_notification(false);
         haptic(Haptic::Selection);
     }
@@ -1167,11 +1239,9 @@ impl AppController {
         haptic(Haptic::Selection);
         let ctrl = self.clone();
         drop(self.spawn_root(async move {
-            let opened_direct =
-                crate::mobile_platform::android_request_ignore_battery_optimizations().await;
-            if !opened_direct {
-                let _ = open_app_settings().await;
-            }
+            let opened = crate::mobile_platform::android_request_ignore_battery_optimizations()
+                .await
+                || open_app_settings().await.is_ok_and(|ok| ok);
             let (os_ok, bg_restricted) = ctrl.sync_android_battery_signals();
             let lang = ctrl.lang_untracked();
             if os_ok == Some(true) {
@@ -1179,9 +1249,18 @@ impl AppController {
             } else if bg_restricted == Some(true) {
                 ctrl.show_status_toast(lang.toast_android_battery_guide());
             } else {
+                // Reopening an OEM policy page can invalidate the previous manual confirmation.
+                if opened && ctrl.battery_unrestricted_confirmed.get_untracked() {
+                    ctrl.battery_unrestricted_confirmed.set(false);
+                    ctrl.persist();
+                }
                 ctrl.battery_setup_visited.set(true);
                 ctrl.schedule_android_battery_recheck();
-                ctrl.show_status_toast(lang.toast_android_battery_oem_confirm_hint());
+                ctrl.show_status_toast(if opened {
+                    lang.toast_android_battery_oem_confirm_hint()
+                } else {
+                    lang.toast_android_battery_guide()
+                });
             }
         }));
     }
@@ -1211,7 +1290,7 @@ impl AppController {
         let ctrl = self.clone();
         drop(self.spawn_root(async move {
             let opened = open_app_settings().await.is_ok_and(|ok| ok);
-            if ctrl.platform.is_android {
+            if opened && ctrl.platform.is_android {
                 let (os_ok, bg_restricted) = ctrl.sync_android_battery_signals();
                 if os_ok != Some(true)
                     && bg_restricted != Some(true)
@@ -1260,5 +1339,4 @@ impl AppController {
         self.persist();
         haptic(Haptic::Selection);
     }
-
 }

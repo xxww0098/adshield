@@ -153,8 +153,7 @@ impl SnapshotContainer {
         let hdr = view.header();
         let filename = format!("rules.{}.bin", hdr.generation);
 
-        let (mapped, _dest_path) =
-            OwnedSnapshot::stage_immutable_and_mmap(bytes, &self.root_dir)?;
+        let (mapped, _dest_path) = OwnedSnapshot::stage_immutable_and_mmap(bytes, &self.root_dir)?;
         let pointer = PersistedSnapshotPointer {
             generation: hdr.generation,
             filename,
@@ -162,7 +161,11 @@ impl SnapshotContainer {
             rule_count: hdr.total_rule_count,
         };
         let meta_bytes = serde_json::to_vec_pretty(&pointer)?;
-        atomic_write_file(&self.root_dir.join(CURRENT_META_FILENAME), &meta_bytes, 0o600)?;
+        atomic_write_file(
+            &self.root_dir.join(CURRENT_META_FILENAME),
+            &meta_bytes,
+            0o600,
+        )?;
 
         self.gc_old_snapshots(hdr.generation);
 
@@ -183,7 +186,9 @@ impl SnapshotContainer {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let s = name.to_string_lossy();
-            if let Some(num_str) = s.strip_prefix("rules.").and_then(|r| r.strip_suffix(".bin"))
+            if let Some(num_str) = s
+                .strip_prefix("rules.")
+                .and_then(|r| r.strip_suffix(".bin"))
                 && let Ok(g) = num_str.parse::<u64>()
                 && g != keep_gen
             {

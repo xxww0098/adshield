@@ -687,11 +687,7 @@ impl HeroFieldMotion {
                 intercept_radius.set(34.0);
                 intercept_alpha.set(0.36);
                 let _ = Animation::parallel([
-                    Animation::timing(
-                        &intercept_radius,
-                        62.0,
-                        Timing::new(420.0, EASE_OUT_EXPO),
-                    ),
+                    Animation::timing(&intercept_radius, 62.0, Timing::new(420.0, EASE_OUT_EXPO)),
                     Animation::timing(&intercept_alpha, 0.0, Timing::new(420.0, EASE_OUT_EXPO)),
                 ])
                 .start();

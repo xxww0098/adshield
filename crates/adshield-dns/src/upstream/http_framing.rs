@@ -3,7 +3,6 @@
 use super::MAX_DNS_RESPONSE_BYTES;
 use crate::error::DnsError;
 
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum HttpParseStatus {
     Complete(Vec<u8>),
@@ -168,9 +167,7 @@ fn validate_http_status(header_text: &str) -> Result<(), DnsError> {
         .split_whitespace()
         .nth(1)
         .and_then(|s| s.parse().ok())
-        .ok_or_else(|| {
-            DnsError::Upstream(format!("unparseable HTTP status `{status_line}`"))
-        })?;
+        .ok_or_else(|| DnsError::Upstream(format!("unparseable HTTP status `{status_line}`")))?;
 
     if !(200..300).contains(&status_code) {
         return Err(DnsError::Upstream(format!(
@@ -187,9 +184,10 @@ fn parse_content_length(header_text: &str) -> Result<Option<usize>, DnsError> {
             && name.trim().eq_ignore_ascii_case("content-length")
         {
             for part in val.split(',') {
-                let len = part.trim().parse::<usize>().map_err(|_| {
-                    DnsError::Upstream(format!("invalid Content-Length `{val}`"))
-                })?;
+                let len = part
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| DnsError::Upstream(format!("invalid Content-Length `{val}`")))?;
                 if let Some(existing) = parsed_len {
                     if existing != len {
                         return Err(DnsError::Upstream(format!(

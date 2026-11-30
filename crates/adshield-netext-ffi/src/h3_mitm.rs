@@ -195,7 +195,10 @@ impl quinn::AsyncUdpSocket for ChannelUdpSocket {
 
     fn try_send(&self, transmit: &Transmit<'_>) -> io::Result<()> {
         self.outbound_tx
-            .send((transmit.destination, Bytes::copy_from_slice(transmit.contents)))
+            .send((
+                transmit.destination,
+                Bytes::copy_from_slice(transmit.contents),
+            ))
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "virtual UDP peer closed"))
     }
 

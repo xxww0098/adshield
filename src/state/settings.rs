@@ -429,6 +429,7 @@ impl AppController {
     pub fn clear_all_local_data(&self) {
         let seq = self.toggle_seq.get().wrapping_add(1);
         self.toggle_seq.set(seq);
+        self.ios_requested.set(None);
         self.protection_enabled.set(false);
         self.https_mitm_enabled.set(false);
         self.https_mitm_consent_accepted.set(false);
@@ -477,6 +478,10 @@ impl AppController {
     }
 
     fn stop_mobile_tunnel_and_clear_data(&self) {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Ok(cache) = filters::share_cache_dir() {
+            filters::clean_shared_exports(&cache, true);
+        }
         if crate::mobile_platform::is_embedded_android_vpn_supported() {
             let _ = crate::mobile_platform::android_stop_vpn();
             let _ = crate::mobile_platform::android_clear_vpn_data();
@@ -494,7 +499,6 @@ impl AppController {
             }));
         }
     }
-
 
     /// Adds an Android package name to the VPN split-tunnel bypass list.
     pub fn add_bypassed_app_name(&self, package_name: &str) {
@@ -605,6 +609,7 @@ impl AppController {
             upstream_preset_by_id(&defaults.upstream_id).unwrap_or(&UPSTREAM_PRESETS[0]);
         let seq = self.toggle_seq.get().wrapping_add(1);
         self.toggle_seq.set(seq);
+        self.ios_requested.set(None);
         self.fetched_rules.borrow_mut().clear();
         self.synced_channels.borrow_mut().clear();
         self.clear_desktop_flm();
@@ -624,8 +629,7 @@ impl AppController {
         self.protection_enabled.set(defaults.protection_enabled);
         self.privacy_consent_accepted
             .set(defaults.privacy_consent_accepted);
-        self.onboarding_dismissed
-            .set(defaults.onboarding_dismissed);
+        self.onboarding_dismissed.set(defaults.onboarding_dismissed);
         self.show_privacy_consent_modal.set(false);
         self.show_open_source_notices_modal.set(false);
         self.pending_consent_action.set(None);
@@ -812,10 +816,8 @@ mod tests {
 
     const VALID_DOH_STAMP: &str =
         "sdns://AgAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3QKL2Rucy1xdWVyeQ";
-    const VALID_DNSCRYPT_STAMP: &str =
-        "sdns://AQAAAAAAAAAADTEyNy4wLjAuMTo0NDMgEREREREREREREREREREREREREREREREREREREREREREcMi5kbnNjcnlwdC1jZXJ0LmV4YW1wbGUudGVzdA";
-    const VALID_DOQ_STAMP: &str =
-        "sdns://BAAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3Q";
+    const VALID_DNSCRYPT_STAMP: &str = "sdns://AQAAAAAAAAAADTEyNy4wLjAuMTo0NDMgEREREREREREREREREREREREREREREREREREREREREREcMi5kbnNjcnlwdC1jZXJ0LmV4YW1wbGUudGVzdA";
+    const VALID_DOQ_STAMP: &str = "sdns://BAAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3Q";
     const HOSTNAME_ONLY_DOH_STAMP: &str =
         "sdns://AgAAAAAAAAAAAAAPZG5zLmN1c3RvbS50ZXN0Ci9kbnMtcXVlcnk";
 

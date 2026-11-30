@@ -412,7 +412,13 @@ pub fn page_scroll_body(max_width: f32, content: impl IntoElement) -> impl IntoE
         .w_full()
         .items_center()
         .px(move || px(gutter_px()))
-        .pt(move || if is_compact_height() { px(4.0) } else { px(8.0) })
+        .pt(move || {
+            if is_compact_height() {
+                px(4.0)
+            } else {
+                px(8.0)
+            }
+        })
         .pb(move || {
             if is_compact_height() {
                 px(16.0)
@@ -528,21 +534,16 @@ where
         });
 
     if let Some((icon_fn, busy)) = icon {
-        btn = btn
-            .busy(busy)
-            .flex_row()
-            .gap_1()
-            .px_3()
-            .child(
-                glyph_reactive(icon_fn, 14.0, move || {
-                    if primary {
-                        accent.get().tokens().on_primary
-                    } else {
-                        Palette::TEXT_SECONDARY
-                    }
-                })
-                .style_when(busy, |s| s.animation(sync_spin_animation())),
-            );
+        btn = btn.busy(busy).flex_row().gap_1().px_3().child(
+            glyph_reactive(icon_fn, 14.0, move || {
+                if primary {
+                    accent.get().tokens().on_primary
+                } else {
+                    Palette::TEXT_SECONDARY
+                }
+            })
+            .style_when(busy, |s| s.animation(sync_spin_animation())),
+        );
     } else {
         btn = btn.px_4();
     }
@@ -1055,8 +1056,7 @@ pub fn modal_shell(
             let avail_w = (win.width.0 - sa.left.0 - sa.right.0 - 24.0).max(240.0);
             let avail_h = (win.height.0 - sa.top.0 - sa.bottom.0 - 24.0).max(220.0);
             let clamped_h = max_height.map_or(avail_h, |mh| mh.min(avail_h));
-            s.max_w(px(max_width.min(avail_w)))
-                .max_h(px(clamped_h))
+            s.max_w(px(max_width.min(avail_w))).max_h(px(clamped_h))
         })
         .gap_3()
         .bind_opacity(&op)

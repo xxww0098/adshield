@@ -472,7 +472,11 @@ pub fn synthesize_blocked_response_with_ttl(
         BlockMode::Refused => (5, None, false),
         BlockMode::NullIp => match question.record_type {
             DnsRecordType::A => (0, Some((1, Ipv4Addr::UNSPECIFIED.octets().to_vec())), false),
-            DnsRecordType::Aaaa => (0, Some((28, Ipv6Addr::UNSPECIFIED.octets().to_vec())), false),
+            DnsRecordType::Aaaa => (
+                0,
+                Some((28, Ipv6Addr::UNSPECIFIED.octets().to_vec())),
+                false,
+            ),
             _ => (0, None, false),
         },
         BlockMode::CustomIp { ipv4, ipv6 } => match question.record_type {
@@ -559,8 +563,8 @@ pub fn synthesize_dnsrewrite_response(
             }
         }
         DnsRewriteAction::Cname(target) => {
-            let norm = normalize_domain(target)
-                .ok_or_else(|| DnsError::InvalidDomain(target.clone()))?;
+            let norm =
+                normalize_domain(target).ok_or_else(|| DnsError::InvalidDomain(target.clone()))?;
             let mut rdata = Vec::with_capacity(norm.len() + 2);
             write_name(&mut rdata, &norm)?;
             (0, Some((5, rdata)), false)
@@ -576,7 +580,9 @@ pub fn synthesize_dnsrewrite_response(
                     rdata.extend_from_slice(chunk);
                 }
             }
-            if question.record_type == DnsRecordType::Txt || question.record_type == DnsRecordType::Any {
+            if question.record_type == DnsRecordType::Txt
+                || question.record_type == DnsRecordType::Any
+            {
                 (0, Some((16, rdata)), false)
             } else {
                 (0, None, false)
@@ -649,7 +655,10 @@ pub fn ensure_edns0_do_bit(query_wire: &[u8]) -> Vec<u8> {
         if after_name + 10 > out.len() {
             return out;
         }
-        let rdlen = usize::from(u16::from_be_bytes([out[after_name + 8], out[after_name + 9]]));
+        let rdlen = usize::from(u16::from_be_bytes([
+            out[after_name + 8],
+            out[after_name + 9],
+        ]));
         if after_name + 10 + rdlen > out.len() {
             return out;
         }
@@ -668,7 +677,10 @@ pub fn ensure_edns0_do_bit(query_wire: &[u8]) -> Vec<u8> {
             out[after_name + 6] |= 0x80;
             return out;
         }
-        let rdlen = usize::from(u16::from_be_bytes([out[after_name + 8], out[after_name + 9]]));
+        let rdlen = usize::from(u16::from_be_bytes([
+            out[after_name + 8],
+            out[after_name + 9],
+        ]));
         if after_name + 10 + rdlen > out.len() {
             return out;
         }

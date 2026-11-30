@@ -2,6 +2,8 @@ package com.adshield.app.vpn
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -53,8 +55,6 @@ class AdShieldHostBridge(private val context: Context) {
 
     private val fileWriteLock = Any()
     private var bypassPackages: List<String> = listOf("com.android.vending")
-    @Volatile
-    private var tunnelActive: Boolean = false
 
     private val stateDir: File
         get() = File(context.filesDir, VPN_STATE_DIR_NAME)
@@ -65,7 +65,6 @@ class AdShieldHostBridge(private val context: Context) {
      */
     fun setTunnelEnabled(enabled: Boolean): Intent? {
         if (!enabled) {
-            tunnelActive = false
             val stopIntent = Intent(context, AdShieldVpnService::class.java).apply {
                 action = AdShieldVpnService.ACTION_STOP
             }
@@ -77,12 +76,17 @@ class AdShieldHostBridge(private val context: Context) {
             return null
         }
 
+        if (AdShieldVpnService.isRunning) return null
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        check(connectivity.allNetworks.none {
+            connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }) { "Another VPN is connected. Import DNS Rules from Filters → Export to keep using it." }
         val prepareIntent = VpnService.prepare(context)
         if (prepareIntent != null) {
             return prepareIntent
         }
 
-        startOrRestartService()
+        sendBypassIntent(AdShieldVpnService.ACTION_START)
         return null
     }
 
@@ -150,7 +154,7 @@ class AdShieldHostBridge(private val context: Context) {
             }
         }
 
-        if (!tunnelActive) return
+        if (!AdShieldVpnService.isRunning) return
         val updateIntent = Intent(context, AdShieldVpnService::class.java).apply {
             action = AdShieldVpnService.ACTION_UPDATE_CONFIG
             putExtra(AdShieldVpnService.EXTRA_STATE_DIR, dir.absolutePath)
@@ -162,7 +166,7 @@ class AdShieldHostBridge(private val context: Context) {
         }
     }
 
-    /** Persists split-tunnel bypassed Android packages and restarts the VPN if currently running. */
+    /** Persists the split-tunnel policy and sends it to the service to compare with the active tunnel. */
     fun setBypassPackages(packages: List<String>) {
         val snapshot = packages.toList()
         val dir = stateDir
@@ -180,8 +184,10 @@ class AdShieldHostBridge(private val context: Context) {
                 Log.w(TAG, "Failed to persist bypass-packages.json: ${e.javaClass.simpleName}")
             }
         }
-        if (tunnelActive && VpnService.prepare(context) == null) {
-            startOrRestartService()
+        try {
+            sendBypassIntent(AdShieldVpnService.ACTION_UPDATE_BYPASS)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Deferred VPN bypass update: ${e.javaClass.simpleName}")
         }
     }
 
@@ -190,7 +196,7 @@ class AdShieldHostBridge(private val context: Context) {
      * foreground notification so the notification shade shows the active protection state.
      */
     fun updateStatusNotification(title: String, body: String, active: Boolean) {
-        if (!tunnelActive || !active) return
+        if (!AdShieldVpnService.isRunning || !active) return
         val statusIntent = Intent(context, AdShieldVpnService::class.java).apply {
             action = AdShieldVpnService.ACTION_UPDATE_STATUS
             putExtra(AdShieldVpnService.EXTRA_STATUS_TITLE, title)
@@ -208,7 +214,6 @@ class AdShieldHostBridge(private val context: Context) {
      * plus all cached filter/config files under `filesDir/adshield_vpn`.
      */
     fun clearLocalData() {
-        tunnelActive = false
         synchronized(fileWriteLock) {
             bypassPackages = listOf("com.android.vending")
             try {
@@ -240,12 +245,16 @@ class AdShieldHostBridge(private val context: Context) {
         return pm.isIgnoringBatteryOptimizations(context.packageName)
     }
 
-    /** Builds a standard system Intent opening AdShield's app settings page. */
+    /** Builds the intent for AdShield's battery usage page, or App Info if unavailable. */
     fun createBatteryOptimizationIntent(): Intent {
-        return Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:${context.packageName}")
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(
+            "android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL",
+            Uri.fromParts("package", context.packageName, null)
+        )
+        if (intent.resolveActivity(context.packageManager) == null) {
+            intent.action = Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+        }
+        return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     /** Builds a system Intent opening AdShield's Android notification channel settings screen. */
@@ -262,15 +271,14 @@ class AdShieldHostBridge(private val context: Context) {
         }
     }
 
-    private fun startOrRestartService() {
-        tunnelActive = true
+    private fun sendBypassIntent(serviceAction: String) {
         val bypassSnapshot = synchronized(fileWriteLock) { ArrayList(bypassPackages) }
         val intent = Intent(context, AdShieldVpnService::class.java).apply {
-            action = AdShieldVpnService.ACTION_START
+            action = serviceAction
             putExtra(AdShieldVpnService.EXTRA_STATE_DIR, stateDir.absolutePath)
             putStringArrayListExtra(AdShieldVpnService.EXTRA_BYPASS_PACKAGES, bypassSnapshot)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (serviceAction == AdShieldVpnService.ACTION_START && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.startForegroundService(intent)
         } else {
             context.startService(intent)
