@@ -78,6 +78,16 @@ struct CacheInner {
     misses: u64,
 }
 
+impl CacheInner {
+    fn compact_order(&mut self) {
+        self.order.retain(|(key, generation)| {
+            self.map
+                .get(key)
+                .is_some_and(|entry| entry.generation == *generation)
+        });
+    }
+}
+
 /// Thread-safe bounded TTL DNS response cache.
 #[derive(Debug)]
 pub struct DnsCache {
@@ -309,17 +319,7 @@ impl DnsCache {
         inner.map.retain(|_, entry| entry.expires_at > now);
         let removed = before.saturating_sub(inner.map.len());
         if removed > 0 || inner.order.len() > inner.map.len().saturating_add(64) {
-            let mut compacted = VecDeque::with_capacity(inner.map.len());
-            while let Some((k, gen_id)) = inner.order.pop_front() {
-                if inner
-                    .map
-                    .get(&k)
-                    .is_some_and(|cur| cur.generation == gen_id && cur.expires_at > now)
-                {
-                    compacted.push_back((k, gen_id));
-                }
-            }
-            inner.order = compacted;
+            inner.compact_order();
         }
         removed
     }
@@ -397,17 +397,7 @@ fn insert_entry_locked(
 
     let max_order_len = inner.capacity.saturating_mul(2).max(16);
     if inner.order.len() > max_order_len {
-        let mut compacted = VecDeque::with_capacity(inner.map.len());
-        while let Some((k, gen_id)) = inner.order.pop_front() {
-            if inner
-                .map
-                .get(&k)
-                .is_some_and(|cur| cur.generation == gen_id && cur.expires_at > now)
-            {
-                compacted.push_back((k, gen_id));
-            }
-        }
-        inner.order = compacted;
+        inner.compact_order();
     }
 }
 
@@ -486,6 +476,7 @@ impl EchConfigCache {
                     return Some(bytes.clone());
                 }
                 inner.map.remove(normalized_domain);
+                inner.order.retain(|key| key != normalized_domain);
             }
             None
         }
@@ -501,5 +492,48 @@ impl EchConfigCache {
         let mut inner = self.inner.lock();
         inner.map.clear();
         inner.order.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compaction_keeps_stale_answers_evictable() {
+        let cache = DnsCache::new(2, Duration::from_secs(1), Duration::from_secs(60));
+        let start = Instant::now();
+        let later = start + Duration::from_secs(2);
+        let ty = DnsRecordType::A;
+        cache.insert_at("old.test", ty, vec![1], 1, start);
+        for _ in 0..17 {
+            cache.insert_at("hot.test", ty, vec![2], 60, later);
+        }
+        assert_eq!(
+            cache.get_optimistic_at("old.test", ty, later),
+            CacheLookup::Stale(vec![1])
+        );
+        cache.insert_at("new.test", ty, vec![3], 60, later);
+        assert_eq!(cache.get_at("hot.test", ty, later), Some(vec![2]));
+        assert_eq!(
+            cache.get_optimistic_at("old.test", ty, later),
+            CacheLookup::Miss
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ech_reinsertion_after_expiry_gets_a_new_fifo_position() {
+        let cache = EchConfigCache::new(16);
+        cache.insert("renewed.test", vec![1], 30);
+        cache.inner.lock().map.get_mut("renewed.test").unwrap().1 = Instant::now();
+        assert!(cache.get("renewed.test").is_none());
+        for index in 0..15 {
+            cache.insert(&format!("other-{index}.test"), vec![0], 60);
+        }
+        cache.insert("renewed.test", vec![2], 60);
+        cache.insert("new.test", vec![3], 60);
+        assert_eq!(cache.get("renewed.test"), Some(vec![2]));
+        assert!(cache.get("other-0.test").is_none());
     }
 }

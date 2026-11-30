@@ -8,6 +8,10 @@ The current map covers the working snapshot above v0.0.5. The older wave records
 
 A pending future holds a weak reference to the slot for its own start. Backend stop drops the slot and dropping the future releases the reservation. The running listener supplies its address. A generation counter and separate flags would still need cancellation cleanup. Existing backend action and status interfaces are preserved.
 
+### DNS cache eviction
+
+The response map owns freshness. FIFO compaction retains exactly the current insertion generation for every resident key, including stale answers that can still be served. Explicit pruning removes expired entries from the map first. The smaller ECH cache preserves insertion order on a fresh overwrite and releases its position on expiry. Sharing a cache implementation would mix these different lookup policies.
+
 > **Scope**: `adshield-arch-refactor` (branch `refactor/arch-de-entropy`)  
 > **Principles**: SSOT · Canonical Implementation · Deep Modules · High Cohesion / Low Coupling · Locality of Change · Deletion over Accumulation · Enforceable Architecture.
 

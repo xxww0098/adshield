@@ -8,6 +8,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - Local listener lifecycle. The backend now owns the server and its address together. The abandoned-start regression failed on the baseline and passed for cancellation, replacement and stop after the change. Independent review traced all three backend adapters.
 
+- Cache eviction. Two deterministic tests failed on the original implementations and pass after the fix. Independent review checked explicit expiry, optimistic stale reads, replacement and capacity for both caches.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  
