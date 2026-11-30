@@ -6,6 +6,7 @@
 |---|---|---|
 | NSH measurement fixtures | Ten Rust app fixtures implemented the same text engine with two measurement policies. All callers now select their original policy on one test engine. | Verified |
 | Test data isolation | Cargo tests opened the app storage path; NSH registration initialized file logging before installing its fake. The data owner now isolates FLM, CA and logs for both test entry points. | Verified |
+| Rule compilation ownership | One module installs revisions. Filter forms report their own validation failures and preserve pending user input. | Verified |
 | Durable rule edits | FLM and the app used different input revisions. All edit, undo and refresh paths now publish committed inputs, with crash recovery for the NSH preference mirror. | Verified |
 | FLM snapshot concurrency | One SQLite write transaction serializes source reads, allocation and stage replacement for each database. Concurrent connections and forced rename/commit failures are covered. | Verified |
 | Signed extension reload | Cold startup and edits pass a pinned, verified file. Validate readability and responsiveness on a signed installation, including login without a visible window. If sandbox access fails, select read-only descriptor transfer or an entitled shared location with mixed-version coverage. | Signed deployment decision |

@@ -63,6 +63,7 @@ mod activity_feedback;
 mod filters;
 mod persistence;
 mod protection;
+mod rules;
 mod settings;
 
 use self::activity_feedback::status_toast_duration_ms;
@@ -74,7 +75,6 @@ pub use self::activity_feedback::{format_query_log_detail, has_packaged_updater}
     target_os = "android"
 ))]
 pub use self::activity_feedback::{is_newer_semver, parse_github_release_version};
-use self::filters::{SubscriptionPayload, build_subscription_rows, compile_engine};
 pub use self::filters::{
     build_local_import_metadata, can_quick_override_domain, classify_custom_rule,
     derive_subscription_name_from_url, display_url_without_query, domain_matches_important_rule,
@@ -85,6 +85,7 @@ pub use self::persistence::parse_persisted_state;
 #[cfg(any(test, target_os = "android"))]
 pub(crate) use self::persistence::safe_subscription_cache_stem;
 pub use self::protection::percent_decode_simple;
+use self::rules::{SubscriptionPayload, build_subscription_rows, compile_engine};
 pub use self::settings::default_upstream_id_for_lang;
 use self::settings::default_upstream_id_for_locale;
 pub(crate) use self::settings::parse_validated_sdns_stamp;

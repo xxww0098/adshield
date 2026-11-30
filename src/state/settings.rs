@@ -607,7 +607,7 @@ impl AppController {
         };
         let default_upstream =
             upstream_preset_by_id(&defaults.upstream_id).unwrap_or(&UPSTREAM_PRESETS[0]);
-        if !self.install_rule_edit(filters::RuleEdit::default(), true) {
+        if !self.reset_rules() {
             return;
         }
         let seq = self.toggle_seq.get().wrapping_add(1);

@@ -28,6 +28,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - Snapshot generation. A forced rename failure demonstrated that the old compiler recorded an undelivered generation. Three independent SQLite connections now publish in generation order. A deferred-constraint test forces failure after rename and confirms that a retry rebuilds from the committed database. The compiler verifies borrowed bytes and reads list bodies one at a time.
 
+- Rule ownership. `src/state/rules.rs` owns the writable rule revision, compilation, resolver installation and desktop HTTP projection. Subscription actions, local imports, user rules and undo all use this owner. A custom rule now compiles once. A mounted form test confirms that an invalid expression preserves its input and its own error while retaining an independent subscription error.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  

@@ -550,10 +550,14 @@ pub(super) fn recover_rule_preferences(
 
 impl AppController {
     pub(super) fn persist(&self) -> bool {
-        self.save_preferences(
+        if let Err(err) = self.save_preferences(
             &self.subscriptions.get_untracked(),
             self.user_rules.get_untracked(),
-        )
+        ) {
+            self.show_status_toast(self.lang_untracked().notice_file_write_failed(&err));
+            return false;
+        }
+        true
     }
 
     fn preferences_for(&self, rows: &[SubscriptionRow], user_rules: Vec<String>) -> PersistedState {
@@ -605,7 +609,7 @@ impl AppController {
         &self,
         rows: &[SubscriptionRow],
         user_rules: Vec<String>,
-    ) -> bool {
+    ) -> Result<(), String> {
         let snapshot = self.preferences_for(rows, user_rules);
         #[derive(Serialize)]
         struct Save<'a> {
@@ -624,8 +628,7 @@ impl AppController {
         .and_then(|json| Storage::set_item(STORAGE_KEY, json).map_err(|err| err.to_string()));
         if let Err(err) = saved {
             tracing::warn!(error = %err, "Failed saving app preferences");
-            self.show_status_toast(self.lang_untracked().notice_file_write_failed(&err));
-            return false;
+            return Err(err);
         }
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         if let Some(value) = self.pending_rule_preferences.get()
@@ -633,11 +636,11 @@ impl AppController {
             && let Err(err) = store.acknowledge_rule_preferences(value)
         {
             tracing::warn!(error = %err, "Failed acknowledging saved preferences");
-            return true;
+            return Ok(());
         }
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         self.pending_rule_preferences.set(None);
-        true
+        Ok(())
     }
 
     /// Stores the proposed source revision before any runtime observes it.
