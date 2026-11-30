@@ -6,7 +6,8 @@
 |---|---|---|
 | NSH measurement fixtures | Ten Rust app fixtures implemented the same text engine with two measurement policies. All callers now select their original policy on one test engine. | Verified |
 | Test data isolation | Cargo tests opened the app storage path; NSH registration initialized file logging before installing its fake. The data owner now isolates FLM, CA and logs for both test entry points. | Verified |
-| Desktop rule publication | FLM was staged before new bodies, enables and user rules reached SQLite. The NetExt path was lost before XPC. Verify the descriptor actually installed for an edit and for a reset. | Open |
+| Durable rule edits | FLM and the app used different input revisions. All edit, undo and refresh paths now publish committed inputs, with crash recovery for the NSH preference mirror. | Verified |
+| Signed extension reload | NetExt used to lose the staged file before XPC. Check cold startup, the existing file-path contract and real signed receipt. | Open |
 | Local DNS lifecycle | Three backends share a pending start; stopping or abandoning the request must release its reservation and keep stale callbacks from installing a listener. | Verified |
 | DNS cache FIFO | Insert and prune rebuild the eviction queue independently; test expired entries and repeated reinsertion through the public cache. | Verified |
 | DNS response synthesis | Blocking and rewrite build headers, records and negative SOA separately. Both public functions use one encoder. Golden bytes and equivalent policies across QTYPE, RCODE and TTL pass. | Verified |

@@ -70,11 +70,35 @@ fn write_share_attachment(
     Ok(path)
 }
 
+#[derive(Clone)]
+pub(super) struct SubscriptionPayload {
+    pub(super) text: Rc<String>,
+    pub(super) channel: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) needs_save: bool,
+}
+
+impl SubscriptionPayload {
+    pub(super) fn updated(text: String, channel: Option<String>) -> Self {
+        Self {
+            text: Rc::new(text),
+            channel,
+            #[cfg(not(target_arch = "wasm32"))]
+            needs_save: true,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct RuleEdit {
+    pub(super) rows: Vec<SubscriptionRow>,
+    pub(super) user_rules: Vec<String>,
+    pub(super) bodies: BTreeMap<String, SubscriptionPayload>,
+}
+
 pub(super) fn build_subscription_rows(
     custom_subs: &[CustomSubscription],
-    counts: &BTreeMap<String, usize>,
-    fetched: &BTreeMap<String, String>,
-    synced_channels: &BTreeMap<String, String>,
+    fetched: &BTreeMap<String, SubscriptionPayload>,
 ) -> Vec<SubscriptionRow> {
     custom_subs
         .iter()
@@ -96,9 +120,9 @@ pub(super) fn build_subscription_rows(
                 category_label,
                 enabled: custom.enabled,
                 is_custom: true,
-                rule_count: counts.get(&custom.id).copied().unwrap_or(0),
+                rule_count: 0,
                 synced_live: fetched.contains_key(&custom.id),
-                synced_via: synced_channels.get(&custom.id).cloned(),
+                synced_via: fetched.get(&custom.id).and_then(|p| p.channel.clone()),
             }
         })
         .collect()
@@ -182,6 +206,12 @@ pub fn display_url_without_query(url: &str) -> String {
         .next()
         .unwrap_or(trimmed)
         .to_owned()
+}
+
+struct SubscriptionDownload {
+    id: String,
+    url: String,
+    owner: std::rc::Weak<()>,
 }
 
 struct SyncedSubscription {
@@ -473,27 +503,16 @@ async fn fetch_subscription_for_url(
     .await
 }
 
-/// Returns the live-synced or locally imported rule payload for subscription `list_id`.
-///
-/// AdShield ships zero built-in blocklist rules; every subscription derives rules strictly from
-/// its fetched HTTPS payload or imported local file.
-fn effective_subscription_source<'a>(
-    list_id: &str,
-    fetched: &'a BTreeMap<String, String>,
-) -> Option<&'a str> {
-    fetched.get(list_id).map(String::as_str)
-}
-
 pub(super) fn compile_engine(
     subscriptions: &[SubscriptionRow],
     user_rules: &[String],
-    fetched: &BTreeMap<String, String>,
+    fetched: &BTreeMap<String, SubscriptionPayload>,
 ) -> Result<(FilterEngine, BTreeMap<String, usize>), adshield_filter::FilterError> {
     let mut builder = FilterEngineBuilder::new();
     let mut per_list_counts = BTreeMap::new();
 
     for sub in subscriptions {
-        let dns_rules = match effective_subscription_source(&sub.id, fetched) {
+        let dns_rules = match fetched.get(&sub.id).map(|payload| payload.text.as_str()) {
             Some(source) if sub.enabled => builder.add_subscription_list(&sub.id, source).dns_rules,
             Some(source) => {
                 // Still compute count for display without activating rules.
@@ -676,18 +695,11 @@ impl AppController {
     /// Toggles a filter list subscription on or off and recompiles the engine atomically.
     pub fn toggle_subscription(&self, list_id: &str) {
         let mut rows = self.subscriptions.get_untracked();
-        let mut found = false;
-        for row in &mut rows {
-            if row.id == list_id {
-                row.enabled = !row.enabled;
-                found = true;
-                break;
+        if let Some(row) = rows.iter_mut().find(|r| r.id == list_id) {
+            row.enabled = !row.enabled;
+            if self.edit_rules(|edit| edit.rows = rows) {
+                haptic(Haptic::Selection);
             }
-        }
-        if found {
-            self.subscriptions.set(rows);
-            self.recompile_and_persist();
-            haptic(Haptic::Selection);
         }
     }
 
@@ -732,27 +744,16 @@ impl AppController {
             trimmed_name.to_owned()
         };
 
-        let slug: String = name
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .map(|c| c.to_ascii_lowercase())
-            .collect();
-        let candidate_id = if slug.is_empty() {
-            format!(
-                "custom-{:08x}",
-                adshield_proto::fnv1a_64(format!("{name}\0{url}").as_bytes()) as u32
-            )
-        } else {
-            format!("custom-{slug}")
-        };
-        let id = if rows.iter().any(|r| r.id == candidate_id) {
-            format!(
-                "{candidate_id}-{:04x}",
-                (adshield_proto::fnv1a_64(url.as_bytes()) & 0xffff) as u16
-            )
-        } else {
-            candidate_id
-        };
+        // Cache stems are length-limited on mobile. Keep the source identity inside that limit.
+        let id = format!(
+            "custom-url-{:016x}",
+            adshield_proto::fnv1a_64(url.as_bytes())
+        );
+        if rows.iter().any(|row| row.id == id) {
+            self.sub_input_error
+                .set(Some(lang.notice_duplicate_sub().to_owned()));
+            return;
+        }
 
         rows.push(SubscriptionRow {
             id: id.clone(),
@@ -766,11 +767,12 @@ impl AppController {
             synced_live: false,
             synced_via: None,
         });
-        self.subscriptions.set(rows);
+        if !self.edit_rules(|edit| edit.rows = rows) {
+            return;
+        }
         self.new_sub_name.set(String::new());
         self.new_sub_url.set(String::new());
         self.sub_input_error.set(None);
-        self.recompile_and_persist();
         haptic(Haptic::Selection);
 
         self.sync_single_subscription(id, name, url);
@@ -820,7 +822,7 @@ impl AppController {
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let stale: Vec<(String, String)> = records
+        let stale: Vec<_> = records
             .into_iter()
             .filter(|rec| rec.enabled && rec.url.starts_with("https://"))
             .filter(|rec| {
@@ -828,7 +830,7 @@ impl AppController {
                 let last = rec.last_download_time.unwrap_or(0);
                 now_secs.saturating_sub(last) >= ttl
             })
-            .map(|rec| (rec.id, rec.url))
+            .filter_map(|rec| self.reserve_download(rec.id, rec.url))
             .collect();
         if stale.is_empty() {
             return;
@@ -836,62 +838,100 @@ impl AppController {
 
         self.begin_sync_op();
         let ctrl = self.clone();
-        let mirror_mode = self.github_mirror_mode.get_untracked();
-        let custom_mirror_raw = self.custom_github_mirror.get_untracked();
-        let custom_mirror = (!custom_mirror_raw.trim().is_empty()).then_some(custom_mirror_raw);
-
         drop(self.spawn_root(async move {
-            let mut updated_ids: Vec<(String, String, Option<String>)> = Vec::new();
-            for (id, url) in stale {
-                if let Some(synced) = fetch_subscription_for_url(
-                    &id,
-                    &url,
-                    mirror_mode,
-                    custom_mirror.as_deref(),
-                    &ctrl.github_channel_ranker,
-                )
-                .await
-                {
-                    let accel = synced.is_accelerated.then_some(synced.channel);
-                    updated_ids.push((id, synced.text, accel));
-                }
-            }
-
-            if !updated_ids.is_empty() {
-                for (id, text, accel) in &updated_ids {
-                    if !ctrl
-                        .subscriptions
-                        .get_untracked()
-                        .iter()
-                        .any(|r| r.id == *id)
-                    {
-                        continue;
-                    }
-                    ctrl.fetched_rules
-                        .borrow_mut()
-                        .insert(id.clone(), text.clone());
-                    if let Some(ch) = accel {
-                        ctrl.synced_channels
-                            .borrow_mut()
-                            .insert(id.clone(), ch.clone());
-                    } else {
-                        ctrl.synced_channels.borrow_mut().remove(id);
-                    }
-                }
-                ctrl.recompile_and_persist();
-                let current_rows = ctrl.subscriptions.get_untracked();
-                for (id, text, accel) in &updated_ids {
-                    if let Some(row) = current_rows.iter().find(|r| r.id == *id) {
-                        ctrl.persist_subscription_body(row, text, accel.as_deref());
-                    }
-                }
+            if let Some((refreshed, _, _)) = ctrl.fetch_subscription_batch(stale).await
+                && refreshed > 0
+            {
                 tracing::info!(
-                    refreshed = updated_ids.len(),
+                    refreshed,
                     "Completed silent background refresh of stale filter subscriptions"
                 );
             }
             ctrl.end_sync_op();
         }));
+    }
+
+    fn reserve_download(&self, id: String, url: String) -> Option<SubscriptionDownload> {
+        if !self
+            .subscriptions
+            .with_untracked(|rows| rows.iter().any(|row| row.id == id && row.url == url))
+        {
+            return None;
+        }
+        let owner = Rc::new(());
+        let request = SubscriptionDownload {
+            id: id.clone(),
+            url,
+            owner: Rc::downgrade(&owner),
+        };
+        self.download_owners.borrow_mut().insert(id, owner);
+        Some(request)
+    }
+
+    async fn fetch_subscription_batch(
+        &self,
+        requests: Vec<SubscriptionDownload>,
+    ) -> Option<(usize, usize, usize)> {
+        let mirror = self.github_mirror_mode.get_untracked();
+        let custom = self.custom_github_mirror.get_untracked();
+        let mut replies = Vec::with_capacity(requests.len());
+        for request in requests {
+            if request.owner.strong_count() == 0 {
+                continue;
+            }
+            let reply = fetch_subscription_for_url(
+                &request.id,
+                &request.url,
+                mirror,
+                (!custom.trim().is_empty()).then_some(custom.as_str()),
+                &self.github_channel_ranker,
+            )
+            .await;
+            replies.push((request, reply));
+        }
+        self.apply_download_replies(replies)
+    }
+
+    fn apply_download_replies(
+        &self,
+        replies: Vec<(SubscriptionDownload, Option<SyncedSubscription>)>,
+    ) -> Option<(usize, usize, usize)> {
+        let mut updates = BTreeMap::new();
+        let mut failed = 0;
+        for (request, reply) in replies {
+            if request.owner.strong_count() == 0 {
+                continue;
+            }
+            if let Some(synced) = reply {
+                updates.insert(
+                    request.id,
+                    SubscriptionPayload::updated(
+                        synced.text,
+                        synced.is_accelerated.then_some(synced.channel),
+                    ),
+                );
+            } else {
+                failed += 1;
+            }
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if !crate::uses_ephemeral_storage() && !updates.is_empty() {
+            if let Some(dir) = persistence::mobile_subscription_cache_dir() {
+                failed += persistence::store_downloaded_bodies(&dir, &mut updates);
+            } else {
+                failed += updates.len();
+                updates.clear();
+            }
+        }
+        let updated = updates.len();
+        let accelerated = updates
+            .values()
+            .filter(|body| body.channel.is_some())
+            .count();
+        if updated > 0 && !self.edit_rules(|edit| edit.bodies.extend(updates)) {
+            return None;
+        }
+        Some((updated, failed, accelerated))
     }
 
     fn begin_sync_op(&self) {
@@ -911,6 +951,9 @@ impl AppController {
     }
 
     fn sync_single_subscription(&self, id: String, name: String, url: String) {
+        let Some(request) = self.reserve_download(id, url) else {
+            return;
+        };
         self.begin_sync_op();
         self.subscriptions_error.set(None);
         let lang = self.lang_untracked();
@@ -923,14 +966,19 @@ impl AppController {
 
         drop(self.spawn_root(async move {
             let result = fetch_subscription_for_url(
-                &id,
-                &url,
+                &request.id,
+                &request.url,
                 mirror_mode,
                 custom_mirror.as_deref(),
                 &ctrl.github_channel_ranker,
             )
             .await;
 
+            if request.owner.strong_count() == 0 {
+                ctrl.end_sync_op();
+                ctrl.dismiss_toast_by_id(progress_toast_id);
+                return;
+            }
             let best_channel = ctrl
                 .github_channel_ranker
                 .borrow()
@@ -938,42 +986,18 @@ impl AppController {
                 .map(str::to_owned);
             ctrl.active_github_channel.set(best_channel);
 
-            let still_present = ctrl
-                .subscriptions
-                .get_untracked()
-                .iter()
-                .any(|r| r.id == id);
-
-            if !still_present {
-                ctrl.end_sync_op();
-                ctrl.dismiss_toast_by_id(progress_toast_id);
-                return;
-            }
-
             match result {
                 Some(synced) => {
                     let accel_channel = synced.is_accelerated.then(|| synced.channel.clone());
-                    let synced_body = synced.text;
-                    ctrl.fetched_rules
-                        .borrow_mut()
-                        .insert(id.clone(), synced_body.clone());
-                    if synced.is_accelerated {
-                        ctrl.synced_channels
-                            .borrow_mut()
-                            .insert(id.clone(), synced.channel);
-                    } else {
-                        ctrl.synced_channels.borrow_mut().remove(&id);
-                    }
-                    ctrl.recompile_and_persist();
-                    if let Some(row) = ctrl
-                        .subscriptions
-                        .get_untracked()
-                        .iter()
-                        .find(|r| r.id == id)
-                    {
-                        ctrl.persist_subscription_body(row, &synced_body, accel_channel.as_deref());
-                    }
+                    let id = request.id.clone();
                     ctrl.end_sync_op();
+                    if !matches!(
+                        ctrl.apply_download_replies(vec![(request, Some(synced))]),
+                        Some((1, _, _))
+                    ) {
+                        ctrl.dismiss_toast_by_id(progress_toast_id);
+                        return;
+                    }
 
                     let rule_count = ctrl
                         .subscriptions
@@ -1018,10 +1042,17 @@ impl AppController {
             return;
         };
         let removed_row = rows.remove(index);
-        let rules_text = self.fetched_rules.borrow_mut().remove(list_id);
-        let channel = self.synced_channels.borrow_mut().remove(list_id);
-        self.subscriptions.set(rows);
-        self.recompile_and_persist();
+        let mut removed = None;
+        if !self.edit_rules(|edit| {
+            edit.rows = rows;
+            removed = edit.bodies.remove(list_id);
+        }) {
+            return;
+        }
+        self.download_owners.borrow_mut().remove(list_id);
+        let (rules_text, channel) = removed.map_or((None, None), |p| {
+            (Some(Rc::unwrap_or_clone(p.text)), p.channel)
+        });
 
         let lang = self.lang_untracked();
         let name = removed_row.name.clone();
@@ -1090,12 +1121,12 @@ impl AppController {
             return;
         }
         let lang = self.lang_untracked();
-        let targets: Vec<(String, String)> = self
+        let targets: Vec<_> = self
             .subscriptions
             .get_untracked()
             .into_iter()
             .filter(|r| r.enabled && r.url.starts_with("https://"))
-            .map(|r| (r.id, r.url))
+            .filter_map(|r| self.reserve_download(r.id, r.url))
             .collect();
         if targets.is_empty() {
             self.subscriptions_error.set(None);
@@ -1108,62 +1139,23 @@ impl AppController {
         let progress_toast_id = self.show_progress_toast(lang.toast_syncing_lists());
 
         let ctrl = self.clone();
-        let mirror_mode = self.github_mirror_mode.get_untracked();
-        let custom_mirror_raw = self.custom_github_mirror.get_untracked();
-        let custom_mirror = (!custom_mirror_raw.trim().is_empty()).then_some(custom_mirror_raw);
         tracing::info!(
             target_count = targets.len(),
-            ?mirror_mode,
-            has_custom_mirror = custom_mirror.is_some(),
             "Starting filter subscription refresh"
         );
-
         drop(self.spawn_root(async move {
-            let mut updated_count = 0usize;
-            let mut fallback_count = 0usize;
-            let mut accelerated_count = 0usize;
-            let mut newly_synced: Vec<(String, String, Option<String>)> = Vec::new();
-
-            for (id, url) in targets {
-                match fetch_subscription_for_url(
-                    &id,
-                    &url,
-                    mirror_mode,
-                    custom_mirror.as_deref(),
-                    &ctrl.github_channel_ranker,
-                )
-                .await
-                {
-                    Some(synced) => {
-                        if !ctrl
-                            .subscriptions
-                            .get_untracked()
-                            .iter()
-                            .any(|r| r.id == id)
-                        {
-                            continue;
-                        }
-                        let accel = synced.is_accelerated.then(|| synced.channel.clone());
-                        ctrl.fetched_rules
-                            .borrow_mut()
-                            .insert(id.clone(), synced.text.clone());
-                        if synced.is_accelerated {
-                            ctrl.synced_channels
-                                .borrow_mut()
-                                .insert(id.clone(), synced.channel);
-                            accelerated_count += 1;
-                        } else {
-                            ctrl.synced_channels.borrow_mut().remove(&id);
-                        }
-                        newly_synced.push((id, synced.text, accel));
-                        updated_count += 1;
-                    }
-                    None => {
-                        fallback_count += 1;
-                    }
-                }
+            let Some((updated_count, fallback_count, accelerated_count)) =
+                ctrl.fetch_subscription_batch(targets).await
+            else {
+                ctrl.end_sync_op();
+                ctrl.dismiss_toast_by_id(progress_toast_id);
+                return;
+            };
+            if updated_count + fallback_count == 0 {
+                ctrl.end_sync_op();
+                ctrl.dismiss_toast_by_id(progress_toast_id);
+                return;
             }
-
             let best_channel = ctrl
                 .github_channel_ranker
                 .borrow()
@@ -1171,13 +1163,6 @@ impl AppController {
                 .map(str::to_owned);
             ctrl.active_github_channel.set(best_channel);
 
-            ctrl.recompile_and_persist();
-            let current_rows = ctrl.subscriptions.get_untracked();
-            for (id, text, accel) in &newly_synced {
-                if let Some(row) = current_rows.iter().find(|r| r.id == *id) {
-                    ctrl.persist_subscription_body(row, text, accel.as_deref());
-                }
-            }
             ctrl.end_sync_op();
             tracing::info!(
                 updated_count,
@@ -1267,10 +1252,11 @@ impl AppController {
         }
         drop(fetched);
 
-        self.user_rules.set(rules);
+        if !self.edit_rules(|edit| edit.user_rules = rules) {
+            return;
+        }
         self.custom_rule_input.set(String::new());
         self.custom_rule_input_error.set(None);
-        self.recompile_and_persist();
         haptic(Haptic::Selection);
         self.show_status_toast(lang.notice_rule_added(&formatted));
     }
@@ -1300,8 +1286,9 @@ impl AppController {
         let mut rules = self.user_rules.get_untracked();
         let removed_rules = take_conflicting_user_rules(&mut rules, &norm);
         rules.insert(0, rule.clone());
-        self.user_rules.set(rules);
-        self.recompile_and_persist();
+        if !self.edit_rules(|edit| edit.user_rules = rules) {
+            return;
+        }
         self.sync_last_inspection_after_rule_change(&norm);
         haptic(Haptic::Notification(if allow {
             HapticNotification::Success
@@ -1373,8 +1360,9 @@ impl AppController {
             return;
         };
         let removed = rules.remove(index);
-        self.user_rules.set(rules);
-        self.recompile_and_persist();
+        if !self.edit_rules(|edit| edit.user_rules = rules) {
+            return;
+        }
         let lang = self.lang_untracked();
         self.show_action_toast(
             lang.notice_rule_removed(&removed),
@@ -1624,16 +1612,12 @@ impl AppController {
             "local-{:08x}",
             adshield_proto::fnv1a_64(format!("{basename}\0{source_uri}").as_bytes()) as u32
         );
-        let id_for_persist = id.clone();
-        self.fetched_rules
-            .borrow_mut()
-            .insert(id.clone(), rules_text.clone());
         if let Some(existing) = rows.iter_mut().find(|r| r.id == id) {
             existing.enabled = true;
             existing.synced_live = true;
         } else {
             rows.push(SubscriptionRow {
-                id,
+                id: id.clone(),
                 name: basename.clone(),
                 description,
                 url: source_uri,
@@ -1645,15 +1629,12 @@ impl AppController {
                 synced_via: None,
             });
         }
-        self.subscriptions.set(rows);
-        self.recompile_and_persist();
-        if let Some(row) = self
-            .subscriptions
-            .get_untracked()
-            .iter()
-            .find(|r| r.id == id_for_persist)
-        {
-            self.persist_subscription_body(row, &rules_text, None);
+        if !self.edit_rules(|edit| {
+            edit.rows = rows;
+            edit.bodies
+                .insert(id, SubscriptionPayload::updated(rules_text, None));
+        }) {
+            return;
         }
         haptic(Haptic::Notification(HapticNotification::Success));
         self.show_status_toast(self.lang_untracked().notice_imported_file(&basename));
@@ -1685,59 +1666,94 @@ impl AppController {
         self.export_dirty.set(false);
     }
 
-    pub(super) fn recompile_and_persist(&self) {
-        self.recompile_local_engine(true);
+    pub(super) fn edit_rules(&self, change: impl FnOnce(&mut RuleEdit)) -> bool {
+        let mut edit = RuleEdit {
+            rows: self.subscriptions.get_untracked(),
+            user_rules: self.user_rules.get_untracked(),
+            bodies: self.fetched_rules.borrow().clone(),
+        };
+        change(&mut edit);
+        if !self.install_rule_edit(edit, false) {
+            return false;
+        }
         self.push_vpn_config_sync();
-        self.persist();
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        self.persist(); // FLM already committed this revision and can replay a refused host save.
+        true
     }
 
-    pub(super) fn recompile_local_engine(&self, sync_mobile_hosts: bool) {
+    pub(super) fn install_rule_edit(&self, edit: RuleEdit, reset: bool) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         let started = std::time::Instant::now();
-        let mut rows = self.subscriptions.get_untracked();
-        let user_rules = self.user_rules.get_untracked();
-        let fetched = self.fetched_rules.borrow();
-        let synced_channels = self.synced_channels.borrow();
-
-        match compile_engine(&rows, &user_rules, &fetched) {
-            Ok((engine, counts)) => {
-                for row in &mut rows {
-                    row.rule_count = counts.get(&row.id).copied().unwrap_or(0);
-                    row.synced_live = fetched.contains_key(&row.id);
-                    row.synced_via = synced_channels.get(&row.id).cloned();
-                }
-                let stats = engine.stats();
-                #[cfg(not(target_arch = "wasm32"))]
-                let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                #[cfg(target_arch = "wasm32")]
-                let elapsed_ms = 0u64;
-                tracing::info!(
-                    dns_rules = stats.total_dns_rules(),
-                    http_path_rules = stats.http_path_rules,
-                    cosmetic_rules = stats.cosmetic_rules,
-                    engine_mem_kb = stats.estimated_memory_bytes / 1024,
-                    elapsed_ms,
-                    "Filter engine recompiled"
-                );
-                let engine_arc = Arc::new(engine);
-                self.resolver.replace_engine(Arc::clone(&engine_arc));
-                self.subscriptions.set(rows);
-                self.engine_stats.set(stats);
-                self.mark_export_dirty();
-                self.refresh_telemetry();
-
-                if sync_mobile_hosts {
-                    // Push compiled Safari Content Blocker JSON to iOS host container first if embedded.
-                    self.push_safari_rules_sync(&engine_arc);
-                }
-            }
+        let RuleEdit {
+            mut rows,
+            user_rules,
+            mut bodies,
+        } = edit;
+        let (engine, counts) = match compile_engine(&rows, &user_rules, &bodies) {
+            Ok(result) => result,
             Err(err) => {
-                tracing::error!(error = %err, "Failed to recompile filter engine");
+                self.subscriptions_error.set(Some(
+                    self.lang_untracked().notice_rule_rejected(&err.to_string()),
+                ));
+                return false;
             }
+        };
+        for row in &mut rows {
+            row.rule_count = counts.get(&row.id).copied().unwrap_or(0);
+            row.synced_live = bodies.contains_key(&row.id);
+            row.synced_via = bodies.get(&row.id).and_then(|p| p.channel.clone());
         }
-        drop(synced_channels);
-        drop(fetched);
-
+        let stored = if reset {
+            self.clear_stored_rules()
+        } else {
+            self.persist_rule_sources(&rows, &user_rules, &mut bodies)
+        };
+        if let Err(err) = stored {
+            tracing::warn!(error = %err, "Failed storing rule revision");
+            let message = self.lang_untracked().notice_file_write_failed(&err);
+            self.subscriptions_error.set(Some(message.clone()));
+            self.show_status_toast(message);
+            return false;
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        if !reset
+            && (self.subscriptions.with_untracked(|prior| {
+                persistence::configured_lists(prior) != persistence::configured_lists(&rows)
+            }) || self.user_rules.with_untracked(|prior| *prior != user_rules))
+            && !self.save_preferences(&rows, user_rules.clone())
+        {
+            return false;
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if !reset && let Some(dir) = persistence::mobile_subscription_cache_dir() {
+            persistence::prune_subscription_dir(
+                &dir,
+                &rows.iter().map(|row| row.id.as_str()).collect(),
+            );
+        }
+        self.subscriptions_error.set(None);
+        let stats = engine.stats();
+        #[cfg(not(target_arch = "wasm32"))]
+        tracing::info!(
+            dns_rules = stats.total_dns_rules(),
+            http_path_rules = stats.http_path_rules,
+            cosmetic_rules = stats.cosmetic_rules,
+            engine_mem_kb = stats.estimated_memory_bytes / 1024,
+            elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "Filter engine recompiled"
+        );
+        let engine = Arc::new(engine);
+        self.resolver.replace_engine(Arc::clone(&engine));
+        *self.fetched_rules.borrow_mut() = bodies;
+        self.user_rules.set(user_rules);
+        self.subscriptions.set(rows);
+        self.engine_stats.set(stats);
+        self.mark_export_dirty();
+        self.refresh_telemetry();
+        if !reset {
+            self.push_safari_rules_sync(&engine);
+        }
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             self.sync_desktop_proxy_rules();
@@ -1747,6 +1763,7 @@ impl AppController {
                 tracing::warn!(error = %err, "Failed reloading control-plane snapshot");
             }
         }
+        true
     }
 
     /// Compiles active BYOL subscriptions and custom user rules into a full 23-bit
@@ -1757,21 +1774,13 @@ impl AppController {
         let rows = self.subscriptions.get_untracked();
         let fetched = self.fetched_rules.borrow();
         let user_joined = self.user_rules.get_untracked().join("\n");
-        let mut owned_sources: Vec<(String, String)> = Vec::new();
-        for row in rows.iter().filter(|r| r.enabled) {
-            if let Some(src) = effective_subscription_source(&row.id, &fetched) {
-                owned_sources.push((row.id.clone(), src.to_owned()));
-            }
-        }
-        drop(fetched);
-        if !user_joined.trim().is_empty() {
-            owned_sources.push(("user-rules".to_owned(), user_joined));
-        }
-        let borrowed: Vec<(&str, &str)> = owned_sources
-            .iter()
-            .map(|(id, text)| (id.as_str(), text.as_str()))
-            .collect();
-        Arc::new(HttpRuleIndex::from_sources(borrowed))
+        let lists = rows.iter().filter(|row| row.enabled).filter_map(|row| {
+            fetched
+                .get(&row.id)
+                .map(|payload| (row.id.as_str(), payload.text.as_str()))
+        });
+        let user = (!user_joined.trim().is_empty()).then_some(("user-rules", user_joined.as_str()));
+        Arc::new(HttpRuleIndex::from_sources(lists.chain(user)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -1845,8 +1854,8 @@ impl AppController {
         let fetched = self.fetched_rules.borrow();
         let mut subscriptions = BTreeMap::new();
         for row in rows.iter().filter(|r| r.enabled) {
-            if let Some(source) = effective_subscription_source(&row.id, &fetched) {
-                subscriptions.insert(row.id.clone(), source.to_owned());
+            if let Some(payload) = fetched.get(&row.id) {
+                subscriptions.insert(row.id.clone(), payload.text.as_ref().clone());
             }
         }
         drop(fetched);
@@ -1899,6 +1908,177 @@ impl AppController {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod export_tests {
     use super::*;
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn rule_edits_publish_the_current_generation() {
+        use nsh_core::{
+            Core, Points,
+            element::{Environment, Root},
+            geometry::size,
+        };
+
+        thread_local! {
+            static COMPLETED: Cell<bool> = const { Cell::new(false) };
+            static REFUSE_WRITES: Cell<bool> = const { Cell::new(false) };
+        }
+
+        struct Preferences;
+        impl nsh_core::storage::StorageBackend for Preferences {
+            fn load(&self) -> Result<BTreeMap<String, String>, String> {
+                Ok(BTreeMap::new())
+            }
+            fn write(&self, _: nsh_core::storage::StorageChange) -> Result<(), String> {
+                if REFUSE_WRITES.get() {
+                    Err("read-only test store".into())
+                } else {
+                    Ok(())
+                }
+            }
+        }
+        #[nsh_core::prelude::component]
+        fn RuleEditProbe() -> impl nsh_core::prelude::IntoElement {
+            let mut ctrl = AppController::init();
+            let backend = ctrl.control_plane.clone();
+            let published_count = || backend.borrow().status().active_rule_count;
+            let store = ctrl.flm.take();
+            ctrl.add_local_imported_list("test.txt", "||one.test^".into());
+            assert!(ctrl.subscriptions_error.get_untracked().is_some());
+            assert_eq!(
+                published_count(),
+                0,
+                "failed edit leaves the active revision"
+            );
+            assert!(ctrl.subscriptions.get_untracked().is_empty());
+            ctrl.persist();
+            assert!(
+                persistence::load_persisted_state()
+                    .custom_subscriptions
+                    .is_empty()
+            );
+            ctrl.flm = store;
+            let stored = Storage::get_item(STORAGE_KEY).unwrap();
+            let padding =
+                nsh_core::storage::QUOTA - STORAGE_KEY.len() - stored.len() - "quota".len();
+            Storage::set_item("quota", "x".repeat(padding)).unwrap();
+            ctrl.add_local_imported_list("recovered.txt", "||durable.test^".into());
+            let mut restarted = persistence::load_persisted_state();
+            assert!(restarted.custom_subscriptions.is_empty());
+            assert!(
+                persistence::recover_rule_preferences(&mut restarted, ctrl.flm.as_deref())
+                    .is_some()
+            );
+            assert_eq!(restarted.custom_subscriptions[0].name, "recovered.txt");
+            let cached = persistence::restore_desktop_flm_payloads(
+                ctrl.flm.as_ref(),
+                &restarted.custom_subscriptions,
+            );
+            assert_eq!(
+                cached.values().next().unwrap().text.as_str(),
+                "||durable.test^"
+            );
+            Storage::remove_item("quota");
+            assert!(ctrl.persist());
+            assert!(
+                ctrl.flm
+                    .as_ref()
+                    .unwrap()
+                    .pending_rule_preferences()
+                    .unwrap()
+                    .is_none()
+            );
+            ctrl.privacy_consent_accepted.set(true);
+            assert!(ctrl.persist());
+            REFUSE_WRITES.set(true);
+            ctrl.reset_defaults();
+            ctrl.quick_block_domain("after-reset.test");
+            let mut restarted = persistence::load_persisted_state();
+            assert!(restarted.privacy_consent_accepted);
+            assert!(
+                persistence::recover_rule_preferences(&mut restarted, ctrl.flm.as_deref())
+                    .is_some()
+            );
+            assert!(!restarted.privacy_consent_accepted);
+            assert!(restarted.custom_subscriptions.is_empty());
+            assert_eq!(restarted.user_rules.len(), 1);
+            REFUSE_WRITES.set(false);
+            assert!(ctrl.persist());
+            let store = ctrl.flm.take();
+            ctrl.reset_defaults();
+            assert_eq!(
+                published_count(),
+                1,
+                "failed reset preserves the active rules"
+            );
+            ctrl.flm = store;
+            ctrl.reset_defaults();
+            ctrl.add_local_imported_list("test.txt", "||one.test^".into());
+            assert_eq!(published_count(), 1, "first import");
+            let id = ctrl.subscriptions.get_untracked()[0].id.clone();
+            ctrl.toggle_subscription(&id);
+            assert_eq!(published_count(), 0, "disable");
+            ctrl.toggle_subscription(&id);
+            ctrl.quick_block_domain("two.test");
+            assert_eq!(published_count(), 2, "user rule");
+            ctrl.remove_custom_subscription(&id);
+            assert_eq!(published_count(), 1, "delete");
+            ctrl.trigger_toast_action();
+            assert_eq!(published_count(), 2, "undo");
+            let url = ctrl.subscriptions.get_untracked()[0].url.clone();
+            assert!(
+                ctrl.reserve_download(id.clone(), "https://wrong.invalid".into())
+                    .is_none()
+            );
+            let old = ctrl.reserve_download(id.clone(), url.clone()).unwrap();
+            let replaced = ctrl.reserve_download(id.clone(), url.clone()).unwrap();
+            assert_eq!(
+                old.owner.strong_count(),
+                0,
+                "newer request supersedes the old one"
+            );
+            ctrl.remove_custom_subscription(&id);
+            ctrl.trigger_toast_action();
+            let current = ctrl.reserve_download(id, url).unwrap();
+            let stale = SyncedSubscription {
+                text: "||stale.test^".into(),
+                channel: String::new(),
+                is_accelerated: false,
+            };
+            assert_eq!(
+                ctrl.apply_download_replies(vec![(replaced, Some(stale))]),
+                Some((0, 0, 0))
+            );
+            assert_eq!(
+                ctrl.fetched_rules.borrow()[&current.id].text.as_str(),
+                "||one.test^"
+            );
+            assert_eq!(published_count(), 2);
+            ctrl.reset_defaults();
+            assert_eq!(
+                current.owner.strong_count(),
+                0,
+                "reset invalidates pending publication"
+            );
+            assert_eq!(published_count(), 0, "reset");
+            COMPLETED.set(true);
+            nsh_core::prelude::view()
+        }
+
+        let window = size(Points(1040.0), Points(720.0));
+        let mut core = Core::new(crate::app_tests::TestTextEngine::Intrinsic, window);
+        core.set_storage(Some(Arc::new(Preferences)));
+        core.set_environment(Environment {
+            os: nsh_core::platform::Os::MacOs,
+            window,
+            ..Default::default()
+        });
+        core.mount_root(&Root::of::<RuleEditProbe>());
+        core.commit().expect("exercise rule edits");
+        assert!(
+            COMPLETED.get(),
+            "the rule edit assertions must finish inside the mounted component"
+        );
+    }
 
     #[test]
     fn large_attachments_keep_every_byte_and_isolate_concurrent_shares() {

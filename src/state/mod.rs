@@ -74,12 +74,12 @@ pub use self::activity_feedback::{format_query_log_detail, has_packaged_updater}
     target_os = "android"
 ))]
 pub use self::activity_feedback::{is_newer_semver, parse_github_release_version};
+use self::filters::{SubscriptionPayload, build_subscription_rows, compile_engine};
 pub use self::filters::{
     build_local_import_metadata, can_quick_override_domain, classify_custom_rule,
     derive_subscription_name_from_url, display_url_without_query, domain_matches_important_rule,
     format_user_rule_input, validate_custom_subscription_url,
 };
-use self::filters::{build_subscription_rows, compile_engine};
 use self::persistence::load_persisted_state;
 pub use self::persistence::parse_persisted_state;
 #[cfg(any(test, target_os = "android"))]
@@ -492,7 +492,7 @@ enum ConsentPendingAction {
 /// User-added remote filter list subscription.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomSubscription {
-    /// Unique identifier (`custom-<slug>` or `local-<hash>`).
+    /// Persisted list identity. Existing identifiers are opaque to readers.
     pub id: String,
     /// Display name.
     pub name: String,
@@ -873,9 +873,11 @@ pub struct AppController {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     flm: Option<Arc<adshield_flm::FilterListManager>>,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pending_rule_preferences: Rc<Cell<Option<i64>>>,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     tls_mitm_engine: Arc<TlsMitmEngine>,
-    fetched_rules: Rc<RefCell<BTreeMap<String, String>>>,
-    synced_channels: Rc<RefCell<BTreeMap<String, String>>>,
+    fetched_rules: Rc<RefCell<BTreeMap<String, SubscriptionPayload>>>,
+    download_owners: Rc<RefCell<BTreeMap<String, Rc<()>>>>,
     github_channel_ranker: Rc<RefCell<SmartChannelRanker>>,
     main_window_ref: Rc<RefCell<Option<WindowRef>>>,
     toast_timer: Rc<RefCell<Option<Spawned<()>>>>,
@@ -907,39 +909,40 @@ impl AppController {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         let flm = persistence::open_desktop_flm();
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        let (restored_bodies, restored_channels) = persistence::restore_desktop_flm_payloads(
+        let (persisted, pending_preferences) = {
+            let mut prefs = persisted;
+            let pending = persistence::recover_rule_preferences(&mut prefs, flm.as_deref());
+            (prefs, pending)
+        };
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        let payloads = persistence::restore_desktop_flm_payloads(
             flm.as_ref(),
             &persisted.custom_subscriptions,
         );
         #[cfg(any(target_os = "android", target_os = "ios"))]
-        let (restored_bodies, restored_channels) = (
-            persistence::restore_mobile_subscription_payloads(&persisted.custom_subscriptions),
-            BTreeMap::new(),
-        );
+        let payloads =
+            persistence::restore_mobile_subscription_payloads(&persisted.custom_subscriptions)
+                .into_iter()
+                .map(|(id, text)| {
+                    (
+                        id,
+                        SubscriptionPayload {
+                            text: Rc::new(text),
+                            channel: None,
+                            needs_save: false,
+                        },
+                    )
+                })
+                .collect();
         #[cfg(target_arch = "wasm32")]
-        let (restored_bodies, restored_channels): (
-            BTreeMap<String, String>,
-            BTreeMap<String, String>,
-        ) = (BTreeMap::new(), BTreeMap::new());
-
-        let mut initial_subs = build_subscription_rows(
-            &persisted.custom_subscriptions,
-            &BTreeMap::new(),
-            &restored_bodies,
-            &restored_channels,
-        );
-
-        let (engine, counts) =
-            compile_engine(&initial_subs, &persisted.user_rules, &restored_bodies)
-                .unwrap_or_else(|_| (FilterEngine::empty(), BTreeMap::new()));
+        let payloads = BTreeMap::new();
+        let mut initial_subs = build_subscription_rows(&persisted.custom_subscriptions, &payloads);
+        let (engine, counts) = compile_engine(&initial_subs, &persisted.user_rules, &payloads)
+            .unwrap_or_else(|_| (FilterEngine::empty(), BTreeMap::new()));
         for row in &mut initial_subs {
             row.rule_count = counts.get(&row.id).copied().unwrap_or(0);
         }
-
-        let fetched_rules: Rc<RefCell<BTreeMap<String, String>>> =
-            Rc::new(RefCell::new(restored_bodies));
-        let synced_channels: Rc<RefCell<BTreeMap<String, String>>> =
-            Rc::new(RefCell::new(restored_channels));
+        let fetched_rules = Rc::new(RefCell::new(payloads));
         let github_channel_ranker: Rc<RefCell<SmartChannelRanker>> =
             Rc::new(RefCell::new(SmartChannelRanker::new()));
 
@@ -1163,9 +1166,11 @@ impl AppController {
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             flm,
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            pending_rule_preferences: Rc::new(Cell::new(pending_preferences)),
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             tls_mitm_engine,
             fetched_rules,
-            synced_channels,
+            download_owners: Rc::default(),
             github_channel_ranker,
             main_window_ref: Rc::new(RefCell::new(None)),
             toast_timer: Rc::new(RefCell::new(None)),
@@ -1435,6 +1440,11 @@ impl AppController {
             {
                 controller.sync_desktop_system_proxy(true);
             }
+        }
+
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if controller.pending_rule_preferences.get().is_some() {
+            controller.persist();
         }
 
         // Listen for host-pushed telemetry events when embedded in a native iOS/Android shell.

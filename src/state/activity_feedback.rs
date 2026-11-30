@@ -479,8 +479,9 @@ impl AppController {
                 if !rules.contains(&rule) {
                     let pos = index.min(rules.len());
                     rules.insert(pos, rule);
-                    self.user_rules.set(rules);
-                    self.recompile_and_persist();
+                    if !self.edit_rules(|edit| edit.user_rules = rules) {
+                        return;
+                    }
                 }
                 self.morph_toast(
                     id,
@@ -501,26 +502,14 @@ impl AppController {
                     let row_id = row.id.clone();
                     let pos = index.min(rows.len());
                     rows.insert(pos, row);
-                    if let Some(txt) = rules_text.as_ref() {
-                        self.fetched_rules
-                            .borrow_mut()
-                            .insert(row_id.clone(), txt.clone());
-                    }
-                    if let Some(ch) = channel.as_ref() {
-                        self.synced_channels
-                            .borrow_mut()
-                            .insert(row_id.clone(), ch.clone());
-                    }
-                    self.subscriptions.set(rows);
-                    self.recompile_and_persist();
-                    if let Some(txt) = rules_text
-                        && let Some(restored) = self
-                            .subscriptions
-                            .get_untracked()
-                            .iter()
-                            .find(|r| r.id == row_id)
-                    {
-                        self.persist_subscription_body(restored, &txt, channel.as_deref());
+                    if !self.edit_rules(|edit| {
+                        edit.rows = rows;
+                        if let Some(text) = rules_text {
+                            edit.bodies
+                                .insert(row_id, SubscriptionPayload::updated(text, channel));
+                        }
+                    }) {
+                        return;
                     }
                 }
                 self.morph_toast(
@@ -561,8 +550,9 @@ impl AppController {
                         rules.insert(insert_at, prev_rule);
                     }
                 }
-                self.user_rules.set(rules);
-                self.recompile_and_persist();
+                if !self.edit_rules(|edit| edit.user_rules = rules) {
+                    return;
+                }
                 self.sync_last_inspection_after_rule_change(&domain);
                 self.morph_toast(
                     id,

@@ -20,6 +20,12 @@ Rust unit tests and the NSH headless host use in-memory FLM, ephemeral certifica
 
 Each scheme selects its own URL and display-name aliases. Both pass the decoded values to the same validator and consent prompt. A confirmed prompt invokes the existing subscription command.
 
+### Rule edits and durable publication
+
+A rule edit owns a proposed list selection, user rules and cheap references to source bodies. Compilation and storage succeed before the controller swaps its active inputs. Desktop FLM commits membership, changed bodies, user rules and a pending preference projection together. The existing NSH JSON stays readable. A revision receipt lets startup finish an interrupted cross-store save and lets a later acknowledgment clear only its own revision. This also preserves a reset followed by another edit during a host storage failure. Ordinary preference saves leave rule bodies untouched.
+
+The native mobile VPN reads one atomic text file per ID. Mobile refresh keeps the successful files from a partially failed download batch and compiles that subset once. Newly created remote IDs include the source URL digest, while stored IDs and filenames remain valid. A request is current only while its subscription owns its token. A full reset commits an empty membership before removing mobile cache files.
+
 > **Scope**: `adshield-arch-refactor` (branch `refactor/arch-de-entropy`)  
 > **Principles**: SSOT · Canonical Implementation · Deep Modules · High Cohesion / Low Coupling · Locality of Change · Deletion over Accumulation · Enforceable Architecture.
 

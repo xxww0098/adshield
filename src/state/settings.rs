@@ -607,12 +607,13 @@ impl AppController {
         };
         let default_upstream =
             upstream_preset_by_id(&defaults.upstream_id).unwrap_or(&UPSTREAM_PRESETS[0]);
+        if !self.install_rule_edit(filters::RuleEdit::default(), true) {
+            return;
+        }
         let seq = self.toggle_seq.get().wrapping_add(1);
         self.toggle_seq.set(seq);
         self.ios_requested.set(None);
-        self.fetched_rules.borrow_mut().clear();
-        self.synced_channels.borrow_mut().clear();
-        self.clear_desktop_flm();
+        self.download_owners.borrow_mut().clear();
         self.github_channel_ranker.borrow_mut().reset();
         self.active_github_channel.set(None);
         self.domain_input_error.set(None);
@@ -648,7 +649,6 @@ impl AppController {
             .set(defaults.custom_github_mirror.clone());
         self.custom_mirror_input.set(defaults.custom_github_mirror);
         set_color_scheme(defaults.appearance.to_nsh());
-        self.user_rules.set(defaults.user_rules);
         self.bypassed_apps.set(defaults.bypassed_apps);
         self.show_status_notification
             .set(defaults.show_status_notification);
@@ -697,7 +697,6 @@ impl AppController {
             persistence::clear_desktop_root_ca();
         }
 
-        self.subscriptions.set(Vec::new());
         self.resolver.update_config(|cfg| {
             cfg.protection_enabled = defaults.protection_enabled;
             cfg.block_mode = defaults.block_mode;
@@ -718,12 +717,23 @@ impl AppController {
         }
         // Recompile and persist clean defaults WITHOUT re-creating mobile VPN/Safari files;
         // then stop any active mobile tunnel and wipe mobile + local runtime data cleanly.
-        self.recompile_local_engine(false);
-        self.persist();
+        let saved = self.persist();
         self.sync_mobile_status_notification(false);
         self.clear_query_log_and_cache_only();
         self.stop_mobile_tunnel_and_clear_data();
-        self.show_status_toast(self.lang_untracked().notice_defaults_restored());
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Some(dir) = persistence::mobile_subscription_cache_dir()
+            && let Err(err) = persistence::clear_subscription_dir(&dir)
+        {
+            self.show_status_toast(
+                self.lang_untracked()
+                    .notice_file_write_failed(&err.to_string()),
+            );
+            return;
+        }
+        if saved {
+            self.show_status_toast(self.lang_untracked().notice_defaults_restored());
+        }
     }
 }
 

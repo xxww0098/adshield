@@ -20,6 +20,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - Architecture guards. Cargo supplies workspace membership and resolved package identities. Typed TOML checks shared dependency declarations across root, target, build and development tables. Seven mobile and WASM product trees verify the slim feature boundary in the existing CI test job. Independent review also covered renamed crates, the exact Tokio exception and Android ARMv7.
 
+- Rule edits. The first-import generation test failed on the baseline. Import, toggle, user override, deletion, undo and reset now publish their current generation. In-memory SQL rejection, a genuine NSH quota refusal, an explicitly read-only NSH backend, and a failed file rename exercise rollback and recovery. Independent review also identified same-URL download races, delayed reset callbacks and a lost reset when the next edit followed a failed preference save. These now have ownership checks or regression coverage.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  

@@ -1,7 +1,7 @@
 //! Persistent configuration (`nsh_core::storage::Storage`), desktop `adshield-flm` SQLite WAL
 //! bridge, and lightweight atomic file cache for mobile (iOS / Android) subscription payloads.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(test, target_os = "ios", target_os = "android"))]
 use std::collections::HashSet;
 #[cfg(any(
     test,
@@ -69,18 +69,38 @@ pub(crate) fn safe_subscription_cache_stem(id: &str) -> Option<String> {
 
 /// Saves a validated subscription payload atomically (`*.tmp` + rename) into `dir`.
 #[cfg(any(test, target_os = "android", target_os = "ios"))]
-pub(super) fn save_subscription_body_to_dir(dir: &Path, id: &str, body: &str) {
-    let Some(stem) = safe_subscription_cache_stem(id) else {
-        return;
-    };
-    if std::fs::create_dir_all(dir).is_err() {
-        return;
-    }
+pub(super) fn save_subscription_body_to_dir(
+    dir: &Path,
+    id: &str,
+    body: &str,
+) -> std::io::Result<()> {
+    let stem = safe_subscription_cache_stem(id)
+        .ok_or_else(|| std::io::Error::other("empty subscription cache filename"))?;
+    std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!("{stem}.tmp"));
-    let final_path = dir.join(format!("{stem}.txt"));
-    if std::fs::write(&tmp, body.as_bytes()).is_ok() {
-        let _ = std::fs::rename(&tmp, &final_path);
-    }
+    std::fs::write(&tmp, body.as_bytes())?;
+    std::fs::rename(&tmp, dir.join(format!("{stem}.txt")))
+}
+
+#[cfg(any(test, target_os = "android", target_os = "ios"))]
+pub(super) fn store_downloaded_bodies(
+    dir: &Path,
+    updates: &mut BTreeMap<String, SubscriptionPayload>,
+) -> usize {
+    let attempted = updates.len();
+    updates.retain(
+        |id, body| match save_subscription_body_to_dir(dir, id, &body.text) {
+            Ok(()) => {
+                body.needs_save = false;
+                true
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "Failed storing downloaded list");
+                false
+            }
+        },
+    );
+    attempted - updates.len()
 }
 
 /// Restores cached subscription bodies from `dir`, restricted strictly to `valid_ids`.
@@ -132,19 +152,23 @@ pub(super) fn prune_subscription_dir(dir: &Path, valid_ids: &HashSet<&str>) {
 
 /// Deletes all cached subscription payload files inside `dir`.
 #[cfg(any(test, target_os = "android", target_os = "ios"))]
-pub(super) fn clear_subscription_dir(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+pub(super) fn clear_subscription_dir(dir: &Path) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry?;
         let path = entry.path();
         if matches!(
             path.extension().and_then(|e| e.to_str()),
             Some("txt" | "tmp")
         ) {
-            let _ = std::fs::remove_file(path);
+            std::fs::remove_file(path)?;
         }
     }
+    Ok(())
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -205,10 +229,8 @@ pub(super) fn open_desktop_flm() -> Option<Arc<adshield_flm::FilterListManager>>
     match adshield_flm::FilterListManager::open(&path) {
         Ok(mgr) => Some(Arc::new(mgr)),
         Err(err) => {
-            tracing::warn!(error = %err, "Failed opening desktop FLM SQLite database; using in-memory fallback");
-            adshield_flm::FilterListManager::open_in_memory()
-                .ok()
-                .map(Arc::new)
+            tracing::warn!(error = %err, "Failed opening desktop FLM SQLite database");
+            None
         }
     }
 }
@@ -217,28 +239,27 @@ pub(super) fn open_desktop_flm() -> Option<Arc<adshield_flm::FilterListManager>>
 pub(super) fn restore_desktop_flm_payloads(
     flm: Option<&Arc<adshield_flm::FilterListManager>>,
     custom_subs: &[CustomSubscription],
-) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-    let Some(flm) = flm else {
-        return (BTreeMap::new(), BTreeMap::new());
-    };
-    let valid_ids: HashSet<&str> = custom_subs.iter().map(|s| s.id.as_str()).collect();
-    if valid_ids.is_empty() {
-        return (BTreeMap::new(), BTreeMap::new());
+) -> BTreeMap<String, SubscriptionPayload> {
+    let mut payloads = BTreeMap::new();
+    if let Some(flm) = flm {
+        for row in custom_subs {
+            match flm.cached_subscription(&row.id, &row.url) {
+                Ok(Some((text, channel))) => {
+                    payloads.insert(
+                        row.id.clone(),
+                        SubscriptionPayload {
+                            text: Rc::new(text),
+                            channel,
+                            needs_save: false,
+                        },
+                    );
+                }
+                Ok(None) => {}
+                Err(err) => tracing::warn!(error = %err, "Failed restoring cached subscription"),
+            }
+        }
     }
-
-    let mut bodies = flm.load_all_fetched_bodies().unwrap_or_default();
-    bodies.retain(|id, _| valid_ids.contains(id.as_str()));
-
-    let mut channels = flm.load_synced_channels().unwrap_or_default();
-    channels.retain(|id, _| valid_ids.contains(id.as_str()));
-
-    if !bodies.is_empty() {
-        tracing::info!(
-            restored_lists = bodies.len(),
-            "Restored persisted BYOL filter list bodies from desktop FLM SQLite WAL"
-        );
-    }
-    (bodies, channels)
+    payloads
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -484,22 +505,60 @@ pub(super) fn clear_desktop_root_ca() {
     }
 }
 
-impl AppController {
-    pub(super) fn persist(&self) {
-        let subs = self.subscriptions.get_untracked();
-        let custom_subscriptions = subs
-            .iter()
-            .filter(|r| r.is_custom && !r.url.trim().is_empty())
-            .map(|r| CustomSubscription {
-                id: r.id.clone(),
-                name: r.name.clone(),
-                url: r.url.clone(),
-                enabled: r.enabled,
-            })
-            .collect();
+pub(super) fn configured_lists(rows: &[SubscriptionRow]) -> Vec<CustomSubscription> {
+    rows.iter()
+        .filter(|r| r.is_custom && !r.url.trim().is_empty())
+        .map(|r| CustomSubscription {
+            id: r.id.clone(),
+            name: r.name.clone(),
+            url: r.url.clone(),
+            enabled: r.enabled,
+        })
+        .collect()
+}
 
-        let user_rules = self.user_rules.get_untracked();
-        let snapshot = PersistedState {
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(super) fn recover_rule_preferences(
+    prefs: &mut PersistedState,
+    store: Option<&adshield_flm::FilterListManager>,
+) -> Option<i64> {
+    #[derive(Deserialize)]
+    struct Receipt {
+        rule_revision: Option<i64>,
+    }
+    let (revision, json) = match store?.pending_rule_preferences() {
+        Ok(value) => value?,
+        Err(err) => {
+            tracing::warn!(error = %err, "Failed reading pending preferences");
+            return None;
+        }
+    };
+    let saved = Storage::get_item(STORAGE_KEY)
+        .and_then(|raw| serde_json::from_str::<Receipt>(&raw).ok())
+        .and_then(|receipt| receipt.rule_revision);
+    if saved != Some(revision) {
+        match serde_json::from_str(&json) {
+            Ok(recovered) => *prefs = recovered,
+            Err(err) => {
+                tracing::warn!(error = %err, "Invalid pending preferences");
+                return None;
+            }
+        }
+    }
+    Some(revision)
+}
+
+impl AppController {
+    pub(super) fn persist(&self) -> bool {
+        self.save_preferences(
+            &self.subscriptions.get_untracked(),
+            self.user_rules.get_untracked(),
+        )
+    }
+
+    fn preferences_for(&self, rows: &[SubscriptionRow], user_rules: Vec<String>) -> PersistedState {
+        let custom_subscriptions = configured_lists(rows);
+        PersistedState {
             protection_enabled: self.protection_enabled.get_untracked(),
             privacy_consent_accepted: self.privacy_consent_accepted.get_untracked(),
             onboarding_dismissed: self.onboarding_dismissed.get_untracked(),
@@ -516,7 +575,7 @@ impl AppController {
             enabled_presets: Vec::new(),
             known_presets: Vec::new(),
             custom_subscriptions,
-            user_rules: user_rules.clone(),
+            user_rules,
             bypassed_apps: self.bypassed_apps.get_untracked(),
             show_status_notification: self.show_status_notification.get_untracked(),
             background_silent_mode: self.background_silent_mode.get_untracked(),
@@ -539,115 +598,134 @@ impl AppController {
             custom_sdns_stamp: self.custom_sdns_stamp.get_untracked(),
             filtered_apps: self.filtered_apps.get_untracked(),
             har_recording_enabled: self.har_recording_enabled.get_untracked(),
-        };
-
-        if let Ok(json) = serde_json::to_string(&snapshot) {
-            let _ = Storage::set_item(STORAGE_KEY, json);
         }
-
-        self.sync_desktop_flm_metadata(&subs, &user_rules);
-        self.prune_mobile_subscription_cache(&subs);
     }
 
-    /// Persists a freshly downloaded or locally imported subscription body into desktop FLM
-    /// SQLite WAL (updating `last_download_time` / BLAKE3 / `expires_secs`) or mobile file cache.
-    ///
-    /// Called strictly on download/import/undo — NEVER on unrelated UI settings toggles — so
-    /// desktop automatic refresh schedules (`last_download_time` + `expires_secs`) stay accurate.
-    pub(super) fn persist_subscription_body(
+    pub(super) fn save_preferences(
         &self,
-        row: &SubscriptionRow,
-        body: &str,
-        channel: Option<&str>,
-    ) {
+        rows: &[SubscriptionRow],
+        user_rules: Vec<String>,
+    ) -> bool {
+        let snapshot = self.preferences_for(rows, user_rules);
+        #[derive(Serialize)]
+        struct Save<'a> {
+            #[serde(flatten)]
+            state: &'a PersistedState,
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            #[serde(skip_serializing_if = "Option::is_none")]
+            rule_revision: Option<i64>,
+        }
+        let saved = serde_json::to_string(&Save {
+            state: &snapshot,
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            rule_revision: self.pending_rule_preferences.get(),
+        })
+        .map_err(|err| err.to_string())
+        .and_then(|json| Storage::set_item(STORAGE_KEY, json).map_err(|err| err.to_string()));
+        if let Err(err) = saved {
+            tracing::warn!(error = %err, "Failed saving app preferences");
+            self.show_status_toast(self.lang_untracked().notice_file_write_failed(&err));
+            return false;
+        }
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        if let Some(flm) = self.flm.as_ref() {
-            let kind = if row.url.starts_with("local://") {
-                adshield_flm::SourceKind::LocalFile
-            } else {
-                adshield_flm::SourceKind::Https
-            };
-            let _ = flm.store_subscription_body(
-                &row.id,
-                &row.name,
-                kind,
-                &row.url,
-                row.enabled,
-                body,
-                None,
-                None,
-                channel,
-                row.rule_count,
-            );
+        if let Some(value) = self.pending_rule_preferences.get()
+            && let Some(store) = &self.flm
+            && let Err(err) = store.acknowledge_rule_preferences(value)
+        {
+            tracing::warn!(error = %err, "Failed acknowledging saved preferences");
+            return true;
+        }
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        self.pending_rule_preferences.set(None);
+        true
+    }
+
+    /// Stores the proposed source revision before any runtime observes it.
+    pub(super) fn persist_rule_sources(
+        &self,
+        _rows: &[SubscriptionRow],
+        _rules: &[String],
+        _payloads: &mut BTreeMap<String, SubscriptionPayload>,
+    ) -> Result<(), String> {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            let flm = self.flm.as_ref().ok_or("rule database unavailable")?;
+            let lists: Vec<_> = _rows
+                .iter()
+                .filter(|r| r.is_custom && !r.url.trim().is_empty())
+                .map(|row| {
+                    let update = _payloads
+                        .get(&row.id)
+                        .filter(|p| p.needs_save)
+                        .map(|payload| adshield_flm::SubscriptionBody {
+                            text: &payload.text,
+                            channel: payload.channel.as_deref(),
+                            rule_count: row.rule_count,
+                        });
+                    adshield_flm::SubscriptionSource {
+                        id: &row.id,
+                        name: &row.name,
+                        kind: if row.is_local_import() {
+                            adshield_flm::SourceKind::LocalFile
+                        } else {
+                            adshield_flm::SourceKind::Https
+                        },
+                        url: &row.url,
+                        enabled: row.enabled,
+                        update,
+                    }
+                })
+                .collect();
+            let projection = serde_json::to_string(&self.preferences_for(_rows, _rules.to_vec()))
+                .map_err(|err| err.to_string())?;
+            let revision = flm
+                .replace_rule_sources(&lists, _rules, &projection)
+                .map_err(|err| err.to_string())?;
+            self.pending_rule_preferences.set(Some(revision));
+            for payload in _payloads.values_mut() {
+                payload.needs_save = false;
+            }
         }
         #[cfg(any(target_os = "android", target_os = "ios"))]
-        {
-            let _ = channel;
-            if let Some(dir) = mobile_subscription_cache_dir() {
-                save_subscription_body_to_dir(&dir, &row.id, body);
+        if !crate::uses_ephemeral_storage() {
+            let dir = mobile_subscription_cache_dir().ok_or("subscription storage unavailable")?;
+            for (id, payload) in _payloads.iter_mut().filter(|(_, p)| p.needs_save) {
+                save_subscription_body_to_dir(&dir, id, &payload.text)
+                    .map_err(|err| err.to_string())?;
+                payload.needs_save = false;
             }
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (row, body, channel);
-        }
+        Ok(())
     }
-
-    /// Synchronizes only subscription metadata (`enabled`, `name`, removals) and `user_rules` to
-    /// desktop FLM without touching `raw_body` or resetting `last_download_time`.
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    fn sync_desktop_flm_metadata(&self, subs: &[SubscriptionRow], user_rules: &[String]) {
-        let Some(flm) = self.flm.as_ref() else {
-            return;
-        };
-
-        let active_ids: HashSet<&str> = subs.iter().map(|r| r.id.as_str()).collect();
-        if let Ok(existing) = flm.list_subscriptions() {
-            for item in existing {
-                if !active_ids.contains(item.id.as_str()) {
-                    let _ = flm.remove_subscription(&item.id);
-                }
-            }
-        }
-
-        for row in subs {
-            if !row.is_custom || row.url.trim().is_empty() {
-                continue;
-            }
-            let kind = if row.url.starts_with("local://") {
-                adshield_flm::SourceKind::LocalFile
-            } else {
-                adshield_flm::SourceKind::Https
-            };
-            let _ = flm.upsert_subscription(&row.id, &row.name, kind, &row.url, row.enabled);
-        }
-        let _ = flm.replace_user_rules(user_rules);
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    fn sync_desktop_flm_metadata(&self, _subs: &[SubscriptionRow], _user_rules: &[String]) {}
-
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    fn prune_mobile_subscription_cache(&self, subs: &[SubscriptionRow]) {
-        if let Some(dir) = mobile_subscription_cache_dir() {
-            let active_ids: HashSet<&str> = subs.iter().map(|r| r.id.as_str()).collect();
-            prune_subscription_dir(&dir, &active_ids);
-        }
-    }
-
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    fn prune_mobile_subscription_cache(&self, _subs: &[SubscriptionRow]) {}
 
     /// Clears persisted desktop FLM SQLite rows and mobile subscription cache files.
-    pub(super) fn clear_desktop_flm(&self) {
+    pub(super) fn clear_stored_rules(&self) -> Result<(), String> {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        if let Some(flm) = self.flm.as_ref() {
-            let _ = flm.clear_all_data();
+        {
+            let defaults = PersistedState {
+                upstream_id: default_upstream_id_for_locale().to_owned(),
+                ..Default::default()
+            };
+            let projection = serde_json::to_string(&defaults).map_err(|err| err.to_string())?;
+            let revision = self
+                .flm
+                .as_ref()
+                .ok_or("rule database unavailable")?
+                .reset_rule_sources(&projection)
+                .map_err(|err| err.to_string())?;
+            self.pending_rule_preferences.set(Some(revision));
         }
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        if let Some(dir) = mobile_subscription_cache_dir() {
-            clear_subscription_dir(&dir);
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        {
+            // Commit empty membership before the mobile cache is removed.
+            let defaults = PersistedState {
+                upstream_id: default_upstream_id_for_locale().to_owned(),
+                ..Default::default()
+            };
+            let json = serde_json::to_string(&defaults).map_err(|err| err.to_string())?;
+            Storage::set_item(STORAGE_KEY, json).map_err(|err| err.to_string())?;
         }
+        Ok(())
     }
 
     /// Compiles and atomically stages `rules.stage.bin` from the desktop SQLite WAL store.
@@ -722,14 +800,15 @@ mod tests {
             url: "https://filters.example.invalid/keep.txt".to_owned(),
             enabled: true,
         }];
-        let (bodies, channels) = restore_desktop_flm_payloads(Some(&flm), &persisted_subs);
+        let bodies = restore_desktop_flm_payloads(Some(&flm), &persisted_subs);
         assert_eq!(bodies.len(), 1);
         assert!(bodies.contains_key("keep-sub"));
         assert!(!bodies.contains_key("removed-sub"));
-        assert_eq!(
-            channels.get("keep-sub").map(String::as_str),
-            Some("jsDelivr")
-        );
+        assert_eq!(bodies["keep-sub"].channel.as_deref(), Some("jsDelivr"));
+
+        let mut replacement = persisted_subs.clone();
+        replacement[0].url = "https://other.invalid/replaced".into();
+        assert!(restore_desktop_flm_payloads(Some(&flm), &replacement).is_empty());
 
         // Metadata-only upsert MUST preserve stored body & last_download_time for auto-refresh!
         let before = flm
@@ -765,8 +844,8 @@ mod tests {
             std::env::temp_dir().join(format!("adshield-sub-cache-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
-        save_subscription_body_to_dir(&dir, "sub-alpha", "||alpha.example.invalid^\n");
-        save_subscription_body_to_dir(&dir, "sub-beta", "||beta.example.invalid^\n");
+        save_subscription_body_to_dir(&dir, "sub-alpha", "||alpha.example.invalid^\n").unwrap();
+        save_subscription_body_to_dir(&dir, "sub-beta", "||beta.example.invalid^\n").unwrap();
         // Path traversal characters are sanitized out safely.
         assert_eq!(
             safe_subscription_cache_stem("../evil/sub"),
@@ -785,7 +864,26 @@ mod tests {
         assert!(dir.join("sub-alpha.txt").exists());
         assert!(!dir.join("sub-beta.txt").exists());
 
-        clear_subscription_dir(&dir);
+        std::fs::create_dir(dir.join("fail.txt")).unwrap();
+        let mut updates = BTreeMap::from([
+            (
+                "fail".into(),
+                SubscriptionPayload::updated("lost".into(), None),
+            ),
+            (
+                "keep".into(),
+                SubscriptionPayload::updated("retained".into(), None),
+            ),
+        ]);
+        assert_eq!(store_downloaded_bodies(&dir, &mut updates), 1);
+        assert_eq!(updates.len(), 1);
+        assert!(!updates["keep"].needs_save);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("keep.txt")).unwrap(),
+            "retained"
+        );
+        std::fs::remove_dir(dir.join("fail.txt")).unwrap();
+        clear_subscription_dir(&dir).unwrap();
         assert!(!dir.join("sub-alpha.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

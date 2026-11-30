@@ -50,6 +50,25 @@ impl SourceKind {
     }
 }
 
+/// Current metadata for one configured list. Supply a body only after a download or import.
+#[derive(Debug)]
+pub struct SubscriptionSource<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub kind: SourceKind,
+    pub url: &'a str,
+    pub enabled: bool,
+    pub update: Option<SubscriptionBody<'a>>,
+}
+
+/// Cached contents and download metadata belonging to the same subscription revision.
+#[derive(Debug)]
+pub struct SubscriptionBody<'a> {
+    pub text: &'a str,
+    pub channel: Option<&'a str>,
+    pub rule_count: usize,
+}
+
 /// Persisted metadata for a single user-managed filter list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredFilterList {
@@ -167,30 +186,7 @@ impl FilterListManager {
         url: &str,
         enabled: bool,
     ) -> Result<(), FlmError> {
-        let conn = self.lock_conn();
-        let now = unix_now_secs();
-        conn.execute(
-            r#"
-            INSERT INTO filter_lists (
-                id, name, source_kind, url, enabled, last_update_time
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-            ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                source_kind = excluded.source_kind,
-                url = excluded.url,
-                enabled = excluded.enabled,
-                last_update_time = excluded.last_update_time
-            "#,
-            params![
-                id,
-                name,
-                source_kind.as_db_str(),
-                url,
-                i64::from(enabled),
-                now as i64
-            ],
-        )?;
-        Ok(())
+        write_subscription_metadata(&self.lock_conn(), id, name, source_kind, url, enabled)
     }
 
     /// Stores a downloaded or locally imported rule payload, extracting header directives and
@@ -213,59 +209,20 @@ impl FilterListManager {
         synced_channel: Option<&str>,
         rule_count: usize,
     ) -> Result<FilterListDirectives, FlmError> {
-        let directives = parse_list_directives(raw_body);
-        let digest = blake3::hash(raw_body.as_bytes()).to_hex().to_string();
-        let now = unix_now_secs();
-
-        let conn = self.lock_conn();
-        conn.execute(
-            r#"
-            INSERT INTO filter_lists (
-                id, name, source_kind, url, enabled, etag, last_modified,
-                expires_secs, checksum, body_blake3, diff_path, rule_count,
-                synced_channel, last_download_time, last_update_time, raw_body
-            ) VALUES (
-                ?1, ?2, ?3, ?4, ?5, ?6, ?7,
-                ?8, ?9, ?10, ?11, ?12,
-                ?13, ?14, ?15, ?16
-            )
-            ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                source_kind = excluded.source_kind,
-                url = excluded.url,
-                enabled = excluded.enabled,
-                etag = excluded.etag,
-                last_modified = excluded.last_modified,
-                expires_secs = excluded.expires_secs,
-                checksum = excluded.checksum,
-                body_blake3 = excluded.body_blake3,
-                diff_path = excluded.diff_path,
-                rule_count = excluded.rule_count,
-                synced_channel = excluded.synced_channel,
-                last_download_time = excluded.last_download_time,
-                last_update_time = excluded.last_update_time,
-                raw_body = excluded.raw_body
-            "#,
-            params![
-                id,
-                name,
-                source_kind.as_db_str(),
-                url,
-                i64::from(enabled),
-                etag,
-                last_modified,
-                directives.expires_secs.map(|v| v as i64),
-                directives.checksum.as_deref(),
-                digest,
-                directives.diff_path.as_deref(),
-                rule_count as i64,
-                synced_channel,
-                now as i64,
-                now as i64,
-                raw_body,
-            ],
-        )?;
-        Ok(directives)
+        let source = SubscriptionSource {
+            id,
+            name,
+            kind: source_kind,
+            url,
+            enabled,
+            update: None,
+        };
+        let body = SubscriptionBody {
+            text: raw_body,
+            channel: synced_channel,
+            rule_count,
+        };
+        write_subscription_body(&self.lock_conn(), &source, &body, etag, last_modified)
     }
 
     /// Applies an RCS differential patch onto an already stored subscription body.
@@ -403,6 +360,22 @@ impl FilterListManager {
         Ok(out)
     }
 
+    /// Restores a cached body and its mirror label only for the configured source URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error if the lookup fails.
+    pub fn cached_subscription(
+        &self,
+        id: &str,
+        url: &str,
+    ) -> Result<Option<(String, Option<String>)>, FlmError> {
+        Ok(self.lock_conn().query_row(
+            "SELECT raw_body, NULLIF(synced_channel, '') FROM filter_lists WHERE id = ?1 AND url = ?2 AND length(raw_body) > 0",
+            params![id, url], |row| Ok((row.get(0)?, row.get(1)?))
+        ).optional()?)
+    }
+
     /// Loads all persisted non-empty rule bodies (`id -> raw_body`) so the desktop UI never loses
     /// fetched HTTPS lists or imported local files across app restarts.
     ///
@@ -454,15 +427,77 @@ impl FilterListManager {
     pub fn replace_user_rules(&self, rules: &[String]) -> Result<(), FlmError> {
         let mut conn = self.lock_conn();
         let tx = conn.transaction()?;
-        tx.execute("DELETE FROM user_rules", [])?;
-        let now = unix_now_secs() as i64;
-        for (idx, rule) in rules.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO user_rules (ordinal, rule_text, enabled, created_at) VALUES (?1, ?2, 1, ?3)",
-                params![idx as i64, rule, now],
-            )?;
-        }
+        write_user_rules(&tx, rules)?;
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Commits the current list membership, downloaded bodies and user rules as one revision.
+    /// A metadata-only edit retains the cached body and refresh time for the same URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error and rolls back all edits if any write fails.
+    pub fn replace_rule_sources(
+        &self,
+        lists: &[SubscriptionSource<'_>],
+        user_rules: &[String],
+        pending_preferences: &str,
+    ) -> Result<i64, FlmError> {
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction()?;
+        let urls: BTreeMap<_, _> = lists.iter().map(|list| (list.id, list.url)).collect();
+        {
+            let mut existing = tx.prepare("SELECT id, url FROM filter_lists")?;
+            let rows = existing.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut obsolete = Vec::new();
+            for row in rows {
+                let (id, url) = row?;
+                if urls.get(id.as_str()).copied() != Some(url.as_str()) {
+                    obsolete.push(id);
+                }
+            }
+            for id in obsolete {
+                tx.execute("DELETE FROM filter_lists WHERE id = ?1", [id])?;
+            }
+        }
+        for list in lists {
+            if let Some(body) = &list.update {
+                write_subscription_body(&tx, list, body, None, None)?;
+            } else {
+                write_subscription_metadata(
+                    &tx,
+                    list.id,
+                    list.name,
+                    list.kind,
+                    list.url,
+                    list.enabled,
+                )?;
+            }
+        }
+        write_user_rules(&tx, user_rules)?;
+        let revision = record_pending_preferences(&tx, pending_preferences)?;
+        tx.commit()?;
+        Ok(revision)
+    }
+
+    /// Returns the app preference projection still awaiting acknowledgment by its host store.
+    pub fn pending_rule_preferences(&self) -> Result<Option<(i64, String)>, FlmError> {
+        Ok(self.lock_conn().query_row(
+            "SELECT CAST(revision.value AS INTEGER), pending.value FROM flm_meta AS revision, flm_meta AS pending
+             WHERE revision.key = 'app_rule_revision' AND pending.key = 'pending_rule_preferences'",
+            [], |row| Ok((row.get(0)?, row.get(1)?))).optional()?)
+    }
+
+    /// Acknowledges only the revision actually saved by the caller.
+    pub fn acknowledge_rule_preferences(&self, revision: i64) -> Result<(), FlmError> {
+        self.lock_conn().execute(
+            "DELETE FROM flm_meta WHERE key = 'pending_rule_preferences' AND
+             (SELECT CAST(value AS INTEGER) FROM flm_meta WHERE key = 'app_rule_revision') = ?1",
+            [revision],
+        )?;
         Ok(())
     }
 
@@ -701,14 +736,30 @@ impl FilterListManager {
     ///
     /// Returns [`FlmError::Sqlite`] if clearing fails.
     pub fn clear_all_data(&self) -> Result<(), FlmError> {
+        self.clear_data(None).map(|_| ())
+    }
+
+    /// Wipes the rule database and records the app reset in the same transaction.
+    pub fn reset_rule_sources(&self, pending_preferences: &str) -> Result<i64, FlmError> {
+        self.clear_data(Some(pending_preferences))
+    }
+
+    fn clear_data(&self, pending_preferences: Option<&str>) -> Result<i64, FlmError> {
         let mut conn = self.lock_conn();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM filter_lists", [])?;
         tx.execute("DELETE FROM user_rules", [])?;
         tx.execute("DELETE FROM userscripts", [])?;
         tx.execute("DELETE FROM snapshot_meta", [])?;
+        tx.execute(
+            "DELETE FROM flm_meta WHERE key = 'pending_rule_preferences'",
+            [],
+        )?;
+        let revision = pending_preferences
+            .map(|value| record_pending_preferences(&tx, value))
+            .transpose()?;
         tx.commit()?;
-        Ok(())
+        Ok(revision.unwrap_or_default())
     }
 
     fn lock_conn(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -717,6 +768,129 @@ impl FilterListManager {
             Err(poisoned) => poisoned.into_inner(),
         }
     }
+}
+
+fn write_subscription_metadata(
+    conn: &Connection,
+    id: &str,
+    name: &str,
+    source_kind: SourceKind,
+    url: &str,
+    enabled: bool,
+) -> Result<(), FlmError> {
+    let now = unix_now_secs();
+    conn.execute(
+        r#"
+        INSERT INTO filter_lists (
+            id, name, source_kind, url, enabled, last_update_time
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            source_kind = excluded.source_kind,
+            url = excluded.url,
+            enabled = excluded.enabled,
+            last_update_time = excluded.last_update_time
+        "#,
+        params![
+            id,
+            name,
+            source_kind.as_db_str(),
+            url,
+            i64::from(enabled),
+            now as i64
+        ],
+    )?;
+    Ok(())
+}
+
+fn write_subscription_body(
+    conn: &Connection,
+    list: &SubscriptionSource<'_>,
+    body: &SubscriptionBody<'_>,
+    etag: Option<&str>,
+    last_modified: Option<&str>,
+) -> Result<FilterListDirectives, FlmError> {
+    let directives = parse_list_directives(body.text);
+    let digest = blake3::hash(body.text.as_bytes()).to_hex().to_string();
+    let now = unix_now_secs();
+
+    conn.execute(
+        r#"
+        INSERT INTO filter_lists (
+            id, name, source_kind, url, enabled, etag, last_modified,
+            expires_secs, checksum, body_blake3, diff_path, rule_count,
+            synced_channel, last_download_time, last_update_time, raw_body
+        ) VALUES (
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+            ?8, ?9, ?10, ?11, ?12,
+            ?13, ?14, ?15, ?16
+        )
+        ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            source_kind = excluded.source_kind,
+            url = excluded.url,
+            enabled = excluded.enabled,
+            etag = excluded.etag,
+            last_modified = excluded.last_modified,
+            expires_secs = excluded.expires_secs,
+            checksum = excluded.checksum,
+            body_blake3 = excluded.body_blake3,
+            diff_path = excluded.diff_path,
+            rule_count = excluded.rule_count,
+            synced_channel = excluded.synced_channel,
+            last_download_time = excluded.last_download_time,
+            last_update_time = excluded.last_update_time,
+            raw_body = excluded.raw_body
+        "#,
+        params![
+            list.id,
+            list.name,
+            list.kind.as_db_str(),
+            list.url,
+            i64::from(list.enabled),
+            etag,
+            last_modified,
+            directives.expires_secs.map(|v| v as i64),
+            directives.checksum.as_deref(),
+            digest,
+            directives.diff_path.as_deref(),
+            body.rule_count as i64,
+            body.channel,
+            now as i64,
+            now as i64,
+            body.text,
+        ],
+    )?;
+    Ok(directives)
+}
+
+fn record_pending_preferences(conn: &Connection, value: &str) -> Result<i64, FlmError> {
+    conn.execute(
+        "INSERT OR REPLACE INTO flm_meta (key, value) VALUES ('pending_rule_preferences', ?1)",
+        [value],
+    )?;
+    conn.execute(
+        "INSERT INTO flm_meta (key, value) VALUES ('app_rule_revision', 1)
+        ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
+        [],
+    )?;
+    Ok(conn.query_row(
+        "SELECT CAST(value AS INTEGER) FROM flm_meta WHERE key = 'app_rule_revision'",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+fn write_user_rules(conn: &Connection, rules: &[String]) -> Result<(), FlmError> {
+    conn.execute("DELETE FROM user_rules", [])?;
+    let now = unix_now_secs() as i64;
+    for (idx, rule) in rules.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO user_rules (ordinal, rule_text, enabled, created_at) VALUES (?1, ?2, 1, ?3)",
+            params![idx as i64, rule, now],
+        )?;
+    }
+    Ok(())
 }
 
 /// Resolves the platform-native default path for AdShield's persistent desktop SQLite database.
@@ -834,6 +1008,50 @@ fn unix_now_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_rule_revision_preserves_sources_and_cached_body() {
+        let flm = FilterListManager::open_in_memory().unwrap();
+        let source = SubscriptionSource {
+            id: "a",
+            name: "A",
+            kind: SourceKind::Https,
+            url: "https://a.test/list",
+            enabled: true,
+            update: Some(SubscriptionBody {
+                text: "||original.test^",
+                channel: None,
+                rule_count: 1,
+            }),
+        };
+        flm.replace_rule_sources(&[source], &["original".into()], "first")
+            .unwrap();
+        flm.lock_conn().execute_batch("CREATE TEMP TRIGGER stop_rules BEFORE INSERT ON user_rules BEGIN SELECT RAISE(ABORT, 'fixture'); END;").unwrap();
+        assert!(
+            flm.replace_rule_sources(&[], &["replacement".into()], "second")
+                .is_err()
+        );
+        flm.acknowledge_rule_preferences(2).unwrap();
+        assert_eq!(
+            flm.pending_rule_preferences().unwrap(),
+            Some((1, "first".into()))
+        );
+        flm.acknowledge_rule_preferences(1).unwrap();
+        assert!(flm.pending_rule_preferences().unwrap().is_none());
+        assert_eq!(flm.list_user_rules().unwrap(), ["original"]);
+        assert_eq!(
+            flm.cached_subscription("a", "https://a.test/list")
+                .unwrap()
+                .unwrap()
+                .0,
+            "||original.test^"
+        );
+        assert!(
+            flm.cached_subscription("a", "https://b.test/list")
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn flm_boots_pure_byol_persists_lists_applies_diff_and_compiles_snapshot() {
