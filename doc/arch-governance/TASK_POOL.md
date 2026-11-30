@@ -1,5 +1,19 @@
 # AdShield Architecture Refactoring Task Pool
 
+## Current cycle
+
+| Work item | Evidence and acceptance condition | State |
+|---|---|---|
+| Desktop rule publication | FLM was staged before new bodies, enables and user rules reached SQLite. The NetExt path was lost before XPC. Verify the descriptor actually installed for an edit and for a reset. | Open |
+| Local DNS lifecycle | Three backends share a pending start; stopping or abandoning the request must release its reservation and keep stale callbacks from installing a listener. | Open |
+| DNS cache FIFO | Insert and prune rebuild the eviction queue independently; test expired entries and repeated reinsertion through the public cache. | Open |
+| DNS response synthesis | Blocking and rewrite build headers, records and negative SOA separately. Verify byte-level equivalence and keep both public functions. | Open |
+| Verdict projection | URL, domain, proxy and rule-override paths reconstruct matched rule text and list IDs. Verify exception/no-match attribution and inspection telemetry. | Open |
+| Subscription deep links | ABP and native routes repeat decoding, consent, list naming and error presentation. Verify per-scheme precedence and missing inputs. | Open |
+| Architecture checks | Rust tests mirror Cargo membership/dependencies and hand-parse manifests. Verify true inheritance, target isolation and actual product graphs. | Open |
+
+The earlier waves below remain as the decision history.
+
 > **Execution Rule**: Every batch must form a **closed loop** (implement canonical replacement -> migrate 100% of callers -> delete legacy code -> verify tests/clippy/wasm/E2E). No batch may leave parallel paths or unowned helper files behind.
 
 ---

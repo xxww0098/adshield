@@ -1,5 +1,13 @@
 # AdShield Architecture Refactoring Progress & Baseline Metrics
 
+## Current governance cycle
+
+Branch `architecture/governance` starts with `a7d2429`, a local snapshot of the 110 modified tracked files and 13 new files above release `c579f68`. The snapshot is the comparison point for governance commits. The original checkout and its index remain available to its owner.
+
+The baseline has 249 tracked files, 131 Rust source files and 11 workspace packages. `cargo fmt --all -- --check` and `cargo test --locked --workspace --all-features` passed (195 tests). The dependency map uses Cargo metadata across targets. Symbol traces were checked against source, including the partially indexed Android native test macro. Historical figures below apply to their original waves.
+
+### Earlier waves
+
 > **Branch**: `refactor/arch-de-entropy`  
 > **Working Directory**: `/Users/xxww/Code/REPO/adshield-arch-refactor`  
 > **Last Updated**: Wave 5 Finalized (Waves 1–5 Completed & Verified)
