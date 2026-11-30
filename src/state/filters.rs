@@ -1322,35 +1322,20 @@ impl AppController {
         if normalize_domain(&prev.domain).as_deref() != Some(normalized_domain) {
             return;
         }
-        let (outcome, matched_rule, list_id) = if self.protection_enabled.get_untracked() {
-            match self
-                .resolver
+        let decision = if self.protection_enabled.get_untracked() {
+            self.resolver
                 .engine()
                 .evaluate(normalized_domain, prev.record_type)
-            {
-                Decision::Blocked { matched_rule } => (
-                    QueryOutcome::Blocked,
-                    Some(matched_rule.raw),
-                    Some(matched_rule.list_id),
-                ),
-                Decision::Allowed { matched_rule } => (
-                    QueryOutcome::Allowed,
-                    matched_rule.as_ref().map(|r| r.raw.clone()),
-                    matched_rule.map(|r| r.list_id),
-                ),
-            }
         } else {
-            (QueryOutcome::Allowed, None, None)
+            Decision::Allowed { matched_rule: None }
         };
-
-        self.last_inspection.set(Some(DomainInspection {
-            domain: prev.domain,
-            record_type: prev.record_type,
-            outcome,
-            matched_rule,
-            list_id,
-            latency_us: prev.latency_us,
-        }));
+        self.last_inspection
+            .set(Some(DomainInspection::from_decision(
+                prev.domain,
+                prev.record_type,
+                decision,
+                prev.latency_us,
+            )));
     }
 
     /// Deletes a single user custom rule by exact text and offers Undo.

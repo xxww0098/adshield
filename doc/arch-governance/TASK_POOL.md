@@ -11,7 +11,7 @@
 | Local DNS lifecycle | Three backends share a pending start; stopping or abandoning the request must release its reservation and keep stale callbacks from installing a listener. | Verified |
 | DNS cache FIFO | Insert and prune rebuild the eviction queue independently; test expired entries and repeated reinsertion through the public cache. | Verified |
 | DNS response synthesis | Blocking and rewrite build headers, records and negative SOA separately. Both public functions use one encoder. Golden bytes and equivalent policies across QTYPE, RCODE and TTL pass. | Verified |
-| Verdict projection | URL, domain, proxy and rule-override paths reconstruct matched rule text and list IDs. Verify exception/no-match attribution and inspection telemetry. | Open |
+| Verdict projection | URL, domain, proxy and rule-override paths reconstruct matched rule text and list IDs. One DNS projection now serves all four callers. Exception, unmatched, paused and silent inspection behavior is covered. | Verified |
 | Subscription deep links | ABP and native routes repeat decoding, consent, list naming and error presentation. Verified per-scheme precedence, consent and missing inputs. | Verified |
 | Architecture checks | Rust tests mirror Cargo membership/dependencies and hand-parse manifests. Cargo metadata enumerates all members. Typed manifests check inheritance and seven resolved product graphs check native-only dependencies and features. | Verified |
 

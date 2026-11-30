@@ -211,6 +211,27 @@ pub struct DomainInspection {
     pub latency_us: u64,
 }
 
+impl DomainInspection {
+    /// Projects a filter decision into the inspection format without recording a query.
+    #[must_use]
+    pub fn from_decision(
+        domain: String,
+        record_type: DnsRecordType,
+        decision: Decision,
+        latency_us: u64,
+    ) -> Self {
+        let (outcome, matched_rule, list_id) = decision_parts(decision);
+        Self {
+            domain,
+            record_type,
+            outcome,
+            matched_rule,
+            list_id,
+            latency_us,
+        }
+    }
+}
+
 /// Result of evaluating a system-proxy HTTP/HTTPS/SOCKS target against the live [`FilterEngine`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProxyVerdict {
@@ -637,49 +658,34 @@ impl DnsResolver {
         let cfg = self.config();
         let engine = self.engine();
 
-        let (outcome, matched_rule, list_id) = if cfg.protection_enabled {
-            match engine.evaluate(&normalized, record_type) {
-                Decision::Blocked { matched_rule } => (
-                    QueryOutcome::Blocked,
-                    Some(matched_rule.raw),
-                    Some(matched_rule.list_id),
-                ),
-                Decision::Allowed { matched_rule } => (
-                    QueryOutcome::Allowed,
-                    matched_rule.as_ref().map(|r| r.raw.clone()),
-                    matched_rule.map(|r| r.list_id),
-                ),
-            }
+        let decision = if cfg.protection_enabled {
+            engine.evaluate(&normalized, record_type)
         } else {
-            (QueryOutcome::Allowed, None, None)
+            Decision::Allowed { matched_rule: None }
         };
-
-        let latency_us = started.elapsed_us();
+        let inspection = DomainInspection::from_decision(
+            normalized,
+            record_type,
+            decision,
+            started.elapsed_us(),
+        );
         self.record_query(
             cfg.query_logging_enabled,
-            normalized.clone(),
+            inspection.domain.clone(),
             record_type,
-            outcome,
-            matched_rule.clone(),
-            list_id.clone(),
+            inspection.outcome,
+            inspection.matched_rule.clone(),
+            inspection.list_id.clone(),
             None,
-            latency_us,
+            inspection.latency_us,
             false,
-            if outcome.is_blocked() {
+            if inspection.outcome.is_blocked() {
                 "Local Shield".to_owned()
             } else {
                 cfg.upstream_label
             },
         );
-
-        Ok(DomainInspection {
-            domain: normalized,
-            record_type,
-            outcome,
-            matched_rule,
-            list_id,
-            latency_us,
-        })
+        Ok(inspection)
     }
 
     /// Evaluates an HTTP / HTTPS `CONNECT` / SOCKS5 proxy connection target against the live
@@ -726,18 +732,7 @@ impl DnsResolver {
         } else if let Some(url) = full_url
             && let Some(url_decision) = engine.try_evaluate_url(url)
         {
-            match url_decision {
-                Decision::Blocked { matched_rule } => (
-                    QueryOutcome::Blocked,
-                    Some(matched_rule.raw),
-                    Some(matched_rule.list_id),
-                ),
-                Decision::Allowed { matched_rule } => (
-                    QueryOutcome::Allowed,
-                    matched_rule.as_ref().map(|r| r.raw.clone()),
-                    matched_rule.map(|r| r.list_id),
-                ),
-            }
+            decision_parts(url_decision)
         } else if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
             // Check compiled `$network` IP/CIDR rules first (Phase 2 fix for public IP literals),
             // then fall back to exact/domain IP rules (e.g. `||1.2.3.4^`) in FilterEngine.
@@ -760,15 +755,15 @@ impl DnsResolver {
             {
                 (QueryOutcome::Allowed, Some(raw), Some(list_id))
             } else {
-                evaluate_engine_domain(&engine, &display_domain, record_type)
+                decision_parts(engine.evaluate(&display_domain, record_type))
             }
 
             #[cfg(not(feature = "full-http"))]
             {
-                evaluate_engine_domain(&engine, &display_domain, record_type)
+                decision_parts(engine.evaluate(&display_domain, record_type))
             }
         } else {
-            evaluate_engine_domain(&engine, &display_domain, record_type)
+            decision_parts(engine.evaluate(&display_domain, record_type))
         };
 
         let latency_us = started.elapsed_us();
@@ -1441,23 +1436,13 @@ impl DnsResolver {
     }
 }
 
-fn evaluate_engine_domain(
-    engine: &FilterEngine,
-    display_domain: &str,
-    record_type: DnsRecordType,
-) -> (QueryOutcome, Option<String>, Option<String>) {
-    match engine.evaluate(display_domain, record_type) {
-        Decision::Blocked { matched_rule } => (
-            QueryOutcome::Blocked,
-            Some(matched_rule.raw),
-            Some(matched_rule.list_id),
-        ),
-        Decision::Allowed { matched_rule } => (
-            QueryOutcome::Allowed,
-            matched_rule.as_ref().map(|r| r.raw.clone()),
-            matched_rule.map(|r| r.list_id),
-        ),
-    }
+fn decision_parts(decision: Decision) -> (QueryOutcome, Option<String>, Option<String>) {
+    let (outcome, matched) = match decision {
+        Decision::Blocked { matched_rule } => (QueryOutcome::Blocked, Some(matched_rule)),
+        Decision::Allowed { matched_rule } => (QueryOutcome::Allowed, matched_rule),
+    };
+    let (raw, list_id) = matched.map(|rule| (rule.raw, rule.list_id)).unzip();
+    (outcome, raw, list_id)
 }
 
 fn select_block_mode(cfg: &ResolverConfig, matched_rule_raw: &str) -> BlockMode {

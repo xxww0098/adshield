@@ -86,6 +86,43 @@ impl UpstreamTransport for MockUpstream {
 }
 
 #[test]
+fn inspection_retains_exception_provenance_and_unmatched_allows() {
+    let mut builder = adshield_filter::FilterEngineBuilder::new();
+    builder.add_subscription_list(
+        "test-list",
+        "||tracker.test^
+@@||allow.tracker.test^",
+    );
+    let engine = builder.build().unwrap();
+    for (domain, expected, raw) in [
+        (
+            "tracker.test",
+            QueryOutcome::Blocked,
+            Some("||tracker.test^"),
+        ),
+        (
+            "allow.tracker.test",
+            QueryOutcome::Allowed,
+            Some("@@||allow.tracker.test^"),
+        ),
+        ("other.test", QueryOutcome::Allowed, None),
+    ] {
+        let qtype = DnsRecordType::Aaaa;
+        let inspection = DomainInspection::from_decision(
+            domain.into(),
+            qtype,
+            engine.evaluate(domain, qtype),
+            17,
+        );
+        assert_eq!(inspection.outcome, expected);
+        assert_eq!(inspection.matched_rule.as_deref(), raw);
+        assert_eq!(inspection.list_id.as_deref(), raw.map(|_| "test-list"));
+        assert_eq!(inspection.latency_us, 17);
+        assert_eq!(inspection.record_type, qtype);
+    }
+}
+
+#[test]
 fn synthetic_answers_preserve_wire_contract_for_both_policies() {
     let mut query = build_query_packet(0x1234, "x.test", DnsRecordType::A).unwrap();
     query[2] = 0; // RD clear

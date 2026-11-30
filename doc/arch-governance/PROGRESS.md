@@ -24,6 +24,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - macOS snapshot handoff. A real staged-file test rotates the stage during delivery and verifies which generation the recipient opens. A stale descriptor and a rejected delivery preserve the prior counters. Independent review found that cold startup must avoid rewriting source membership. Signed sandbox reachability and extension activation still require a packaged host.
 
+- Verdict projection. The DNS crate maps a filter decision to its log outcome and rule attribution in one place. Domain and proxy queries still record once. Offline URL inspection and quiet reinspection keep their prior telemetry behavior. Independent review verified pause handling, explicit exceptions and unmatched allows.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  

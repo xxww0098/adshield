@@ -482,36 +482,23 @@ impl AppController {
                 } else {
                     Decision::Allowed { matched_rule: None }
                 };
-                let (outcome, matched_rule, list_id) = match decision {
-                    Decision::Blocked { matched_rule } => (
-                        QueryOutcome::Blocked,
-                        Some(matched_rule.raw),
-                        Some(matched_rule.list_id),
-                    ),
-                    Decision::Allowed { matched_rule } => (
-                        QueryOutcome::Allowed,
-                        matched_rule.as_ref().map(|r| r.raw.clone()),
-                        matched_rule.map(|r| r.list_id),
-                    ),
-                };
                 #[cfg(not(target_arch = "wasm32"))]
                 let latency_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
                 #[cfg(target_arch = "wasm32")]
                 let latency_us = 0;
 
-                if outcome.is_blocked() {
-                    haptic(Haptic::Notification(HapticNotification::Warning));
-                } else {
-                    haptic(Haptic::Notification(HapticNotification::Success));
-                }
-                self.last_inspection.set(Some(DomainInspection {
-                    domain: trimmed.to_owned(),
-                    record_type: DnsRecordType::A,
-                    outcome,
-                    matched_rule,
-                    list_id,
+                let result = DomainInspection::from_decision(
+                    trimmed.to_owned(),
+                    DnsRecordType::A,
+                    decision,
                     latency_us,
+                );
+                haptic(Haptic::Notification(if result.outcome.is_blocked() {
+                    HapticNotification::Warning
+                } else {
+                    HapticNotification::Success
                 }));
+                self.last_inspection.set(Some(result));
                 self.domain_input_error.set(None);
                 return;
             }
