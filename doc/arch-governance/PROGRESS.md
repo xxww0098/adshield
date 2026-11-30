@@ -10,6 +10,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - Cache eviction. Two deterministic tests failed on the original implementations and pass after the fix. Independent review checked explicit expiry, optimistic stale reads, replacement and capacity for both caches.
 
+- Test storage. A read-only path check failed on the baseline. It passes with the isolated store. Independent review traced NSH registry initialization through fake installation and app mount. The first workspace baseline was taken before this fix and its effect on pre-existing application data cannot be reconstructed.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  

@@ -12,6 +12,10 @@ A pending future holds a weak reference to the slot for its own start. Backend s
 
 The response map owns freshness. FIFO compaction retains exactly the current insertion generation for every resident key, including stale answers that can still be served. Explicit pruning removes expired entries from the map first. The smaller ECH cache preserves insertion order on a fresh overwrite and releases its position on expiry. Sharing a cache implementation would mix these different lookup policies.
 
+### Test host storage
+
+Rust unit tests and the NSH headless host use in-memory FLM, ephemeral certificate handling and no application log directory. Explicit file tests operate on fixture directories. Module registration installs the log bridge without I/O; the mounted app configures logging after its host is known. This keeps metadata probes and reset actions out of user storage.
+
 > **Scope**: `adshield-arch-refactor` (branch `refactor/arch-de-entropy`)  
 > **Principles**: SSOT · Canonical Implementation · Deep Modules · High Cohesion / Low Coupling · Locality of Change · Deletion over Accumulation · Enforceable Architecture.
 

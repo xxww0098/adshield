@@ -44,11 +44,18 @@ use crate::{
     },
 };
 
+/// Unit tests and the NSH headless host use process-local application data.
+#[cfg(not(target_arch = "wasm32"))]
+fn uses_ephemeral_storage() -> bool {
+    cfg!(test) || system_proxy::is_headless_fake()
+}
+
 /// Exposes the Rust root component to NSH runners (`nsh run`, `nsh test`, `nsh package`).
 #[native_module("adshield/native")]
 fn native(registry: &mut Registry) {
-    // Initialize AdShield's `tracing` system logger before NSH's runner installs its fallback logger.
-    crate::logging::init();
+    // Registration also runs in metadata probes, before a headless host installs its fakes.
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::logging::install_log_bridge();
     registry.register::<App>();
     #[cfg(not(target_arch = "wasm32"))]
     registry.fake(

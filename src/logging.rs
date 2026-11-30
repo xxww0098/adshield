@@ -1,8 +1,7 @@
 //! Structured system logging powered by `tracing`.
 //!
-//! Installs a single process-wide [`tracing_subscriber::Registry`] (idempotently via [`init`])
-//! before NSH's runner installs its fallback `log` logger, bridging third-party `log::*` records
-//! via `tracing-log` so every AdShield, `adshield-dns`, and NSH log flows through one pipeline:
+//! Registration reserves the `log` facade before NSH can install its fallback logger.
+//! The app root installs the process-wide tracing subscriber when its host is known.
 //!
 //! 1. **`EnvFilter`** — honors `RUST_LOG` (falling back safely with a warning on syntax errors),
 //!    defaulting to `adshield=debug,adshield_dns=debug,adshield_filter=info,nsh_engine=info,warn`
@@ -30,7 +29,7 @@ use std::sync::OnceLock;
 /// Reverse-DNS subsystem identifier shared by macOS Unified Logging and the OS log directory.
 pub const LOG_SUBSYSTEM: &str = "com.adshield.app";
 
-/// Optional environment variable overriding the rolling log directory (useful for tests/diagnostics).
+/// Optional environment variable overriding the rolling log directory (native app diagnostics).
 pub const LOG_DIR_ENV: &str = "ADSHIELD_LOG_DIR";
 
 /// Optional environment variable enabling (`1`) or disabling (`0`) persistent rolling disk logs.
@@ -50,9 +49,15 @@ static FILE_GUARD: OnceLock<tracing_appender::non_blocking::WorkerGuard> = OnceL
 #[cfg(not(target_arch = "wasm32"))]
 static ACTIVE_LOG_FILE: OnceLock<PathBuf> = OnceLock::new();
 
+/// Reserves the log facade before NSH chooses its fallback logger. Performs no I/O.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn install_log_bridge() {
+    let _ = tracing_log::LogTracer::init();
+}
+
 /// Initializes AdShield's `tracing`-based system logging pipeline.
 ///
-/// Safe to call multiple times from `#[native_module]`, `main()`, or tests; only the first
+/// Safe to call multiple times from the app root, `main()`, or tests; only the first
 /// invocation configures the global subscriber, `log` bridge, rolling file appender, and panic hook.
 pub fn init() {
     #[cfg(not(target_arch = "wasm32"))]
@@ -65,6 +70,9 @@ pub fn init() {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn log_directory() -> Option<PathBuf> {
+    if crate::uses_ephemeral_storage() {
+        return None;
+    }
     if let Some(custom) = std::env::var_os(LOG_DIR_ENV) {
         let path = PathBuf::from(custom);
         if !path.as_os_str().is_empty() {
@@ -327,12 +335,10 @@ fn init_native() {
     let (env_filter, filter_error) = build_env_filter(rust_log_env.as_deref(), developing);
 
     // Persistent rolling file layer: disabled by default in release builds unless explicitly
-    // opted in via `ADSHIELD_FILE_LOG=1` (and skipped during `cargo test` unless `ADSHIELD_LOG_DIR`
-    // is explicitly set).
+    // opted in via `ADSHIELD_FILE_LOG=1`. Ephemeral hosts have no disk log directory.
     let file_log_enabled = file_logging_enabled();
-    let allow_file = file_log_enabled && (!cfg!(test) || std::env::var_os(LOG_DIR_ENV).is_some());
     let mut file_init_error: Option<String> = None;
-    let file_layer = if allow_file {
+    let file_layer = if file_log_enabled {
         log_directory().and_then(|dir| {
             if let Err(err) = std::fs::create_dir_all(&dir) {
                 file_init_error = Some(format!("create_dir_all: {err}"));
@@ -392,7 +398,7 @@ fn init_native() {
 
     // macOS Unified Logging (`os_log`) layer for Console.app and `log stream`.
     #[cfg(target_os = "macos")]
-    let os_log_layer = (!cfg!(test)).then(macos_os_log::OsLogLayer::new);
+    let os_log_layer = (!crate::uses_ephemeral_storage()).then(macos_os_log::OsLogLayer::new);
     #[cfg(not(target_os = "macos"))]
     let os_log_layer: Option<tracing_subscriber::layer::Identity> = None;
 
@@ -405,7 +411,7 @@ fn init_native() {
     // Register the global `tracing` subscriber and bridge `log::*` records (including NSH engine
     // & platform crates) separately so an already-installed `log` logger never hides success.
     let installed = tracing::subscriber::set_global_default(subscriber).is_ok();
-    let _ = tracing_log::LogTracer::init();
+    install_log_bridge();
 
     if installed {
         install_panic_hook();
@@ -795,8 +801,7 @@ mod tests {
     }
 
     #[test]
-    fn resolves_os_log_directory() {
-        let dir = log_directory().expect("log directory should resolve on desktop");
-        assert!(dir.ends_with("logs") || std::env::var_os(LOG_DIR_ENV).is_some());
+    fn tests_never_resolve_an_application_log_directory() {
+        assert!(log_directory().is_none());
     }
 }

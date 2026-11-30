@@ -149,7 +149,7 @@ pub(super) fn clear_subscription_dir(dir: &Path) {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub(super) fn mobile_subscription_cache_dir() -> Option<PathBuf> {
-    if crate::system_proxy::is_headless_fake() {
+    if crate::uses_ephemeral_storage() {
         return None;
     }
     #[cfg(target_os = "android")]
@@ -196,7 +196,7 @@ pub(super) fn restore_mobile_subscription_payloads(
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(super) fn open_desktop_flm() -> Option<Arc<adshield_flm::FilterListManager>> {
     // Keep automated `nsh test` runs 100% isolated from the developer's live SQLite database.
-    if crate::system_proxy::is_headless_fake() {
+    if crate::uses_ephemeral_storage() {
         return adshield_flm::FilterListManager::open_in_memory()
             .ok()
             .map(Arc::new);
@@ -350,7 +350,7 @@ fn read_regular_ca_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(super) fn desktop_root_ca_dir() -> Option<PathBuf> {
-    if crate::system_proxy::is_headless_fake() {
+    if crate::uses_ephemeral_storage() {
         return None;
     }
     adshield_flm::default_desktop_db_path()
@@ -453,7 +453,7 @@ pub(super) fn remove_root_ca_in_dir(ca_dir: &Path) {
 /// Loads (or generates & persists) the desktop Layer 2 Root CA in the app data directory.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(super) fn load_or_create_desktop_root_ca() -> Option<PersistedDesktopRootCa> {
-    if crate::system_proxy::is_headless_fake() {
+    if crate::uses_ephemeral_storage() {
         return None;
     }
     if let Some(ca_dir) = desktop_root_ca_dir() {
@@ -658,7 +658,7 @@ impl AppController {
     #[must_use]
     pub fn stage_desktop_snapshot(&self) -> Option<adshield_proto::SnapshotDescriptor> {
         let flm = self.flm.as_ref()?;
-        if cfg!(test) || crate::system_proxy::is_headless_fake() {
+        if crate::uses_ephemeral_storage() {
             return flm.compile_snapshot_bytes().ok().map(|(_, desc)| desc);
         }
         let db_path = adshield_flm::default_desktop_db_path()?;
@@ -679,6 +679,12 @@ impl AppController {
 ))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_tests_do_not_resolve_user_storage() {
+        assert!(desktop_root_ca_dir().is_none());
+        assert!(crate::uses_ephemeral_storage());
+    }
 
     #[test]
     fn restore_desktop_flm_payloads_filters_to_active_subscriptions_only() {
