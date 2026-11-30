@@ -18,6 +18,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - DNS wire. Both public synthesis functions share one encoder. A fixed A response and a matrix of address families, empty answers, negative SOA, recursion flags and TTLs match the baseline. Independent review checked malformed input and packet sizing.
 
+- Architecture guards. Cargo supplies workspace membership and resolved package identities. Typed TOML checks shared dependency declarations across root, target, build and development tables. Seven mobile and WASM product trees verify the slim feature boundary in the existing CI test job. Independent review also covered renamed crates, the exact Tokio exception and Android ARMv7.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  

@@ -140,3 +140,6 @@ nsh-platform-macos = { version = "0.7.0", default-features = false, features = [
 
 [target.'cfg(target_os = "windows")'.dependencies]
 nsh-platform-windows = { version = "0.7.0", default-features = false, features = ["svg", "net", "updater"], optional = true }
+
+[dev-dependencies]
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }

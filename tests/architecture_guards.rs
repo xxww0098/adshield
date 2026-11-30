@@ -1,7 +1,7 @@
 //! Enforceable architecture guard tests for AdShield.
 //!
-//! Runs directly inside `cargo test --workspace --all-features` without spawning
-//! nested Cargo invocations, verifying crate isolation, workspace dependency SSOT,
+//! Uses Cargo metadata, resolved product trees and structured manifests to verify
+//! crate isolation, workspace dependency inheritance,
 //! deletion of eliminated legacy modules, UI/state separation, hot-path safety,
 //! and pure-BYOL cold-start invariants.
 
@@ -13,56 +13,54 @@ use std::{
 use adshield::state::PersistedState;
 use adshield_filter::{BUILTIN_PRESETS, FilterEngine};
 
-const WORKSPACE_CRATES: &[&str] = &[
-    "adshield-dns",
-    "adshield-ffi",
-    "adshield-filter",
+const DESKTOP_PACKAGES: &[&str] = &[
+    "adshield-proxy",
+    "adshield-tls",
     "adshield-flm",
-    "adshield-macos-helper",
     "adshield-netext-ffi",
-    "adshield-nm",
-    "adshield-proto",
-    "adshield-proxy",
-    "adshield-tls",
-];
-
-const WORKSPACE_HOISTED_DEPS: &[&str] = &[
-    "adshield-proto",
-    "adshield-filter",
-    "adshield-flm",
-    "adshield-dns",
-    "adshield-tls",
-    "adshield-proxy",
-    "base64",
-    "blake3",
-    "bytes",
-    "http",
-    "ipnet",
-    "memmap2",
-    "parking_lot",
+    "lol_html",
+    "rusqlite",
     "quinn",
-    "regex",
-    "ring",
-    "rustc-hash",
-    "rustls",
-    "serde",
-    "serde_json",
-    "thiserror",
-    "tokio",
-    "tokio-rustls",
-    "tracing",
-    "webpki-roots",
-    "zeroize",
 ];
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn read_text(rel: &str) -> String {
-    let path = workspace_root().join(rel);
-    fs::read_to_string(&path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()))
+fn cargo(args: &[&str]) -> String {
+    let output = std::process::Command::new(env!("CARGO"))
+        .args(args)
+        .current_dir(workspace_root())
+        .output()
+        .expect("run Cargo");
+    assert!(
+        output.status.success(),
+        "cargo {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("Cargo emits UTF-8")
+}
+
+fn workspace_metadata() -> &'static serde_json::Value {
+    static METADATA: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    METADATA.get_or_init(|| {
+        let json = cargo(&[
+            "metadata",
+            "--no-deps",
+            "--format-version",
+            "1",
+            "--locked",
+            "--offline",
+        ]);
+        serde_json::from_str(&json).unwrap()
+    })
+}
+
+fn manifest(path: &Path) -> toml::Table {
+    fs::read_to_string(path)
+        .expect("read manifest")
+        .parse()
+        .expect("parse Cargo manifest")
 }
 
 fn collect_rs_files(dir: &Path) -> Vec<PathBuf> {
@@ -80,61 +78,6 @@ fn collect_rs_files(dir: &Path) -> Vec<PathBuf> {
         }
     }
     out
-}
-
-/// Parses logical `key = value` entries inside TOML sections, collapsing multi-line `{ ... }`
-/// tables and stripping `#` comments outside quotes.
-fn parse_toml_entries(toml: &str) -> Vec<(String, String, String)> {
-    let mut entries = Vec::new();
-    let mut section = String::new();
-    let mut pending = String::new();
-    let mut brace_depth = 0i32;
-
-    for raw_line in toml.lines() {
-        let line = strip_toml_comment(raw_line).trim();
-        if line.is_empty() {
-            continue;
-        }
-        if brace_depth == 0 && line.starts_with('[') && line.ends_with(']') {
-            section = line[1..line.len() - 1].trim().to_owned();
-            continue;
-        }
-
-        if !pending.is_empty() {
-            pending.push(' ');
-        }
-        pending.push_str(line);
-        brace_depth += net_braces(line);
-
-        if brace_depth <= 0 {
-            brace_depth = 0;
-            if let Some((k, v)) = pending.split_once('=') {
-                entries.push((section.clone(), k.trim().to_owned(), v.trim().to_owned()));
-            }
-            pending.clear();
-        }
-    }
-    entries
-}
-
-fn strip_toml_comment(line: &str) -> &str {
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    for (idx, ch) in line.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match ch {
-            '\\' if in_double => escaped = true,
-            '"' if !in_single => in_double = !in_double,
-            '\'' if !in_double => in_single = !in_single,
-            '#' if !in_single && !in_double => return &line[..idx],
-            _ => {}
-        }
-    }
-    line
 }
 
 fn net_braces(line: &str) -> i32 {
@@ -202,89 +145,138 @@ fn extract_non_test_code(src: &str) -> String {
 
 #[test]
 fn crate_boundary_isolation_is_preserved() {
-    // 1. Mobile FFI crate must never pull heavy desktop/proxy/TLS/SQLite/QUIC dependencies.
-    let ffi_toml = read_text("crates/adshield-ffi/Cargo.toml");
-    let ffi_entries = parse_toml_entries(&ffi_toml);
-    let forbidden_ffi_deps = [
-        "adshield-proxy",
-        "adshield-tls",
-        "adshield-flm",
-        "adshield-netext-ffi",
-        "lol_html",
-        "rusqlite",
-        "quinn",
-    ];
-    for (section, key, _) in &ffi_entries {
-        if section.ends_with("dependencies") {
-            let dep_name = key.split('.').next().unwrap_or(key);
+    let metadata = workspace_metadata();
+    for package in metadata["packages"].as_array().unwrap() {
+        let name = package["name"].as_str().unwrap();
+        for dependency in package["dependencies"].as_array().unwrap() {
+            let actual = dependency["name"].as_str().unwrap();
+            if name == "adshield-ffi" {
+                assert!(!DESKTOP_PACKAGES.contains(&actual), "{name} -> {actual}");
+            }
+            if name == "adshield-proto" && dependency["kind"].is_null() {
+                assert!(
+                    matches!(actual, "serde" | "thiserror"),
+                    "{name} -> {actual}"
+                );
+            }
+        }
+        if matches!(name, "adshield-filter" | "adshield-dns") {
             assert!(
-                !forbidden_ffi_deps.contains(&dep_name),
-                "crates/adshield-ffi/Cargo.toml must not depend on `{dep_name}` (in [{section}])"
+                package["features"]["default"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty),
+                "{name} must keep default features empty"
             );
         }
     }
+}
 
-    // 2. adshield-proto must remain minimal (`serde` and `thiserror` only in [dependencies]).
-    let proto_toml = read_text("crates/adshield-proto/Cargo.toml");
-    let proto_deps: Vec<String> = parse_toml_entries(&proto_toml)
-        .into_iter()
-        .filter(|(sec, _, _)| sec == "dependencies")
-        .map(|(_, key, _)| key.split('.').next().unwrap_or(&key).to_owned())
-        .collect();
-    assert_eq!(
-        proto_deps,
-        vec!["serde".to_owned(), "thiserror".to_owned()],
-        "adshield-proto [dependencies] must stay minimal (`serde` + `thiserror` only)"
-    );
-
-    // 3. adshield-filter and adshield-dns must keep default features empty (`default = []`).
-    for rel in [
-        "crates/adshield-filter/Cargo.toml",
-        "crates/adshield-dns/Cargo.toml",
+#[test]
+fn mobile_and_web_products_exclude_desktop_dependencies() {
+    for (name, target) in [
+        ("adshield", "wasm32-unknown-unknown"),
+        ("adshield", "aarch64-apple-ios"),
+        ("adshield", "aarch64-linux-android"),
+        ("adshield", "armv7-linux-androideabi"),
+        ("adshield-ffi", "aarch64-apple-ios"),
+        ("adshield-ffi", "aarch64-linux-android"),
+        ("adshield-ffi", "armv7-linux-androideabi"),
     ] {
-        let toml = read_text(rel);
-        let entries = parse_toml_entries(&toml);
-        let default_val = entries
-            .iter()
-            .find(|(sec, key, _)| sec == "features" && key == "default")
-            .map(|(_, _, val)| val.as_str());
-        assert_eq!(
-            default_val,
-            Some("[]"),
-            "{rel} must keep `default = []` to prevent feature leakage to mobile/WASM"
-        );
+        let tree = cargo(&[
+            "tree",
+            "--locked",
+            "-p",
+            name,
+            "--target",
+            target,
+            "-e",
+            "normal,build",
+            "--prefix",
+            "none",
+            "--format",
+            "{p}|{f}",
+        ]);
+        for line in tree.lines() {
+            let (package, features) = line.split_once('|').expect("package and features");
+            let dependency = package.split_whitespace().next().unwrap();
+            if matches!(dependency, "adshield-filter" | "adshield-dns") {
+                assert!(
+                    !features.split(',').any(|f| f == "full-http"),
+                    "{name} on {target} enables {dependency}/full-http"
+                );
+            }
+            assert!(
+                !DESKTOP_PACKAGES.contains(&dependency),
+                "{name} on {target} includes {dependency}"
+            );
+        }
     }
 }
 
 #[test]
 fn workspace_dependency_ssot_is_enforced() {
-    for crate_name in WORKSPACE_CRATES {
-        let rel = format!("crates/{crate_name}/Cargo.toml");
-        let toml = read_text(&rel);
-        for (section, key, val) in parse_toml_entries(&toml) {
-            if !section.ends_with("dependencies") {
-                continue;
+    let root = manifest(&workspace_root().join("Cargo.toml"));
+    let shared = root["workspace"]["dependencies"].as_table().unwrap();
+    let shared_packages: std::collections::BTreeSet<_> = shared
+        .iter()
+        .map(|(alias, spec)| {
+            spec.get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(alias)
+        })
+        .collect();
+    let metadata = workspace_metadata();
+    for package in metadata["packages"].as_array().unwrap() {
+        let name = package["name"].as_str().unwrap();
+        let member = manifest(Path::new(package["manifest_path"].as_str().unwrap()));
+        let targets = member
+            .get("target")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flatten()
+            .map(|(target, settings)| (target.as_str(), settings.as_table().unwrap()));
+        for (target, settings) in std::iter::once(("", &member)).chain(targets) {
+            for kind in ["dependencies", "build-dependencies", "dev-dependencies"] {
+                if let Some(deps) = settings.get(kind).and_then(toml::Value::as_table) {
+                    for (alias, spec) in deps {
+                        let actual = spec
+                            .get("package")
+                            .and_then(toml::Value::as_str)
+                            .unwrap_or(alias);
+                        if !shared.contains_key(alias) && !shared_packages.contains(actual) {
+                            continue;
+                        }
+                        if name == "adshield-dns"
+                            && alias == "tokio"
+                            && actual == "tokio"
+                            && kind == "dependencies"
+                            && target == r#"cfg(target_arch = "wasm32")"#
+                        {
+                            assert_eq!(
+                                spec["version"].as_str(),
+                                shared["tokio"].get("version").and_then(toml::Value::as_str)
+                            );
+                            assert_eq!(
+                                spec.get("features")
+                                    .and_then(toml::Value::as_array)
+                                    .unwrap(),
+                                &[toml::Value::String("sync".into())],
+                                "WASM Tokio is sync-only"
+                            );
+                            assert_eq!(
+                                spec.get("default-features").and_then(toml::Value::as_bool),
+                                Some(false)
+                            );
+                            continue;
+                        }
+                        assert_eq!(
+                            spec.get("workspace").and_then(toml::Value::as_bool),
+                            Some(true),
+                            "{name} [{target} {kind}] {alias} must inherit the workspace declaration"
+                        );
+                    }
+                }
             }
-            let (dep_name, is_dotted_workspace) = match key.split_once('.') {
-                Some((base, "workspace")) => (base, true),
-                _ => (key.as_str(), false),
-            };
-            if !WORKSPACE_HOISTED_DEPS.contains(&dep_name) {
-                continue;
-            }
-            if *crate_name == "adshield-dns"
-                && section == "target.'cfg(target_arch = \"wasm32\")'.dependencies"
-                && dep_name == "tokio"
-            {
-                // Intentional wasm32 sync-only tokio override.
-                continue;
-            }
-            let uses_workspace = (is_dotted_workspace && val == "true")
-                || (val.starts_with('{') && val.contains("workspace") && val.contains("= true"));
-            assert!(
-                uses_workspace,
-                "{rel} [{section}] dependency `{key} = {val}` must inherit from [workspace.dependencies]"
-            );
         }
     }
 }
