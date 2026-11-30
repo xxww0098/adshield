@@ -5,7 +5,7 @@
 //! - Three-Gate lock-free [`FlowGate`] & per-datagram UDP router
 //! - Container-safe immutable `mmap` [`SnapshotContainer`] (zero `SIGBUS`/TOCTOU, boots without UI)
 //! - Live [`ReconfigStateMachine`] (zero-drop rule hot-swap vs UDP-epoch NE reconfig)
-//! - Two-leg `quinn` + `h3` HTTP/3 MITM sharing `adshield-proxy`'s 10-stage [`FilterPipeline`]
+//! - Two-leg `quinn` + `h3` HTTP/3 MITM sharing `adshield-proxy`'s 10-stage [`adshield_proxy::filters::FilterPipeline`]
 //! - Panic-safe C-ABI boundary for Swift `NETransparentProxyProvider`
 
 pub mod c_abi;

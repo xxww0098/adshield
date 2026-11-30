@@ -32,8 +32,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Check Rust formatting and public API references
+        run: |
+          cargo fmt --all -- --check
+          RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links" cargo doc --locked --workspace --all-features --no-deps
+
       - name: Run Rust workspace tests
-        run: cargo test --workspace --all-features
+        run: cargo test --locked --workspace --all-features
 
       - name: Check WebAssembly target
         run: RUSTFLAGS="-D warnings" cargo check --target wasm32-unknown-unknown -p adshield --lib

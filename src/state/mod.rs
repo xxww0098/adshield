@@ -750,8 +750,8 @@ struct MobileStatusNotifSignature {
     body: String,
 }
 
-/// Shared reactive controller holding UI signals, the live Rust [`DnsResolver`],
-/// fetched remote rule payloads, and optional desktop [`LocalDnsServer`].
+/// Shared reactive controller for UI signals, the live [`DnsResolver`], rule sources
+/// and the active [`ControlPlaneBackend`](crate::control_plane::ControlPlaneBackend).
 #[derive(Clone)]
 pub struct AppController {
     // Navigation & transient UI state

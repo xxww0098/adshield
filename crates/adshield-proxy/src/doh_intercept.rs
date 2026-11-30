@@ -20,7 +20,7 @@ pub struct InterceptedDohQuery {
     pub wire_query: Vec<u8>,
 }
 
-/// Complete RFC 8484 HTTP response produced by [`intercept_doh_request`].
+/// Complete RFC 8484 HTTP response produced by [`resolve_intercepted_doh`].
 #[derive(Debug, Clone)]
 pub struct DohInterceptResponse {
     pub status: StatusCode,

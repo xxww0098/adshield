@@ -30,6 +30,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - Rule ownership. `src/state/rules.rs` owns the writable rule revision, compilation, resolver installation and desktop HTTP projection. Subscription actions, local imports, user rules and undo all use this owner. A custom rule now compiles once. A mounted form test confirms that an invalid expression preserves its input and its own error while retaining an independent subscription error.
 
+- CI documentation. Four broken Rustdoc links surfaced during the workspace documentation build. CI now checks formatting and denies broken API references. The desktop adapter documentation also resolves on WebAssembly.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  

@@ -225,8 +225,8 @@ impl AppController {
     }
 
     /// Pushes live desktop `ServiceConfig` updates (DNS SVCB/ECH/H3 flags, fallback domains,
-    /// HTTPS MITM, Stealth, AntiDPI, SSL exclusions, HAR) to both [`DnsResolver`] and any active
-    /// [`DesktopProxyServer`] / [`TlsMitmEngine`] without restarting connections.
+    /// HTTPS MITM, Stealth, AntiDPI, SSL exclusions, HAR) to [`DnsResolver`] and the active
+    /// [`ControlPlaneBackend`](crate::control_plane::ControlPlaneBackend) without restarting connections.
     pub fn push_desktop_service_config(&self) {
         let https_mitm = self.https_mitm_enabled.get_untracked()
             && self.https_mitm_consent_accepted.get_untracked();
