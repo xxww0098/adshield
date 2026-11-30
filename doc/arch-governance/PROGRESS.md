@@ -6,6 +6,8 @@ Branch `architecture/governance` starts with `a7d2429`, a local snapshot of the 
 
 The baseline has 249 tracked files, 131 Rust source files and 11 workspace packages. `cargo fmt --all -- --check` and `cargo test --locked --workspace --all-features` passed (195 tests). The dependency map uses Cargo metadata across targets. Symbol traces were checked against source, including the partially indexed Android native test macro. Historical figures below apply to their original waves.
 
+- Local listener lifecycle. The backend now owns the server and its address together. The abandoned-start regression failed on the baseline and passed for cancellation, replacement and stop after the change. Independent review traced all three backend adapters.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  

@@ -4,6 +4,10 @@
 
 The current map covers the working snapshot above v0.0.5. The older wave records below document decisions at the time they were made. The Java and Kotlin services target separate libraries, the two JNI majors support those consumers, and the empty preset symbol is a public BYOL contract. The current cycle uses those decisions as its baseline.
 
+### Local DNS listener ownership
+
+A pending future holds a weak reference to the slot for its own start. Backend stop drops the slot and dropping the future releases the reservation. The running listener supplies its address. A generation counter and separate flags would still need cancellation cleanup. Existing backend action and status interfaces are preserved.
+
 > **Scope**: `adshield-arch-refactor` (branch `refactor/arch-de-entropy`)  
 > **Principles**: SSOT · Canonical Implementation · Deep Modules · High Cohesion / Low Coupling · Locality of Change · Deletion over Accumulation · Enforceable Architecture.
 

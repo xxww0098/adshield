@@ -9,7 +9,7 @@ pub mod macos_netext;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::OnceCell,
     future::Future,
     net::SocketAddr,
     pin::Pin,
@@ -34,14 +34,6 @@ pub enum LocalDnsToggleAction {
     Busy,
     Stopped(Pin<Box<dyn Future<Output = ()>>>),
     Starting(Pin<Box<dyn Future<Output = Result<String, String>>>>),
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Default)]
-struct LocalDnsSlotInner {
-    server: Option<adshield_dns::LocalDnsServer>,
-    starting: bool,
-    addr: Option<String>,
 }
 
 /// Preferred non-privileged loopback UDP/TCP port for the standalone local DNS proxy.
@@ -82,80 +74,55 @@ async fn start_local_dns_with_preferred_port(
 /// Shared lazy slot owning the optional in-process [`adshield_dns::LocalDnsServer`] across
 /// desktop, headless test, and Tier 1 backends without duplicating toggle/stop logic.
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct LocalDnsSlot {
-    inner: OnceCell<Rc<RefCell<LocalDnsSlotInner>>>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl std::fmt::Debug for LocalDnsSlot {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LocalDnsSlot")
-            .field("addr", &self.addr())
-            .finish_non_exhaustive()
-    }
+    listener: Option<Rc<OnceCell<adshield_dns::LocalDnsServer>>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl LocalDnsSlot {
     pub(crate) const fn new() -> Self {
-        Self {
-            inner: OnceCell::new(),
-        }
-    }
-
-    fn cell(&self) -> &Rc<RefCell<LocalDnsSlotInner>> {
-        self.inner
-            .get_or_init(|| Rc::new(RefCell::new(LocalDnsSlotInner::default())))
+        Self { listener: None }
     }
 
     pub(crate) fn addr(&self) -> Option<String> {
-        self.inner.get().and_then(|c| c.borrow().addr.clone())
+        Some(self.listener.as_ref()?.get()?.local_addr().to_string())
     }
 
-    pub(crate) fn stop(&self) {
-        if let Some(cell) = self.inner.get() {
-            let mut inner = cell.borrow_mut();
-            let _ = inner.server.take();
-            inner.starting = false;
-            inner.addr = None;
-        }
+    pub(crate) fn stop(&mut self) {
+        self.listener = None;
     }
 
     pub(crate) fn prepare_toggle(
-        &self,
+        &mut self,
         resolver: Arc<adshield_dns::DnsResolver>,
     ) -> LocalDnsToggleAction {
-        let cell = self.cell();
-        let mut inner = cell.borrow_mut();
-        if let Some(srv) = inner.server.take() {
-            inner.addr = None;
-            return LocalDnsToggleAction::Stopped(Box::pin(async move {
-                srv.stop().await;
-            }));
+        if let Some(listener) = &mut self.listener {
+            // Only an outstanding start future holds a weak reference to this slot.
+            let Some(cell) = Rc::get_mut(listener) else {
+                return LocalDnsToggleAction::Busy;
+            };
+            if let Some(server) = cell.take() {
+                return LocalDnsToggleAction::Stopped(Box::pin(server.stop()));
+            }
         }
-        if inner.starting {
-            return LocalDnsToggleAction::Busy;
-        }
-        inner.starting = true;
-        let state_handle = Rc::clone(cell);
+
+        let listener = Rc::new(OnceCell::new());
+        let pending = Rc::downgrade(&listener);
+        self.listener = Some(listener);
         LocalDnsToggleAction::Starting(Box::pin(async move {
+            let cancelled = || "Local DNS start was cancelled".to_owned();
+            if pending.strong_count() == 0 {
+                return Err(cancelled());
+            }
             let result =
                 start_local_dns_with_preferred_port(PREFERRED_LOCAL_DNS_PORT, resolver).await;
-            let mut inner = state_handle.borrow_mut();
-            inner.starting = false;
-            match result {
-                Ok(server) => {
-                    let addr = server.local_addr().to_string();
-                    inner.server = Some(server);
-                    inner.addr = Some(addr.clone());
-                    Ok(addr)
-                }
-                Err(err) => {
-                    tracing::error!(error = %err, "Failed to start local UDP DNS proxy");
-                    Err(err.to_string())
-                }
-            }
+            let listener = pending.upgrade().ok_or_else(cancelled)?;
+            let server = result.map_err(|err| {
+                tracing::error!(error = %err, "Failed to start local UDP DNS proxy");
+                err.to_string()
+            })?;
+            Ok(listener.get_or_init(|| server).local_addr().to_string())
         }))
     }
 }
@@ -403,14 +370,32 @@ mod tests {
             let mut backend = create_backend(false, true, false);
             assert_eq!(backend.tier(), RuntimeTier::MobileVpn);
 
-            match backend.prepare_local_dns_toggle(Arc::clone(&resolver)) {
-                LocalDnsToggleAction::Starting(fut) => {
-                    let addr = fut.await.expect("start local dns");
-                    assert!(addr.starts_with("127.0.0.1:"));
-                    assert_eq!(backend.status().local_dns_addr, Some(addr));
-                }
-                _ => panic!("expected LocalDnsToggleAction::Starting for mobile backend"),
-            }
+            let start = |backend: &mut dyn ControlPlaneBackend| {
+                let LocalDnsToggleAction::Starting(fut) =
+                    backend.prepare_local_dns_toggle(Arc::clone(&resolver))
+                else {
+                    panic!("expected an available DNS listener slot");
+                };
+                fut
+            };
+            let abandoned = start(backend.as_mut());
+            assert!(matches!(
+                backend.prepare_local_dns_toggle(Arc::clone(&resolver)),
+                LocalDnsToggleAction::Busy
+            ));
+            drop(abandoned);
+            let stale = start(backend.as_mut());
+            backend.stop().expect("invalidate pending start");
+            let replacement = start(backend.as_mut());
+            assert!(stale.await.is_err(), "a stopped listener must stay stopped");
+            assert!(backend.status().local_dns_addr.is_none());
+            assert!(matches!(
+                backend.prepare_local_dns_toggle(Arc::clone(&resolver)),
+                LocalDnsToggleAction::Busy
+            ));
+            let addr = replacement.await.expect("start local dns");
+            assert!(addr.starts_with("127.0.0.1:"));
+            assert_eq!(backend.status().local_dns_addr, Some(addr));
 
             match backend.prepare_local_dns_toggle(resolver) {
                 LocalDnsToggleAction::Stopped(fut) => {
