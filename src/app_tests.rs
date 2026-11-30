@@ -1192,6 +1192,38 @@ fn phase5_abp_sdns_deep_links_and_layer2_https_mitm_wizard_gate() {
         );
         ctrl.cancel_pending_deep_link();
 
+        let subscription_count = ctrl.subscriptions.get_untracked().len();
+        for (link, expected_name, expected_url) in [
+            (
+                "ABP://SUBSCRIBE/?LOCATION=https://a.test/main&url=https://b.test/other&title=First&name=Second",
+                "First",
+                "https://a.test/main",
+            ),
+            (
+                "abp:subscribe?url=https://b.test/alias&name=App+Alias",
+                "App Alias",
+                "https://b.test/alias",
+            ),
+            (
+                "adshield://add-list?location=https://a.test/ignored&url=https://b.test/native&title=Ignored&name=Native",
+                "Native",
+                "https://b.test/native",
+            ),
+        ] {
+            ctrl.handle_deep_link(link);
+            assert_eq!(
+                ctrl.pending_deep_link.get_untracked(),
+                Some(PendingDeepLink::AddSubscription {
+                    name: expected_name.into(),
+                    url: expected_url.into(),
+                })
+            );
+            ctrl.cancel_pending_deep_link();
+        }
+        ctrl.handle_deep_link("adshield://add-list?location=https://a.test/ignored");
+        assert!(ctrl.pending_deep_link.get_untracked().is_none());
+        assert_eq!(ctrl.subscriptions.get_untracked().len(), subscription_count);
+
         // 3. `sdns://` deep link parses a valid DoH stamp and queues explicit confirmation.
         // Minimal valid DoH stamp: proto=0x02, props=0 (8B), addr="1.1.1.1", hashes=0, host="dns.example.test", path="/dns-query"
         let valid_sdns = "sdns://AgAAAAAAAAAABzEuMS4xLjEAEGRucy5leGFtcGxlLnRlc3QKL2Rucy1xdWVyeQ";

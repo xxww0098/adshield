@@ -16,6 +16,10 @@ The response map owns freshness. FIFO compaction retains exactly the current ins
 
 Rust unit tests and the NSH headless host use in-memory FLM, ephemeral certificate handling and no application log directory. Explicit file tests operate on fixture directories. Module registration installs the log bridge without I/O; the mounted app configures logging after its host is known. This keeps metadata probes and reset actions out of user storage.
 
+### Subscription link consent
+
+Each scheme selects its own URL and display-name aliases. Both pass the decoded values to the same validator and consent prompt. A confirmed prompt invokes the existing subscription command.
+
 > **Scope**: `adshield-arch-refactor` (branch `refactor/arch-de-entropy`)  
 > **Principles**: SSOT · Canonical Implementation · Deep Modules · High Cohesion / Low Coupling · Locality of Change · Deletion over Accumulation · Enforceable Architecture.
 

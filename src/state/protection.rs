@@ -588,61 +588,36 @@ impl AppController {
             return;
         }
 
-        // 2. `abp:subscribe?location=<https-url>&title=<name>` (or `abp://subscribe?...`).
-        if lower.starts_with("abp:") {
-            let rest = &trimmed[4..];
-            let rest = rest.trim_start_matches('/');
-            let (action, query) = rest.split_once('?').unwrap_or((rest, ""));
-            if !action
+        let abp = lower.starts_with("abp:");
+        let rest = if abp {
+            trimmed["abp:".len()..].trim_start_matches('/')
+        } else if lower.starts_with("adshield://") {
+            &trimmed["adshield://".len()..]
+        } else {
+            return;
+        };
+        let (action, query) = rest.split_once('?').unwrap_or((rest, ""));
+        if abp
+            && !action
                 .trim_end_matches('/')
                 .eq_ignore_ascii_case("subscribe")
-            {
-                return;
-            }
-            let params: BTreeMap<String, String> = query
-                .split('&')
-                .filter_map(|pair| pair.split_once('='))
-                .map(|(k, v)| (k.to_ascii_lowercase(), percent_decode_simple(v)))
-                .collect();
-            if let Some(list_url) = params.get("location").or_else(|| params.get("url")) {
-                if let Some(validated_url) = validate_custom_subscription_url(list_url) {
-                    let list_name = params
-                        .get("title")
-                        .or_else(|| params.get("name"))
-                        .map(|n| n.trim())
-                        .filter(|n| !n.is_empty())
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| derive_subscription_name_from_url(&validated_url));
-                    self.pending_deep_link
-                        .set(Some(PendingDeepLink::AddSubscription {
-                            name: list_name,
-                            url: validated_url,
-                        }));
-                    self.show_main_window();
-                } else {
-                    self.active_tab.set(AppTab::Filters);
-                    self.filter_subtab.set(FilterSubTab::Subscriptions);
-                    self.sub_input_error.set(Some(
-                        self.lang_untracked().notice_invalid_sub_input().to_owned(),
-                    ));
-                    self.show_main_window();
-                }
-            }
+        {
             return;
         }
-
-        // 3. `adshield://...` native app actions.
-        if !lower.starts_with("adshield://") {
-            return;
-        }
-        let rest = &trimmed["adshield://".len()..];
-        let (action, query) = rest.split_once('?').unwrap_or((rest, ""));
         let params: BTreeMap<String, String> = query
             .split('&')
             .filter_map(|pair| pair.split_once('='))
             .map(|(k, v)| (k.to_ascii_lowercase(), percent_decode_simple(v)))
             .collect();
 
+        let param = |key: &str| params.get(key).map(String::as_str);
+        if abp {
+            self.queue_subscription_link(
+                param("location").or_else(|| param("url")),
+                param("title").or_else(|| param("name")),
+            );
+            return;
+        }
         match action.trim_end_matches('/').to_ascii_lowercase().as_str() {
             "toggle" => {
                 self.pending_deep_link
@@ -691,33 +666,29 @@ impl AppController {
                     self.show_main_window();
                 }
             }
-            "add-list" => {
-                if let Some(list_url) = params.get("url") {
-                    if let Some(validated_url) = validate_custom_subscription_url(list_url) {
-                        let list_name = params
-                            .get("name")
-                            .map(|n| n.trim())
-                            .filter(|n| !n.is_empty())
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| derive_subscription_name_from_url(&validated_url));
-                        self.pending_deep_link
-                            .set(Some(PendingDeepLink::AddSubscription {
-                                name: list_name,
-                                url: validated_url,
-                            }));
-                        self.show_main_window();
-                    } else {
-                        self.active_tab.set(AppTab::Filters);
-                        self.filter_subtab.set(FilterSubTab::Subscriptions);
-                        self.sub_input_error.set(Some(
-                            self.lang_untracked().notice_invalid_sub_input().to_owned(),
-                        ));
-                        self.show_main_window();
-                    }
-                }
-            }
+            "add-list" => self.queue_subscription_link(param("url"), param("name")),
             _ => {}
         }
+    }
+
+    fn queue_subscription_link(&self, url: Option<&str>, name: Option<&str>) {
+        let Some(url) = url else { return };
+        if let Some(url) = validate_custom_subscription_url(url) {
+            let name = name
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| derive_subscription_name_from_url(&url));
+            self.pending_deep_link
+                .set(Some(PendingDeepLink::AddSubscription { name, url }));
+        } else {
+            self.active_tab.set(AppTab::Filters);
+            self.filter_subtab.set(FilterSubTab::Subscriptions);
+            self.sub_input_error.set(Some(
+                self.lang_untracked().notice_invalid_sub_input().to_owned(),
+            ));
+        }
+        self.show_main_window();
     }
 
     /// Executes the currently queued [`PendingDeepLink`] after explicit user confirmation.

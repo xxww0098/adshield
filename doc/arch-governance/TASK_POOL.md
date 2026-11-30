@@ -11,7 +11,7 @@
 | DNS cache FIFO | Insert and prune rebuild the eviction queue independently; test expired entries and repeated reinsertion through the public cache. | Verified |
 | DNS response synthesis | Blocking and rewrite build headers, records and negative SOA separately. Verify byte-level equivalence and keep both public functions. | Open |
 | Verdict projection | URL, domain, proxy and rule-override paths reconstruct matched rule text and list IDs. Verify exception/no-match attribution and inspection telemetry. | Open |
-| Subscription deep links | ABP and native routes repeat decoding, consent, list naming and error presentation. Verify per-scheme precedence and missing inputs. | Open |
+| Subscription deep links | ABP and native routes repeat decoding, consent, list naming and error presentation. Verified per-scheme precedence, consent and missing inputs. | Verified |
 | Architecture checks | Rust tests mirror Cargo membership/dependencies and hand-parse manifests. Verify true inheritance, target isolation and actual product graphs. | Open |
 
 The earlier waves below remain as the decision history.

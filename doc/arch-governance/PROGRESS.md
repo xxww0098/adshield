@@ -14,6 +14,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - NSH app fixtures. One test engine covers all twelve constructions. Independent review checked the resize case and intrinsic sizing. All 24 app tests passed.
 
+- Subscription links. Native and ABP entry points share validation and confirmation. The mounted app test covers alias precedence, empty and invalid inputs, and cancellation. Independent review checked that unknown ABP actions return before query decoding.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  
