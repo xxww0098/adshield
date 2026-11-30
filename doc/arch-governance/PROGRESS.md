@@ -16,6 +16,8 @@ The baseline has 249 tracked files, 131 Rust source files and 11 workspace packa
 
 - Subscription links. Native and ABP entry points share validation and confirmation. The mounted app test covers alias precedence, empty and invalid inputs, and cancellation. Independent review checked that unknown ABP actions return before query decoding.
 
+- DNS wire. Both public synthesis functions share one encoder. A fixed A response and a matrix of address families, empty answers, negative SOA, recursion flags and TTLs match the baseline. Independent review checked malformed input and packet sizing.
+
 ### Earlier waves
 
 > **Branch**: `refactor/arch-de-entropy`  

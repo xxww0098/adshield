@@ -86,6 +86,47 @@ impl UpstreamTransport for MockUpstream {
 }
 
 #[test]
+fn synthetic_answers_preserve_wire_contract_for_both_policies() {
+    let mut query = build_query_packet(0x1234, "x.test", DnsRecordType::A).unwrap();
+    query[2] = 0; // RD clear
+    let answer = synthesize_blocked_response_with_ttl(&query, BlockMode::NullIp, 7).unwrap();
+    assert_eq!(
+        answer,
+        [
+            0x12, 0x34, 0x80, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, 1, b'x', 4, b't', b'e', b's', b't', 0,
+            0, 1, 0, 1, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 7, 0, 4, 0, 0, 0, 0,
+        ]
+    );
+    for qtype in [
+        DnsRecordType::A,
+        DnsRecordType::Aaaa,
+        DnsRecordType::Https,
+        DnsRecordType::Any,
+    ] {
+        let query = build_query_packet(42, "x.test", qtype).unwrap();
+        let v4 = Ipv4Addr::new(192, 0, 2, 1);
+        let v6 = std::net::Ipv6Addr::LOCALHOST;
+        let action = match qtype {
+            DnsRecordType::A => DnsRewriteAction::Ip(v4.into()),
+            DnsRecordType::Aaaa => DnsRewriteAction::Ip(v6.into()),
+            _ => DnsRewriteAction::Rcode(0),
+        };
+        for (mode, action) in [
+            (BlockMode::CustomIp { ipv4: v4, ipv6: v6 }, action),
+            (BlockMode::NxDomain, DnsRewriteAction::Rcode(0x13)),
+            (BlockMode::Refused, DnsRewriteAction::Rcode(5)),
+        ] {
+            for ttl in [0, 120, 2000] {
+                assert_eq!(
+                    synthesize_blocked_response_with_ttl(&query, mode, ttl).unwrap(),
+                    synthesize_dnsrewrite_response(&query, &action, ttl).unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn wire_roundtrip_and_compression_loop_protection() {
     let query =
         build_query_packet(0x1234, "Ads.Tracker.TEST.", DnsRecordType::A).expect("valid query");

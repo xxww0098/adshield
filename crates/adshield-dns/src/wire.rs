@@ -456,74 +456,19 @@ pub fn synthesize_blocked_response_with_ttl(
     mode: BlockMode,
     ttl_secs: u32,
 ) -> Result<Vec<u8>, DnsError> {
-    let parsed = parse_message(query_wire)?;
-    let question = parsed
-        .question
-        .ok_or(DnsError::MalformedPacket("query has no question section"))?;
-
-    let rd_bit = if parsed.header.recursion_desired() {
-        0x0100u16
-    } else {
-        0x0000u16
-    };
-
-    let (rcode, answer_rdata, include_soa): (u16, Option<(u16, Vec<u8>)>, bool) = match mode {
-        BlockMode::NxDomain => (3, None, true),
-        BlockMode::Refused => (5, None, false),
-        BlockMode::NullIp => match question.record_type {
-            DnsRecordType::A => (0, Some((1, Ipv4Addr::UNSPECIFIED.octets().to_vec())), false),
-            DnsRecordType::Aaaa => (
-                0,
-                Some((28, Ipv6Addr::UNSPECIFIED.octets().to_vec())),
-                false,
-            ),
-            _ => (0, None, false),
-        },
-        BlockMode::CustomIp { ipv4, ipv6 } => match question.record_type {
-            DnsRecordType::A => (0, Some((1, ipv4.octets().to_vec())), false),
-            DnsRecordType::Aaaa => (0, Some((28, ipv6.octets().to_vec())), false),
-            _ => (0, None, false),
-        },
-    };
-
-    let flags: u16 = 0x8000 | 0x0080 | rd_bit | (rcode & 0x000f); // QR=1, RA=1, RD copied, RCODE
-    let ancount: u16 = u16::from(answer_rdata.is_some());
-    let nscount: u16 = u16::from(include_soa);
-
-    let question_bytes = &query_wire[DNS_HEADER_LEN..question.question_end_offset];
-    let mut out = Vec::with_capacity(
-        DNS_HEADER_LEN
-            + question_bytes.len()
-            + answer_rdata.as_ref().map_or(0, |(_, d)| 12 + d.len())
-            + if include_soa { 96 } else { 0 },
-    );
-
-    out.extend_from_slice(&parsed.header.id.to_be_bytes());
-    out.extend_from_slice(&flags.to_be_bytes());
-    out.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT = 1
-    out.extend_from_slice(&ancount.to_be_bytes());
-    out.extend_from_slice(&nscount.to_be_bytes());
-    out.extend_from_slice(&0u16.to_be_bytes()); // ARCOUNT = 0
-    out.extend_from_slice(question_bytes);
-
-    if let Some((rtype, rdata)) = answer_rdata {
-        // Compression pointer to question QNAME at byte offset 12 (0xC00C).
-        out.extend_from_slice(&[0xc0, 0x0c]);
-        out.extend_from_slice(&rtype.to_be_bytes());
-        out.extend_from_slice(&question.class.to_be_bytes());
-        out.extend_from_slice(&ttl_secs.to_be_bytes());
-        let rdlen = u16::try_from(rdata.len())
-            .map_err(|_| DnsError::MalformedPacket("answer RDATA exceeds u16"))?;
-        out.extend_from_slice(&rdlen.to_be_bytes());
-        out.extend_from_slice(&rdata);
-    }
-
-    if include_soa {
-        let soa_ttl = ttl_secs.clamp(60, DEFAULT_NXDOMAIN_SOA_TTL_SECS);
-        append_negative_soa(&mut out, question.class, soa_ttl)?;
-    }
-
-    Ok(out)
+    synthesize_response(query_wire, ttl_secs, |qtype| {
+        let (v4, v6) = match mode {
+            BlockMode::NxDomain => return DnsRewriteAction::Rcode(3),
+            BlockMode::Refused => return DnsRewriteAction::Rcode(5),
+            BlockMode::NullIp => (Ipv4Addr::UNSPECIFIED, Ipv6Addr::UNSPECIFIED),
+            BlockMode::CustomIp { ipv4, ipv6 } => (ipv4, ipv6),
+        };
+        match qtype {
+            DnsRecordType::A => DnsRewriteAction::Ip(v4.into()),
+            DnsRecordType::Aaaa => DnsRewriteAction::Ip(v6.into()),
+            _ => DnsRewriteAction::Rcode(0),
+        }
+    })
 }
 
 /// Synthesizes a DNS wire response for a `$dnsrewrite` rule action.
@@ -536,6 +481,14 @@ pub fn synthesize_dnsrewrite_response(
     action: &DnsRewriteAction,
     ttl_secs: u32,
 ) -> Result<Vec<u8>, DnsError> {
+    synthesize_response(query_wire, ttl_secs, |_| action)
+}
+
+fn synthesize_response<A: std::borrow::Borrow<DnsRewriteAction>>(
+    query_wire: &[u8],
+    ttl_secs: u32,
+    select: impl FnOnce(DnsRecordType) -> A,
+) -> Result<Vec<u8>, DnsError> {
     let parsed = parse_message(query_wire)?;
     let question = parsed
         .question
@@ -546,20 +499,21 @@ pub fn synthesize_dnsrewrite_response(
         0x0000u16
     };
 
-    let (rcode, answer_rdata, include_soa): (u16, Option<(u16, Vec<u8>)>, bool) = match action {
-        DnsRewriteAction::Rcode(rc) => (u16::from(*rc & 0x0f), None, (*rc & 0x0f) == 3),
+    let action = select(question.record_type);
+    let (rcode, answer_rdata) = match action.borrow() {
+        DnsRewriteAction::Rcode(rc) => (u16::from(*rc & 0x0f), None),
         DnsRewriteAction::Ip(IpAddr::V4(v4)) => {
             if question.record_type == DnsRecordType::A {
-                (0, Some((1, v4.octets().to_vec())), false)
+                (0, Some((1u16, v4.octets().to_vec())))
             } else {
-                (0, None, false)
+                (0, None)
             }
         }
         DnsRewriteAction::Ip(IpAddr::V6(v6)) => {
             if question.record_type == DnsRecordType::Aaaa {
-                (0, Some((28, v6.octets().to_vec())), false)
+                (0, Some((28, v6.octets().to_vec())))
             } else {
-                (0, None, false)
+                (0, None)
             }
         }
         DnsRewriteAction::Cname(target) => {
@@ -567,7 +521,7 @@ pub fn synthesize_dnsrewrite_response(
                 normalize_domain(target).ok_or_else(|| DnsError::InvalidDomain(target.clone()))?;
             let mut rdata = Vec::with_capacity(norm.len() + 2);
             write_name(&mut rdata, &norm)?;
-            (0, Some((5, rdata)), false)
+            (0, Some((5, rdata)))
         }
         DnsRewriteAction::Txt(text) => {
             let bytes = text.as_bytes();
@@ -583,18 +537,27 @@ pub fn synthesize_dnsrewrite_response(
             if question.record_type == DnsRecordType::Txt
                 || question.record_type == DnsRecordType::Any
             {
-                (0, Some((16, rdata)), false)
+                (0, Some((16, rdata)))
             } else {
-                (0, None, false)
+                (0, None)
             }
         }
     };
 
+    let include_soa = rcode == 3;
     let flags: u16 = 0x8000 | 0x0080 | rd_bit | (rcode & 0x000f);
     let ancount = u16::from(answer_rdata.is_some());
     let nscount = u16::from(include_soa);
     let question_bytes = &query_wire[DNS_HEADER_LEN..question.question_end_offset];
-    let mut out = Vec::with_capacity(DNS_HEADER_LEN + question_bytes.len() + 96);
+    let rdlen = u16::try_from(answer_rdata.as_ref().map_or(0, |(_, data)| data.len()))
+        .map_err(|_| DnsError::MalformedPacket("answer RDATA exceeds u16"))?;
+    let mut out = Vec::with_capacity(
+        DNS_HEADER_LEN
+            + question_bytes.len()
+            + usize::from(ancount) * 12
+            + usize::from(rdlen)
+            + usize::from(nscount) * 96,
+    );
 
     out.extend_from_slice(&parsed.header.id.to_be_bytes());
     out.extend_from_slice(&flags.to_be_bytes());
@@ -609,8 +572,6 @@ pub fn synthesize_dnsrewrite_response(
         out.extend_from_slice(&rtype.to_be_bytes());
         out.extend_from_slice(&question.class.to_be_bytes());
         out.extend_from_slice(&ttl_secs.to_be_bytes());
-        let rdlen = u16::try_from(rdata.len())
-            .map_err(|_| DnsError::MalformedPacket("answer RDATA exceeds u16"))?;
         out.extend_from_slice(&rdlen.to_be_bytes());
         out.extend_from_slice(&rdata);
     }
