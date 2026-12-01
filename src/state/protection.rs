@@ -56,6 +56,9 @@ impl AppController {
         self.persist();
         let pending = self.pending_consent_action.take();
         match pending {
+            Some(ConsentPendingAction::StartCompatibility) => {
+                self.set_compatibility_mode(CompatibilityMode::Sharing);
+            }
             Some(ConsentPendingAction::EnableProtection { show_toast }) => {
                 if !self.requested_protection() {
                     self.toggle_protection_inner(show_toast);
@@ -108,6 +111,39 @@ impl AppController {
         let sample = self.pick_onboarding_sample_domain();
         self.test_domain_input.set(sample.clone());
         self.inspect_domain_text(&sample);
+    }
+
+    /// Expands the Protection Rule Inspector drawer, switches to the Protection tab if needed,
+    /// and requests scrolling the inspector section into view.
+    pub fn open_rule_inspector(&self) {
+        crate::ui::motion::animate_disclosure_layout();
+        let next = self.diagnostics_reveal_seq.get_untracked().wrapping_add(1);
+        batch(|| {
+            self.show_diagnostics.set(true);
+            self.diagnostics_reveal_seq.set(next);
+            self.active_tab.set(AppTab::Protection);
+        });
+        haptic(Haptic::Selection);
+    }
+
+    /// Consumes a pending programmatic request to scroll the Rule Inspector into view.
+    pub(crate) fn take_pending_diagnostics_reveal(&self) -> bool {
+        let seq = self.diagnostics_reveal_seq.get_untracked();
+        if seq == self.diagnostics_reveal_handled.get() {
+            return false;
+        }
+        self.diagnostics_reveal_handled.set(seq);
+        true
+    }
+
+    /// Consumes a pending programmatic request to focus the Rule Inspector domain input on desktop.
+    pub(crate) fn take_pending_diagnostics_focus(&self) -> bool {
+        let seq = self.diagnostics_reveal_seq.get_untracked();
+        if seq == self.diagnostics_focus_handled.get() {
+            return false;
+        }
+        self.diagnostics_focus_handled.set(seq);
+        self.platform.is_desktop
     }
 
     fn pick_onboarding_sample_domain(&self) -> String {
@@ -263,6 +299,22 @@ impl AppController {
     }
 
     fn toggle_protection_inner(&self, show_toast: bool) {
+        if self.is_mobile() {
+            let mode = self
+                .mobile_pairing
+                .with_untracked(|p| p.as_ref().map(|p| p.mode));
+            match mode {
+                Some(CompatibilityMode::Sharing) => {
+                    self.set_compatibility_mode(CompatibilityMode::Paused);
+                    return;
+                }
+                Some(CompatibilityMode::Paused) => {
+                    self.set_compatibility_mode(CompatibilityMode::Sharing);
+                    return;
+                }
+                _ => {}
+            }
+        }
         let prev = self.protection_enabled.get_untracked();
         let next = !self.requested_protection();
         if next && !self.privacy_consent_accepted.get_untracked() {
@@ -697,8 +749,7 @@ impl AppController {
                 }
             }
             PendingDeepLink::CheckDomain { domain } => {
-                self.active_tab.set(AppTab::Protection);
-                self.show_diagnostics.set(true);
+                self.open_rule_inspector();
                 self.test_domain_input.set(domain.clone());
                 self.inspect_domain_text(&domain);
             }

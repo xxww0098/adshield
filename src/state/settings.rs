@@ -427,6 +427,7 @@ impl AppController {
     /// Cleanly stops any active protection tunnel/proxy first, then erases all in-memory query
     /// logs, DNS cache, disk diagnostic logs, Android VPN prefs/files, and iOS App Group data.
     pub fn clear_all_local_data(&self) {
+        self.forget_compatibility();
         let seq = self.toggle_seq.get().wrapping_add(1);
         self.toggle_seq.set(seq);
         self.ios_requested.set(None);
@@ -610,6 +611,7 @@ impl AppController {
         if !self.reset_rules() {
             return;
         }
+        self.forget_compatibility();
         let seq = self.toggle_seq.get().wrapping_add(1);
         self.toggle_seq.set(seq);
         self.ios_requested.set(None);

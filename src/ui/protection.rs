@@ -15,8 +15,8 @@ use nsh_core::{
 
 use crate::{
     state::{
-        AppController, AppTab, ExportFormat, FilterSubTab, MobileNotifStatusKind, QueryLogEntry,
-        TELEMETRY_WAVE_BUCKETS, can_quick_override_domain,
+        AppController, AppTab, CompatibilityMode, ExportFormat, FilterSubTab,
+        MobileNotifStatusKind, QueryLogEntry, TELEMETRY_WAVE_BUCKETS, can_quick_override_domain,
     },
     ui::{
         icons::{
@@ -242,8 +242,168 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
         )
 }
 
-/// Hero `Status` card with clear plain-language copy and 10-lobe scalloped one-tap switch.
 fn hero_status_card(ctrl: AppController) -> View {
+    if !ctrl.is_mobile() {
+        return vpn_status_card(ctrl);
+    }
+    let normal = ctrl.clone();
+    let alternative = ctrl.clone();
+    let enter = ctrl.clone();
+    let enabled = ctrl.protection_enabled;
+    let pending = ctrl.ios_requested;
+    let language = ctrl.language;
+    let accent = ctrl.accent;
+    let pairing = ctrl.mobile_pairing;
+    let selected = move || {
+        pairing.with(|p| {
+            p.as_ref()
+                .is_some_and(|p| p.mode != CompatibilityMode::LocalVpn)
+        })
+    };
+    view()
+        .gap_2()
+        .child(when(
+            move || !selected(),
+            move || vpn_status_card(normal.clone()),
+        ))
+        .child(when(selected, move || {
+            compatibility_card(alternative.clone())
+        }))
+        .child(when(
+            move || !selected() && !enabled.get() && pending.get().is_none(),
+            move || {
+                let ctrl = enter.clone();
+                let error = ctrl.compatibility_error;
+                view()
+                    .gap_2()
+                    .child(action_button(
+                        move || SharedString::from(language.get().resolve().compat_entry()),
+                        "Use with my VPN",
+                        false,
+                        accent,
+                        move || ctrl.set_compatibility_mode(CompatibilityMode::Sharing),
+                    ))
+                    .child(inline_field_error(error))
+            },
+        ))
+}
+
+fn compatibility_card(ctrl: AppController) -> View {
+    let ios = ctrl.platform.is_ios;
+    let language = ctrl.language;
+    let accent = ctrl.accent;
+    let pairing = ctrl.mobile_pairing;
+    let status = ctrl.compatibility_status;
+    let limited = ctrl.compatibility_limited;
+    let error = ctrl.compatibility_error;
+    let paused = move || {
+        pairing.with(|p| {
+            p.as_ref()
+                .is_some_and(|p| p.mode == CompatibilityMode::Paused)
+        })
+    };
+    let toggle = ctrl.clone();
+    let copy_script = ctrl.clone();
+    let copy_yaml = ctrl.clone();
+    let retry = ctrl.clone();
+    card()
+        .test_id("vpn-compatibility-card")
+        .gap_3()
+        .child(card_header(ICON_SHIELD, move || {
+            SharedString::from(language.get().resolve().compat_title())
+        }))
+        .child(
+            text(move || {
+                language
+                    .get()
+                    .resolve()
+                    .compat_status(status.get(), paused())
+            })
+            .text_size(px(Type::BODY))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(Palette::TEXT_PRIMARY),
+        )
+        .child(
+            text(move || language.get().resolve().compat_setup(ios))
+                .text_size(px(Type::LABEL))
+                .text_pretty()
+                .text_color(Palette::TEXT_SECONDARY),
+        )
+        .child(when(
+            move || limited.get() > 0,
+            move || {
+                text(move || language.get().resolve().compat_limited(limited.get()))
+                    .text_size(px(Type::CAPTION))
+                    .text_pretty()
+                    .text_color(Palette::TEXT_SECONDARY)
+            },
+        ))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().compat_script(ios)),
+                    if ios {
+                        "Share Clash Mi script"
+                    } else {
+                        "Copy FlClash script"
+                    },
+                    true,
+                    accent,
+                    move || copy_script.provide_compatibility_script(),
+                ))
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().compat_copy_yaml()),
+                    "Copy Mihomo YAML",
+                    false,
+                    accent,
+                    move || copy_yaml.copy_mihomo_yaml(),
+                )),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .child(action_button(
+                    move || {
+                        SharedString::from(language.get().resolve().hero_toggle_action(!paused()))
+                    },
+                    "Toggle Protection",
+                    false,
+                    accent,
+                    move || toggle.toggle_protection(),
+                ))
+                .child(action_button(
+                    move || SharedString::from(language.get().resolve().compat_local()),
+                    "Use local VPN mode",
+                    false,
+                    accent,
+                    move || ctrl.set_compatibility_mode(CompatibilityMode::LocalVpn),
+                )),
+        )
+        .child(when(
+            move || error.get().is_some(),
+            move || {
+                let retry = retry.clone();
+                view()
+                    .gap_2()
+                    .child(inline_field_error(error))
+                    .child(action_button(
+                        move || SharedString::from(language.get().resolve().btn_retry()),
+                        "Retry VPN compatibility",
+                        false,
+                        accent,
+                        move || retry.restore_compatibility(),
+                    ))
+            },
+        ))
+}
+
+/// Hero `Status` card with the local VPN/desktop protection switch.
+fn vpn_status_card(ctrl: AppController) -> View {
     let toggle_ctrl = ctrl.clone();
     let retry_vpn = ctrl.clone();
     let dis_vpn = ctrl.clone();
@@ -1664,7 +1824,7 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                                 false,
                                 accent,
                                 move || {
-                                    mc.show_diagnostics.set(true);
+                                    mc.open_rule_inspector();
                                 },
                             )
                         })),
@@ -2266,9 +2426,32 @@ fn diagnostics_disclosure(ctrl: AppController) -> impl IntoElement {
     let show = ctrl.show_diagnostics;
     let language = ctrl.language;
     let accent = ctrl.accent;
-    let body_ctrl = ctrl;
+    let body_ctrl = ctrl.clone();
+    let section_ref = element_ref();
+    let reveal_seq = ctrl.diagnostics_reveal_seq;
+    let reveal_effect_ctrl = ctrl.clone();
+    let reveal_layout_ctrl = ctrl;
+    let reveal_if_pending = move |c: &AppController| {
+        if section_ref.node().is_some() && c.take_pending_diagnostics_reveal() {
+            section_ref.reveal(
+                RevealOptions::default()
+                    .vertical(ScrollAlignment::Start)
+                    .animated(!reduce_motion()),
+            );
+        }
+    };
+
+    effect(move || {
+        let _ = reveal_seq.get();
+        reveal_if_pending(&reveal_effect_ctrl);
+    });
 
     view()
+        .test_id("diagnostics-disclosure")
+        .element_ref(&section_ref)
+        .on_layout(move |_: &Bounds<Points>| {
+            reveal_if_pending(&reveal_layout_ctrl);
+        })
         .gap(px(Space::ITEM))
         .child(disclosure_button(
             ICON_SEARCH,
@@ -2303,6 +2486,20 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
     let last_inspection = ctrl.last_inspection;
     let accent = ctrl.accent;
     let language = ctrl.language;
+    let input_ref = element_ref();
+    let reveal_seq = ctrl.diagnostics_reveal_seq;
+    let focus_effect_ctrl = ctrl.clone();
+    let focus_layout_ctrl = ctrl.clone();
+    let focus_if_pending = move |c: &AppController| {
+        if input_ref.node().is_some() && c.take_pending_diagnostics_focus() {
+            input_ref.focus();
+        }
+    };
+
+    effect(move || {
+        let _ = reveal_seq.get();
+        focus_if_pending(&focus_effect_ctrl);
+    });
 
     card()
         .gap_3()
@@ -2321,7 +2518,11 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                         },
                         "Test Domain Input",
                         move |submitted: &str| submit_ctrl.inspect_domain_text(submitted),
-                    ),
+                    )
+                    .element_ref(&input_ref)
+                    .on_layout(move |_: &Bounds<Points>| {
+                        focus_if_pending(&focus_layout_ctrl);
+                    }),
                     action_button(
                         move || SharedString::from(language.get().resolve().btn_check()),
                         "Check Domain",

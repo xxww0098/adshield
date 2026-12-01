@@ -284,7 +284,13 @@ nsh test
 
 ### 平台部署说明与物理边界
 
-- **保留正在使用的 VPN**。暂停 AdShield 防护，打开 **规则 → 规则导出 → DNS 规则**，将列表复制到支持 AdGuard DNS 规则的 VPN 或解析器中。修改规则后需重新导入。
+- **在 iPhone、iPad 或安卓上保留正在使用的 VPN**。打开 **防护 → 与现有 VPN 共用**，每台设备只需在当前 VPN 配置中设置一次。
+
+  - **安卓 FlClash**。复制脚本，将它设为当前配置的扩展脚本。
+  - **iPhone 或 iPad 上的 Clash Mi**。将分享的 `adshield.js` 存入「文件」，在自定义覆写中按 JavaScript 文件导入，并在当前配置中选用它。
+  - **其他支持 HTTP 规则订阅和子规则的 Mihomo 客户端**。合并复制的 YAML，保留已有订阅和分流规则，把 AdShield 路由规则放在首位。
+
+  已有自定义覆写时，可将 YAML 合并到现有配置。将 VPN 设为**规则模式**。首次配置后打开 AdShield，看到**当前规则已被完整读取**即可确认同步。VPN 在本机缓存域名规则，放行的连接沿用原有路由。修改规则、更新订阅或暂停防护会在下次成功刷新时生效。AdShield 休眠时，VPN 使用缓存。此模式适用于域名级过滤，网页元素、URL 路径和部分 DNS 专用条件需要其他过滤方式。要解除配对，从 VPN 的当前配置中移除 AdShield 覆写即可。
 - **桌面端（macOS / Windows / Linux）**：经用户确认后默认运行零证书 Layer 1 过滤代理（`127.0.0.1:17890`，直连目标通过已配置的加密 DNS 解析器解析，串联上游代理时保持域名透传）与本地 UDP/TCP DNS 代理（优先绑定 `127.0.0.1:5353`，若 `5353` 已被占用则自动回退到系统分配的回环端口并在界面展示实际监听地址）。macOS 在系统代理空闲时自动配置代理并合并局域网绕过域。已有 VPN 提供单一固定代理时，可将浏览器代理指向 AdShield 的本地地址，流量过滤后会转发给该代理。启用 PAC、自动发现或多个不同代理地址时，保留系统既有路由。签名版 macOS 发布包可通过 [`scripts/package-macos-full.sh`](./scripts/package-macos-full.sh) 打包 Tier 1 `NETransparentProxyProvider` 与 `SMAppService.daemon` 助手。Windows 与 Linux 可在 **设置 -> 高级设置** 中一键复制 DNS 测试命令（Windows 使用 `nslookup -port=...`，因为 `Resolve-DnsName` 仅支持 53 端口；Linux 提供 `dig` / `resolvectl`）与 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` 代理环境变量命令。
 - **可选 Layer 2 HTTPS 过滤与 Anti-DPI 能力边界**：
   - 开启可选 Layer 2 HTTPS 过滤后，AdShield 会在应用数据目录持久化生成本机专属根证书（私钥严格 `0600` 权限，重启复用，执行「清除所有本地数据」时同步销毁）并通过 `http://local.adshield.internal/cert.cer` 实时提供下载。在零特权系统代理模式下，AdShield **不会**静默修改系统受信任根证书库，用户须在操作系统或浏览器中手动安装并信任该证书。

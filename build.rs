@@ -87,6 +87,7 @@ fn main() {
             "Foundation",
             "NetworkExtension",
             "SafariServices",
+            "UIKit",
             "UserNotifications",
         ] {
             println!("cargo:rustc-link-lib=framework={framework}");

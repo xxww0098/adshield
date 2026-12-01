@@ -9,19 +9,19 @@ impl Lang {
     pub const fn ios_vpn_unavailable(self) -> &'static str {
         match self {
             Self::En => {
-                "Could not confirm the iOS VPN status. To keep your VPN, export DNS Rules from Filters."
+                "Could not confirm the iOS VPN status. To keep a Mihomo VPN connected, select Use with my VPN."
             }
             Self::ZhHans => {
-                "无法确认 iOS VPN 状态。要继续使用现有 VPN，可在过滤器中导出 DNS 规则。"
+                "无法确认 iOS VPN 状态。若要保留 Mihomo VPN 连接，请选择「与现有 VPN 共用」。"
             }
             Self::ZhHant => {
-                "無法確認 iOS VPN 狀態。要繼續使用現有 VPN，可在過濾器中匯出 DNS 規則。"
+                "無法確認 iOS VPN 狀態。若要保留 Mihomo VPN 連線，請選擇「與現有 VPN 共用」。"
             }
             Self::Ja => {
-                "iOS VPN の状態を確認できません。既存の VPN にはフィルターから DNS ルールを書き出せます。"
+                "iOS VPN の状態を確認できません。Mihomo VPN を使い続けるには「利用中の VPN と併用」を選びます。"
             }
             Self::Ko => {
-                "iOS VPN 상태를 확인할 수 없습니다. 기존 VPN에는 필터에서 DNS 규칙을 내보내세요."
+                "iOS VPN 상태를 확인할 수 없습니다. Mihomo VPN을 계속 사용하려면 ‘기존 VPN과 함께 사용’을 선택하세요."
             }
         }
     }
@@ -282,7 +282,7 @@ impl Lang {
     pub const fn simple_platform_note(self, os: Os) -> &'static str {
         match (self, os) {
             (Self::En, Os::Ios | Os::Android) => {
-                "Local protection uses the VPN connection. To keep your VPN, open Filters → Export → DNS Rules."
+                "Using a Mihomo VPN? Select Use with my VPN to filter domains on this device."
             }
             (Self::En, Os::MacOs | Os::Linux | Os::Windows) => {
                 "On-device encrypted DNS & tracker firewall ready with quiet system tray controls."
@@ -292,7 +292,7 @@ impl Lang {
             }
 
             (Self::ZhHans, Os::Ios | Os::Android) => {
-                "本地防护需要使用 VPN 连接。要继续使用自己的 VPN，请前往「规则 → 规则导出 → DNS 规则」。"
+                "使用 Mihomo 客户端时，可选择「与现有 VPN 共用」在本机过滤域名。"
             }
             (Self::ZhHans, Os::MacOs | Os::Linux | Os::Windows) => {
                 "本机隐私过滤引擎已就绪，支持菜单栏 / 系统托盘一键开关。"
@@ -302,7 +302,7 @@ impl Lang {
             }
 
             (Self::ZhHant, Os::Ios | Os::Android) => {
-                "本機防護需要使用 VPN 連線。若要繼續使用自己的 VPN，請前往「規則 → 規則匯出 → DNS 規則」。"
+                "使用 Mihomo 用戶端時，可選擇「與現有 VPN 共用」在本機過濾網域。"
             }
             (Self::ZhHant, Os::MacOs | Os::Linux | Os::Windows) => {
                 "本機隱私過濾引擎已就緒，支援選單列 / 系統匣一鍵開關。"
@@ -312,7 +312,7 @@ impl Lang {
             }
 
             (Self::Ja, Os::Ios | Os::Android) => {
-                "端末の保護は VPN 接続を使用します。お使いの VPN を維持するには「フィルタ → エクスポート → DNS ルール」を開いてください。"
+                "Mihomo をお使いの場合、「利用中の VPN と併用」で端末内のドメインフィルタを利用できます。"
             }
             (Self::Ja, Os::MacOs | Os::Linux | Os::Windows) => {
                 "ローカルプライバシー保護エンジン準備完了。トレイからワンクリックで切替可能。"
@@ -322,7 +322,7 @@ impl Lang {
             }
 
             (Self::Ko, Os::Ios | Os::Android) => {
-                "로컬 보호는 VPN 연결을 사용합니다. 현재 VPN을 유지하려면 필터 → 내보내기 → DNS 규칙을 여세요."
+                "Mihomo 사용자는 ‘기존 VPN과 함께 사용’을 선택해 기기에서 도메인을 필터링할 수 있습니다."
             }
             (Self::Ko, Os::MacOs | Os::Linux | Os::Windows) => {
                 "로컬 개인정보 보호 엔진이 준비되었으며 시스템 트레이에서 간편하게 제어할 수 있습니다."

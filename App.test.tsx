@@ -365,7 +365,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     const missing = await open(".", { platform: "ios", storage });
     expect(missing.texts()).toContain("Protection Paused");
     await missing.press("label:Toggle Protection");
-    await missing.waitUntil(() => missing.texts().some(t => t.includes("DNS Rules")));
+    await missing.waitUntil(() => missing.texts().some(t => t.includes("Could not confirm the iOS VPN status")));
     expect(missing.texts()).toContain("Protection Paused");
 
     const app = await open(".", { platform: "ios", storage, host: { handlers: {
@@ -383,6 +383,54 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
   });
 
   for (const platform of ["android", "ios"] as const) {
+    test(`Local VPN compatibility on ${platform}: pairs once and pauses without taking the tunnel`, async () => {
+      const app = await open(".", {
+        platform, width: platform === "android" ? 320 : 390, height: 844,
+        host: { handlers: iosVpnHandlers() },
+      });
+      await app.press("label:Use with my VPN");
+      await app.press("label:Agree & Enable");
+      await app.waitUntil(() => app.texts().includes("Waiting for the VPN to fetch this revision"));
+      if (platform === "ios") {
+        await app.onShare({action: "shared"});
+        await app.press("label:Share Clash Mi script");
+        await app.waitUntil(() => app.texts().includes("Shared adshield.js"));
+        expect(app.shares()[0].files[0]).toMatch(/adshield\.js$/);
+      } else {
+        await app.press("label:Copy FlClash script");
+        expect(app.clipboard()).toContain("function main(config)");
+      }
+      await app.press("label:Copy Mihomo YAML");
+      const setup = app.clipboard()!;
+      expect(setup).toContain("http://127.0.0.1:");
+      expect(setup).toContain("adshield-user-important-allow,PASS");
+      await addCustomRule(app, "||ads.example.test^");
+      await app.press("label:Toggle Protection");
+      expect(app.texts()).toContain("Paused · the VPN will clear these rules on refresh");
+      await app.press("label:Toggle Protection");
+      await app.waitUntil(() => app.texts().includes("Waiting for the VPN to fetch this revision"));
+      await app.press("label:Copy Mihomo YAML");
+      expect(app.clipboard()).toBe(setup);
+      expect(app.host.calls().some((c) => c.name === "vpn.setEnabled")).toBe(false);
+      const storage = app.storage();
+      const reopened = await open(".", { platform, storage, host: { handlers: iosVpnHandlers() } });
+      await reopened.waitUntil(() => reopened.texts().some(t => t.includes("Local rule subscription unavailable")));
+      expect(reopened.texts()).not.toContain("Waiting for the VPN to fetch this revision");
+      // Release the first test app's listener while keeping its saved pairing in the reopened app.
+      await app.press("label:Settings");
+      app.onDialog((d) => d.buttons.includes("Clear Local Data") ? "Clear Local Data" : null);
+      await app.press("label:Clear All Local Data & Logs");
+      await app.press("label:Protection");
+      expect(app.texts()).toContain("Use with my VPN");
+      await reopened.press("label:Retry VPN compatibility");
+      await reopened.waitUntil(() => reopened.texts().includes("Waiting for the VPN to fetch this revision"));
+      await reopened.press("label:Copy Mihomo YAML");
+      expect(reopened.clipboard()).toBe(setup);
+      await reopened.press("label:Use local VPN mode");
+      expect(reopened.texts()).toContain("Protection Paused");
+      expect(reopened.host.calls().some((c) => c.name === "vpn.setEnabled")).toBe(false);
+    });
+
     test(`VPN coexistence on ${platform}: exports DNS rules on a paused phone without requesting a tunnel`, async () => {
       const width = platform === "android" ? 320 : 390;
       const app = await open(".", {
@@ -1417,5 +1465,71 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(statusData.title ?? "").not.toContain("Cloudflare");
     expect(statusData.body ?? "").not.toContain("Cloudflare");
     expect(statusData.body ?? "").not.toMatch(/\d+ blocked/i);
+  });
+
+  test("Quick setup More Tests (更多检测) and empty Activity orient button expand and scroll Rule Inspector into view", async () => {
+    const assertInViewport = (
+      box: ReturnType<OpenedApp["layout"]>,
+      viewportHeight: number
+    ) => {
+      expect(box).not.toBeNull();
+      expect(box!.hidden).toBe(false);
+      expect(box!.clipped).toBe(false);
+      expect(box!.y).toBeGreaterThanOrEqual(0);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(viewportHeight);
+    };
+
+    // 1. macOS Desktop (1040x720, zh-CN): clicking "更多检测" opens & scrolls Rule Inspector into view
+    const mac = await open(".", {
+      platform: "macos",
+      width: 1040,
+      height: 720,
+      locale: "zh-CN",
+    });
+    await acceptConsentAndEnable(mac);
+    await addCustomRule(mac, "||doubleclick.net^");
+    await mac.press("label:Test Sample Tracker Domain");
+    expect(mac.layout("label:Open Rule Inspector")).not.toBeNull();
+    expect(mac.layout("label:Test Domain Input")).toBeNull();
+
+    await mac.press("label:Open Rule Inspector");
+    assertInViewport(mac.layout("label:Toggle Rule Diagnostics"), 720);
+    assertInViewport(mac.layout("label:Test Domain Input"), 720);
+
+    // Clicking "更多检测" again after scrolling back up re-reveals the open inspector
+    await mac.press("label:Open Rule Inspector");
+    assertInViewport(mac.layout("label:Test Domain Input"), 720);
+
+    // 2. iOS Mobile (390x844, zh-CN): tapping "更多检测" scrolls far-below Rule Inspector into view
+    const ios = await open(".", {
+      platform: "ios",
+      width: 390,
+      height: 844,
+      safeArea: { top: 47, bottom: 34 },
+      locale: "zh-CN",
+      host: { handlers: iosVpnHandlers() },
+    });
+    await acceptConsentAndEnable(ios);
+    await addCustomRule(ios, "||doubleclick.net^");
+    await ios.press("label:Test Sample Tracker Domain");
+    expect(ios.layout("label:Open Rule Inspector")).not.toBeNull();
+    expect(ios.layout("label:Test Domain Input")).toBeNull();
+
+    await ios.press("label:Open Rule Inspector");
+    assertInViewport(ios.layout("label:Toggle Rule Diagnostics"), 844);
+    assertInViewport(ios.layout("label:Test Domain Input"), 844);
+
+    // 3. Cross-tab navigation from empty Activity CTA ("Orient From Empty Activity")
+    const crossTab = await open(".", {
+      platform: "macos",
+      width: 1040,
+      height: 720,
+      locale: "en-US",
+    });
+    await acceptConsentAndEnable(crossTab);
+    await crossTab.press("label:Activity");
+    await crossTab.press("label:Orient From Empty Activity");
+    assertInViewport(crossTab.layout("label:Toggle Rule Diagnostics"), 720);
+    assertInViewport(crossTab.layout("label:Test Domain Input"), 720);
   });
 });

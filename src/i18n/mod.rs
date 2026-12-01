@@ -14,6 +14,7 @@
 //! while preserving compile-time exhaustiveness across every supported locale.
 
 mod activity;
+mod compatibility;
 mod desktop;
 mod filters;
 mod modals_mobile;

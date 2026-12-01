@@ -623,19 +623,19 @@ impl Lang {
     pub const fn export_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "To keep your VPN connected, leave AdShield protection paused and import DNS Rules into a client that supports AdGuard DNS filters."
+                "Export a snapshot for clients that accept AdGuard DNS filters, Safari content blockers, or an Apple DNS profile."
             }
             Self::ZhHans => {
-                "要保留当前 VPN 连接，可暂停 AdShield 防护，将「DNS 规则」导入支持 AdGuard DNS 规则的客户端。"
+                "导出当前规则或配置，供支持 AdGuard DNS 规则、Safari 内容拦截或 Apple DNS 描述文件的客户端使用。"
             }
             Self::ZhHant => {
-                "若要保留目前的 VPN 連線，可暫停 AdShield 防護，將「DNS 規則」匯入支援 AdGuard DNS 規則的用戶端。"
+                "匯出目前的規則或設定，供支援 AdGuard DNS 規則、Safari 內容阻擋或 Apple DNS 描述檔的用戶端使用。"
             }
             Self::Ja => {
-                "VPN を使い続けるには、AdShield の保護を一時停止し、「DNS ルール」を AdGuard DNS フィルタ対応のクライアントに読み込んでください。"
+                "現在のルールや設定を AdGuard DNS フィルタ、Safari コンテンツブロッカー、Apple DNS プロファイル用に書き出せます。"
             }
             Self::Ko => {
-                "현재 VPN을 유지하려면 AdShield 보호를 일시 정지하고 AdGuard DNS 필터를 지원하는 클라이언트에 DNS 규칙을 가져오세요."
+                "현재 규칙이나 설정을 AdGuard DNS 필터, Safari 콘텐츠 차단기 또는 Apple DNS 프로필용으로 내보낼 수 있습니다."
             }
         }
     }

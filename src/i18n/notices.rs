@@ -420,8 +420,7 @@ impl Lang {
     }
 
     #[must_use]
-    pub fn notice_shared_export(self, fmt: ExportFormat) -> String {
-        let label = self.export_format_label(fmt);
+    pub fn notice_shared(self, label: &str) -> String {
         match self {
             Self::En => format!("Shared {label}"),
             Self::ZhHans => format!("已分享 {label}"),

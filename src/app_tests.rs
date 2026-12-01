@@ -1751,3 +1751,148 @@ fn adaptive_screens_commit_cleanly_across_phone_landscape_tablet_and_narrow_desk
     }
     let _ = AppTab::Protection;
 }
+
+#[test]
+fn open_rule_inspector_expands_switches_tab_and_emits_scroll_command() {
+    use crate::{
+        state::{AppController, AppTab},
+        ui::protection::protection_screen,
+    };
+    use nsh_core::{
+        Command, Core, EventKind, EventPayload, MountItem, Points,
+        element::{Environment, Root},
+        geometry::{point, size},
+        prelude::*,
+    };
+
+    std::thread_local! {
+        static OPEN_SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        static CROSS_TAB_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[nsh_core::prelude::component]
+    fn InspectorRevealProbe() -> impl nsh_core::prelude::IntoElement {
+        let ctrl = AppController::init();
+        assert!(!ctrl.show_diagnostics.get_untracked());
+        assert_eq!(ctrl.diagnostics_reveal_seq.get_untracked(), 0);
+
+        let same_tab_ctrl = ctrl.clone();
+        let cross_tab_ctrl = ctrl.clone();
+        let screen_ctrl = ctrl.clone();
+
+        view()
+            .flex_1()
+            .child(when(
+                move || screen_ctrl.active_tab.get() == AppTab::Protection,
+                move || protection_screen(ctrl.clone()),
+            ))
+            .child(
+                view()
+                    .size_0()
+                    .test_id("probe-open-inspector")
+                    .on_press(move || {
+                        same_tab_ctrl.open_rule_inspector();
+                        assert!(same_tab_ctrl.show_diagnostics.get_untracked());
+                        assert_eq!(same_tab_ctrl.active_tab.get_untracked(), AppTab::Protection);
+                        OPEN_SEQ
+                            .with(|s| s.set(same_tab_ctrl.diagnostics_reveal_seq.get_untracked()));
+                    }),
+            )
+            .child(
+                view()
+                    .size_0()
+                    .test_id("probe-switch-and-open")
+                    .on_press(move || {
+                        cross_tab_ctrl.active_tab.set(AppTab::Activity);
+                        cross_tab_ctrl.open_rule_inspector();
+                        CROSS_TAB_OK.with(|ok| {
+                            ok.set(
+                                cross_tab_ctrl.show_diagnostics.get_untracked()
+                                    && cross_tab_ctrl.active_tab.get_untracked()
+                                        == AppTab::Protection,
+                            )
+                        });
+                        OPEN_SEQ
+                            .with(|s| s.set(cross_tab_ctrl.diagnostics_reveal_seq.get_untracked()));
+                    }),
+            )
+    }
+
+    let mut core = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(1040.0), Points(720.0)),
+    );
+    core.set_environment(Environment {
+        os: nsh_core::platform::Os::MacOs,
+        window: size(Points(1040.0), Points(720.0)),
+        ..Default::default()
+    });
+    core.mount_root(&Root::of::<InspectorRevealProbe>());
+    let initial = core.commit().expect("initial protection commit");
+
+    let open_id = initial
+        .items
+        .iter()
+        .find_map(|item| match item {
+            MountItem::ViewProps { id, props }
+                if props.test_id.as_deref() == Some("probe-open-inspector") =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        })
+        .expect("probe-open-inspector node id");
+    let cross_id = initial
+        .items
+        .iter()
+        .find_map(|item| match item {
+            MountItem::ViewProps { id, props }
+                if props.test_id.as_deref() == Some("probe-switch-and-open") =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        })
+        .expect("probe-switch-and-open node id");
+
+    // 1. Triggering open_rule_inspector() on Protection expands diagnostics and scrolls into view.
+    assert!(core.component_event(open_id, EventKind::Press, &EventPayload::None));
+    assert_eq!(OPEN_SEQ.with(|s| s.get()), 1);
+    let batch = core.commit().expect("open_rule_inspector mount batch");
+    let (scroll_id, scroll_y) = batch
+        .items
+        .iter()
+        .find_map(|item| match item {
+            MountItem::Command {
+                id,
+                command: Command::ScrollTo { y, .. },
+            } if y.0 > 0.0 => Some((*id, y.0)),
+            _ => None,
+        })
+        .expect("expected Command::ScrollTo with y > 0 after open_rule_inspector()");
+    assert!(scroll_y > 0.0);
+
+    // 2. Simulate scrolling back to top, then re-clicking while already open: re-emits ScrollTo.
+    core.set_scroll_offset(scroll_id, point(px(0.0), px(0.0)), 1);
+    assert!(core.component_event(open_id, EventKind::Press, &EventPayload::None));
+    assert_eq!(OPEN_SEQ.with(|s| s.get()), 2);
+    let repeat_batch = core.commit().expect("repeat open_rule_inspector batch");
+    assert!(
+        repeat_batch.items.iter().any(|item| matches!(
+            item,
+            MountItem::Command {
+                id,
+                command: Command::ScrollTo { y, .. },
+            } if *id == scroll_id && y.0 > 0.0
+        )),
+        "expected repeat open_rule_inspector() to scroll back to diagnostics, got: {:?}",
+        repeat_batch.items
+    );
+
+    // 3. Starting from another tab updates active_tab back to Protection and bumps reveal seq.
+    CROSS_TAB_OK.with(|ok| ok.set(false));
+    assert!(core.component_event(cross_id, EventKind::Press, &EventPayload::None));
+    assert!(CROSS_TAB_OK.with(|ok| ok.get()));
+    assert_eq!(OPEN_SEQ.with(|s| s.get()), 3);
+    let _ = core.commit();
+}

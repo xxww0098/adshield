@@ -44,7 +44,7 @@ pub(super) fn clean_shared_exports(cache: &std::path::Path, all: bool) {
 #[cfg(not(target_arch = "wasm32"))]
 fn write_share_attachment(
     cache: &std::path::Path,
-    fmt: ExportFormat,
+    filename: &'static str,
     content: &str,
 ) -> std::io::Result<std::path::PathBuf> {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -62,7 +62,7 @@ fn write_share_attachment(
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(&dir)?;
-    let path = dir.join(fmt.filename());
+    let path = dir.join(filename);
     if let Err(err) = std::fs::write(&path, content) {
         let _ = std::fs::remove_dir_all(dir);
         return Err(err);
@@ -744,6 +744,49 @@ impl AppController {
             })
             .filter_map(|rec| self.reserve_download(rec.id, rec.url))
             .collect();
+        self.refresh_reserved_subscriptions(stale);
+    }
+
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    pub(super) fn refresh_compatibility_subscriptions(&self) {
+        if self.syncing_count.get() > 0
+            || !self.ui_visible.get_untracked()
+            || !self.mobile_pairing.with_untracked(|p| {
+                p.as_ref()
+                    .is_some_and(|p| p.mode == CompatibilityMode::Sharing)
+            })
+        {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if self
+            .last_compat_source_check
+            .get()
+            .is_some_and(|t| now.duration_since(t) < Duration::from_secs(300))
+        {
+            return;
+        }
+        let Some(dir) = persistence::mobile_subscription_cache_dir() else {
+            return;
+        };
+        self.last_compat_source_check.set(Some(now));
+        let checked_at = std::time::SystemTime::now();
+        let stale = self
+            .subscriptions
+            .get_untracked()
+            .into_iter()
+            .filter(|r| {
+                r.enabled
+                    && r.url.starts_with("https://")
+                    && persistence::mobile_subscription_due(&dir, &r.id, checked_at)
+            })
+            .filter_map(|r| self.reserve_download(r.id, r.url))
+            .collect();
+        self.refresh_reserved_subscriptions(stale);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn refresh_reserved_subscriptions(&self, stale: Vec<SubscriptionDownload>) {
         if stale.is_empty() {
             return;
         }
@@ -1307,17 +1350,33 @@ impl AppController {
         self.ensure_export_ready();
         let content = self.export_content.get_untracked();
         let fmt = self.export_format.get_untracked();
+        let file =
+            (self.is_mobile() && content.len() > MOBILE_EXPORT_TEXT_LIMIT).then(|| fmt.filename());
+        self.share_content(
+            self.lang_untracked().export_format_label(fmt),
+            content,
+            file,
+            self.export_error,
+        );
+    }
+
+    pub(super) fn share_content(
+        &self,
+        label: &'static str,
+        content: String,
+        file: Option<&'static str>,
+        error: Signal<Option<String>>,
+    ) {
         let ctrl = self.clone();
         drop(self.spawn_root(async move {
-            let req = ShareRequest::new().title(format!("AdShield {}", fmt.label()));
+            let req = ShareRequest::new().title(format!("AdShield {label}"));
             #[cfg(not(target_arch = "wasm32"))]
-            let (req, attachment) = if ctrl.is_mobile() && content.len() > MOBILE_EXPORT_TEXT_LIMIT
-            {
+            let (req, attachment) = if let Some(filename) = file {
                 let result = tokio::task::spawn_blocking(move || {
                     let cache = share_cache_dir()?;
                     #[cfg(any(target_os = "android", target_os = "ios"))]
                     clean_shared_exports(&cache, false);
-                    write_share_attachment(&cache, fmt, &content)
+                    write_share_attachment(&cache, filename, &content)
                 })
                 .await
                 .map_err(std::io::Error::other)
@@ -1325,7 +1384,7 @@ impl AppController {
                 match result {
                     Ok(path) => (req.file(path.clone()), Some(path)),
                     Err(err) => {
-                        ctrl.export_error.set(Some(
+                        error.set(Some(
                             ctrl.lang_untracked()
                                 .notice_file_write_failed(&err.to_string()),
                         ));
@@ -1336,7 +1395,10 @@ impl AppController {
                 (req.text(content), None)
             };
             #[cfg(target_arch = "wasm32")]
-            let req = req.text(content);
+            let req = {
+                let _ = file;
+                req.text(content)
+            };
             let result = share(req).await;
             let shared = result
                 .as_ref()
@@ -1351,17 +1413,16 @@ impl AppController {
             }
             match result {
                 Ok(_) if shared => {
-                    ctrl.export_error.set(None);
+                    error.set(None);
                     haptic(Haptic::Notification(HapticNotification::Success));
-                    ctrl.show_status_toast(ctrl.lang_untracked().notice_shared_export(fmt));
+                    ctrl.show_status_toast(ctrl.lang_untracked().notice_shared(label));
                 }
                 Ok(_) => {
-                    ctrl.export_error.set(None);
+                    error.set(None);
                     ctrl.show_status_toast(ctrl.lang_untracked().notice_share_cancelled());
                 }
                 Err(_) => {
-                    ctrl.export_error
-                        .set(Some(ctrl.lang_untracked().notice_share_failed().to_owned()));
+                    error.set(Some(ctrl.lang_untracked().notice_share_failed().to_owned()));
                 }
             }
         }));
@@ -1860,12 +1921,13 @@ mod export_tests {
             .collect();
         assert_eq!(text.len(), 1_468_890);
         let cache = std::env::temp_dir();
-        let first = write_share_attachment(&cache, ExportFormat::DnsRules, &text).unwrap();
-        let second = write_share_attachment(&cache, ExportFormat::DnsRules, "例外\n").unwrap();
+        let name = ExportFormat::DnsRules.filename();
+        let first = write_share_attachment(&cache, name, &text).unwrap();
+        let second = write_share_attachment(&cache, name, "例外\n").unwrap();
         assert_ne!(first, second);
         assert_eq!(std::fs::read(&first).unwrap(), text.as_bytes());
         assert_eq!(std::fs::read(&second).unwrap(), "例外\n".as_bytes());
-        assert!(write_share_attachment(&first, ExportFormat::DnsRules, "").is_err());
+        assert!(write_share_attachment(&first, name, "").is_err());
         for path in [first, second] {
             assert_eq!(path.file_name().unwrap(), "adshield-dns-rules.txt");
             std::fs::remove_dir_all(path.parent().unwrap()).unwrap();

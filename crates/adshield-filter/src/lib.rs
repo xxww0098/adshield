@@ -9,6 +9,7 @@ pub mod error;
 pub mod export;
 #[cfg(feature = "full-http")]
 pub mod full_rule;
+pub mod mihomo;
 pub mod mirror;
 #[cfg(feature = "full-http")]
 pub mod network_rule;

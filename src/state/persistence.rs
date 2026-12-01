@@ -38,6 +38,7 @@ pub fn parse_persisted_state(raw: &str) -> PersistedState {
 
     if !state.privacy_consent_accepted {
         state.protection_enabled = false;
+        state.mobile_pairing = None;
     }
     if !state.https_mitm_consent_accepted {
         state.https_mitm_enabled = false;
@@ -101,6 +102,18 @@ pub(super) fn store_downloaded_bodies(
         },
     );
     attempted - updates.len()
+}
+
+/// Whether a paired mobile VPN needs a fresh local copy of an HTTPS list.
+#[cfg(any(test, target_os = "android", target_os = "ios"))]
+pub(super) fn mobile_subscription_due(dir: &Path, id: &str, now: std::time::SystemTime) -> bool {
+    let Some(stem) = safe_subscription_cache_stem(id) else {
+        return false;
+    };
+    let modified = std::fs::metadata(dir.join(format!("{stem}.txt"))).and_then(|m| m.modified());
+    modified.map_or(true, |last| {
+        now.duration_since(last).unwrap_or_default() >= Duration::from_secs(24 * 3600)
+    })
 }
 
 /// Restores cached subscription bodies from `dir`, restricted strictly to `valid_ids`.
@@ -563,6 +576,7 @@ impl AppController {
     fn preferences_for(&self, rows: &[SubscriptionRow], user_rules: Vec<String>) -> PersistedState {
         let custom_subscriptions = configured_lists(rows);
         PersistedState {
+            mobile_pairing: self.mobile_pairing.get_untracked(),
             protection_enabled: self.protection_enabled.get_untracked(),
             privacy_consent_accepted: self.privacy_consent_accepted.get_untracked(),
             onboarding_dismissed: self.onboarding_dismissed.get_untracked(),
@@ -857,6 +871,15 @@ mod tests {
 
         save_subscription_body_to_dir(&dir, "sub-alpha", "||alpha.example.invalid^\n").unwrap();
         save_subscription_body_to_dir(&dir, "sub-beta", "||beta.example.invalid^\n").unwrap();
+        let now = std::time::SystemTime::now();
+        assert!(!mobile_subscription_due(&dir, "sub-alpha", now));
+        assert!(mobile_subscription_due(
+            &dir,
+            "sub-alpha",
+            now + Duration::from_secs(25 * 3600)
+        ));
+        assert!(mobile_subscription_due(&dir, "absent", now));
+        assert!(!mobile_subscription_due(&dir, "", now));
         // Path traversal characters are sanitized out safely.
         assert_eq!(
             safe_subscription_cache_stem("../evil/sub"),
@@ -897,6 +920,20 @@ mod tests {
         clear_subscription_dir(&dir).unwrap();
         assert!(!dir.join("sub-alpha.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_pairing_preserves_existing_rules_and_consent() {
+        for bad in [
+            serde_json::json!({"port": 12345, "mode": "Sharing", "key": "short"}),
+            serde_json::json!({"mode": "unknown"}),
+        ] {
+            let raw = serde_json::json!({"privacy_consent_accepted":true, "user_rules":["||keep.test^"], "mobile_pairing":bad});
+            let restored = parse_persisted_state(&raw.to_string());
+            assert!(restored.mobile_pairing.is_none());
+            assert!(restored.privacy_consent_accepted);
+            assert_eq!(restored.user_rules, ["||keep.test^"]);
+        }
     }
 
     #[test]

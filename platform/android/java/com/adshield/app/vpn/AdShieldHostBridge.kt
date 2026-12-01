@@ -80,7 +80,7 @@ class AdShieldHostBridge(private val context: Context) {
         val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         check(connectivity.allNetworks.none {
             connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-        }) { "Another VPN is connected. Import DNS Rules from Filters → Export to keep using it." }
+        }) { "Another VPN is connected. If it uses Mihomo, select Use with my VPN on the Protection screen." }
         val prepareIntent = VpnService.prepare(context)
         if (prepareIntent != null) {
             return prepareIntent

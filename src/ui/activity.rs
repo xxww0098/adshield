@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     state::{
-        AppController, AppTab, DomainHitCount, LogFilter, QueryLogEntry, QueryOutcome,
+        AppController, DomainHitCount, LogFilter, QueryLogEntry, QueryOutcome,
         format_query_log_detail,
     },
     ui::{
@@ -288,8 +288,7 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                                     accent,
                                     move || {
                                         if c.protection_enabled.get_untracked() {
-                                            c.show_diagnostics.set(true);
-                                            c.active_tab.set(AppTab::Protection);
+                                            c.open_rule_inspector();
                                         } else {
                                             c.toggle_protection();
                                         }

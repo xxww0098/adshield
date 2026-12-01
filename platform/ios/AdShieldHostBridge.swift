@@ -8,6 +8,7 @@
 import Foundation
 import NetworkExtension
 import SafariServices
+import UIKit
 import UserNotifications
 
 final class AdShieldHostBridge {
@@ -26,6 +27,29 @@ final class AdShieldHostBridge {
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
     var request: UInt64? = 0
+    private var deliveryTask: UIBackgroundTaskIdentifier = .invalid
+    private var deliveryDeadline: DispatchWorkItem?
+
+    // Let the VPN fetch a pending revision when the user switches apps during setup or editing.
+    @MainActor func setDeliveryWindow(_ pending: Bool) {
+        if !pending {
+            deliveryDeadline?.cancel()
+            deliveryDeadline = nil
+            if deliveryTask != .invalid {
+                UIApplication.shared.endBackgroundTask(deliveryTask)
+                deliveryTask = .invalid
+            }
+            return
+        }
+        guard deliveryTask == .invalid else { return }
+        deliveryTask = UIApplication.shared.beginBackgroundTask(withName: "Deliver local rules") { [weak self] in
+            DispatchQueue.main.async { self?.setDeliveryWindow(false) }
+        }
+        guard deliveryTask != .invalid else { return }
+        let deadline = DispatchWorkItem { [weak self] in self?.setDeliveryWindow(false) }
+        deliveryDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 24, execute: deadline)
+    }
 
     private func observe(_ manager: NETunnelProviderManager?) {
         if self.manager === manager { return }
@@ -438,6 +462,11 @@ func adshield_ios_dispatch(_ method: UnsafePointer<CChar>, _ json: UnsafePointer
                 throw CocoaError(.coderInvalidValue)
             }
             let bridge = AdShieldHostBridge.shared
+            if name == "rules.deliveryWindow" {
+                bridge.setDeliveryWindow(args["pending"] as? Bool == true)
+                "{}".withCString { callback(context, $0, false) }
+                return
+            }
             let toggle = name == "vpn.setEnabled"
             // Detach events from an earlier VPN command as soon as a new intention arrives.
             if toggle { bridge.request = nil }

@@ -60,7 +60,9 @@ use crate::i18n::{AppLanguage, Lang};
 use crate::mobile_platform::{host_call, host_post};
 
 mod activity_feedback;
+mod compatibility;
 mod filters;
+pub(crate) use compatibility::{CompatibilityMode, CompatibilityStatus, MobilePairing};
 mod persistence;
 mod protection;
 mod rules;
@@ -481,6 +483,7 @@ pub enum PendingDeepLink {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConsentPendingAction {
+    StartCompatibility,
     EnableProtection {
         show_toast: bool,
     },
@@ -541,6 +544,12 @@ impl SubscriptionRow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PersistedState {
+    #[serde(
+        default,
+        deserialize_with = "MobilePairing::restore",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) mobile_pairing: Option<MobilePairing>,
     /// Master protection switch (defaults to `false` until explicit privacy consent is accepted).
     pub protection_enabled: bool,
     /// Whether the user has reviewed and explicitly accepted the on-device privacy & data-handling disclosure.
@@ -677,6 +686,7 @@ fn default_fallback_domains() -> Vec<String> {
 impl Default for PersistedState {
     fn default() -> Self {
         Self {
+            mobile_pairing: None,
             protection_enabled: false,
             privacy_consent_accepted: false,
             onboarding_dismissed: false,
@@ -775,6 +785,7 @@ pub struct AppController {
 
     // Progressive-disclosure panel toggles (collapsed by default for a clean out-of-the-box UX)
     pub show_diagnostics: Signal<bool>,
+    pub diagnostics_reveal_seq: Signal<u64>,
     pub show_export_preview: Signal<bool>,
     pub show_advanced_settings: Signal<bool>,
 
@@ -798,6 +809,16 @@ pub struct AppController {
     pub system_proxy_error: Signal<Option<String>>,
 
     // Core persisted & reactive protection settings
+    pub(crate) mobile_pairing: Signal<Option<MobilePairing>>,
+    pub(crate) compatibility_status: Signal<CompatibilityStatus>,
+    pub(crate) compatibility_limited: Signal<usize>,
+    pub(crate) compatibility_error: Signal<Option<String>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    rule_feed: Rc<RefCell<Option<crate::rule_feed::RuleFeed>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    rule_feed_generation: Rc<Cell<u64>>,
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    last_compat_source_check: Rc<Cell<Option<std::time::Instant>>>,
     pub protection_enabled: Signal<bool>,
     pub privacy_consent_accepted: Signal<bool>,
     pub onboarding_dismissed: Signal<bool>,
@@ -894,6 +915,8 @@ pub struct AppController {
     toggle_seq: Rc<Cell<u64>>,
     pub ios_requested: Signal<Option<bool>>,
     toast_seq: Rc<Cell<u64>>,
+    diagnostics_reveal_handled: Rc<Cell<u64>>,
+    diagnostics_focus_handled: Rc<Cell<u64>>,
     syncing_count: Rc<Cell<usize>>,
     last_dns_error_notified: Rc<Cell<u64>>,
     export_dirty: Rc<Cell<bool>>,
@@ -1073,6 +1096,7 @@ impl AppController {
             available_update_version: signal(None),
 
             show_diagnostics: signal(false),
+            diagnostics_reveal_seq: signal(0),
             show_export_preview: signal(false),
             show_advanced_settings: signal(false),
 
@@ -1093,6 +1117,16 @@ impl AppController {
             proxy_error: signal(None),
             system_proxy_error: signal(None),
 
+            mobile_pairing: signal(persisted.mobile_pairing.clone()),
+            compatibility_status: signal(CompatibilityStatus::Waiting),
+            compatibility_limited: signal(0),
+            compatibility_error: signal(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            rule_feed: Rc::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            rule_feed_generation: Rc::default(),
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            last_compat_source_check: Rc::default(),
             protection_enabled: signal(initial_protection_enabled),
             privacy_consent_accepted: signal(persisted.privacy_consent_accepted),
             onboarding_dismissed: signal(persisted.onboarding_dismissed),
@@ -1188,6 +1222,8 @@ impl AppController {
             toggle_seq: Rc::new(Cell::new(0)),
             ios_requested: signal(None),
             toast_seq: Rc::new(Cell::new(0)),
+            diagnostics_reveal_handled: Rc::new(Cell::new(0)),
+            diagnostics_focus_handled: Rc::new(Cell::new(0)),
             syncing_count: Rc::new(Cell::new(0)),
             last_dns_error_notified: Rc::new(Cell::new(0)),
             export_dirty: Rc::new(Cell::new(true)),
@@ -1271,7 +1307,6 @@ impl AppController {
                 const FOREGROUND_COALESCE: Duration = Duration::from_millis(120);
                 const BACKGROUND_COALESCE: Duration = Duration::from_secs(2);
                 let mut last_fg_refresh: Option<tokio::time::Instant> = None;
-                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 let mut auto_refresh_tick = {
                     let mut iv = tokio::time::interval(Duration::from_secs(3600));
                     iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1281,14 +1316,7 @@ impl AppController {
                 };
 
                 loop {
-                    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                     let refresh_fut = auto_refresh_tick.tick();
-                    #[cfg(not(any(
-                        target_os = "macos",
-                        target_os = "windows",
-                        target_os = "linux"
-                    )))]
-                    let refresh_fut = std::future::pending::<()>();
 
                     tokio::select! {
                         _ = stop_rx.changed() => {
@@ -1297,6 +1325,8 @@ impl AppController {
                             }
                         }
                         _ = refresh_fut => {
+                            #[cfg(any(target_os = "ios", target_os = "android"))]
+                            watch_ctrl.refresh_compatibility_subscriptions();
                             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                             if !crate::system_proxy::is_headless_fake() {
                                 watch_ctrl.refresh_stale_desktop_subscriptions_silently();
@@ -1374,10 +1404,12 @@ impl AppController {
             }));
 
             let cp_cleanup = controller.control_plane.clone();
+            let feed_cleanup = controller.rule_feed.clone();
             let watcher_cleanup = controller.proxy_watcher_stop.clone();
             let toast_timer_cleanup = controller.toast_timer.clone();
             let toast_exit_cleanup = controller.toast_exit_timer.clone();
             cleanup(move || {
+                feed_cleanup.borrow_mut().take();
                 if let Some(t) = toast_timer_cleanup.borrow_mut().take() {
                     t.cancel();
                 }
@@ -1482,6 +1514,7 @@ impl AppController {
         controller.push_bypass_apps_sync();
         controller.refresh_mobile_runtime_status();
         controller.refresh_ios_vpn_status();
+        controller.restore_compatibility();
 
         controller
     }

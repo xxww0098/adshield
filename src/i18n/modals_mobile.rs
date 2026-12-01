@@ -721,19 +721,19 @@ impl Lang {
     pub const fn other_vpn_active(self) -> &'static str {
         match self {
             Self::En => {
-                "Another VPN is connected. Keep using it by importing DNS Rules from Filters → Export, or disconnect it before starting AdShield."
+                "Another VPN is connected. If it uses Mihomo, select Use with my VPN on the Protection screen."
             }
             Self::ZhHans => {
-                "已有 VPN 连接。可在「规则 → 规则导出」中导出 DNS 规则供该 VPN 使用，或先断开它再开启 AdShield。"
+                "已有 VPN 连接。如果它使用 Mihomo 内核，请在防护页选择「与现有 VPN 共用」。"
             }
             Self::ZhHant => {
-                "已有 VPN 連線。可在「規則 → 規則匯出」中匯出 DNS 規則供該 VPN 使用，或先中斷連線再開啟 AdShield。"
+                "已有 VPN 連線。如果它使用 Mihomo 核心，請在防護頁選擇「與現有 VPN 共用」。"
             }
             Self::Ja => {
-                "別の VPN が接続中です。「フィルタ → エクスポート」から DNS ルールを読み込むか、VPN を切断してから AdShield を開始してください。"
+                "別の VPN が接続中です。Mihomo をお使いの場合は保護画面の「利用中の VPN と併用」を選びます。"
             }
             Self::Ko => {
-                "다른 VPN이 연결되어 있습니다. 필터 → 내보내기에서 DNS 규칙을 가져오거나, VPN 연결을 끊고 AdShield를 시작하세요."
+                "다른 VPN이 연결되어 있습니다. Mihomo를 사용한다면 보호 화면에서 ‘기존 VPN과 함께 사용’을 선택하세요."
             }
         }
     }
@@ -838,19 +838,19 @@ impl Lang {
     pub const fn privacy_consent_bullet_upstream(self) -> &'static str {
         match self {
             Self::En => {
-                "Encrypted DNS Upstream: Allowed DNS queries are resolved only via your chosen encrypted DNS provider (DoH / DoT)."
+                "AdShield’s VPN uses your chosen encrypted DNS provider (DoH / DoT). In compatibility mode, your existing VPN reads the domain rules on this device and uses its own DNS settings."
             }
             Self::ZhHans => {
-                "加密上游解析：放行的 DNS 查询仅通过您选择的加密 DNS 提供商（DoH / DoT）解析。"
+                "AdShield 的 VPN 使用您选择的加密 DNS（DoH / DoT）。在兼容模式下，已有 VPN 在本机读取域名规则，并使用它自己的 DNS 设置。"
             }
             Self::ZhHant => {
-                "加密上游解析：放行的 DNS 查詢僅透過您選擇的加密 DNS 提供商（DoH / DoT）解析。"
+                "AdShield 的 VPN 使用您選擇的加密 DNS（DoH / DoT）。在相容模式下，既有 VPN 在本機讀取網域規則，並使用它自己的 DNS 設定。"
             }
             Self::Ja => {
-                "暗号化アップストリーム DNS：許可された DNS クエリは選択した暗号化 DNS（DoH / DoT）のみで解決されます。"
+                "AdShield の VPN は選択した暗号化 DNS（DoH / DoT）を使用します。互換モードでは利用中の VPN が端末上のドメインルールを読み取り、自身の DNS 設定を使用します。"
             }
             Self::Ko => {
-                "암호화 DNS 업스트림: 허용된 DNS 쿼리는 사용자가 선택한 암호화 DNS(DoH / DoT)로만 전송됩니다."
+                "AdShield VPN은 선택한 암호화 DNS(DoH / DoT)를 사용합니다. 호환 모드에서는 기존 VPN이 기기에서 도메인 규칙을 읽고 자체 DNS 설정을 사용합니다."
             }
         }
     }

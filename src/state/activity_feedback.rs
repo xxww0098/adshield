@@ -210,6 +210,7 @@ impl AppController {
             return;
         }
         self.ui_visible.set(visible);
+        self.compatibility_visibility_changed(visible);
 
         if !visible {
             self.stop_toast_timer();

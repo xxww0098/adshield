@@ -6,6 +6,8 @@ pub mod desktop_shell;
 pub mod i18n;
 pub mod logging;
 pub mod mobile_platform;
+#[cfg(not(target_arch = "wasm32"))]
+mod rule_feed;
 pub mod state;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod system_proxy;

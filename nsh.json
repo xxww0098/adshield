@@ -37,6 +37,7 @@
     },
     "host": [
       "vpn.*",
+      "rules.deliveryWindow",
       "safari.*"
     ]
   },
