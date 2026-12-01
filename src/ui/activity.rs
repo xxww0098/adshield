@@ -2,7 +2,7 @@
 //! top blocked summary chips, leading monogram badges, and one-tap Allow / Block actions.
 
 use nsh_base::button;
-use nsh_core::prelude::*;
+use nsh_core::{TransformKind, prelude::*};
 
 use crate::{
     state::{
@@ -10,66 +10,135 @@ use crate::{
         format_query_log_detail,
     },
     ui::{
-        icons::{ICON_PULSE, ICON_SEARCH},
-        motion::{DURATION_FEEDBACK_MS, reveal_on_mount},
+        icons::{
+            ICON_BRANCH, ICON_CHECK, ICON_CLOSE, ICON_PULSE, ICON_SEARCH, ICON_SHIELD, ICON_TRASH,
+            glyph,
+        },
+        motion::{DURATION_FEEDBACK_MS, animated_ratio, reveal_on_mount},
         theme::{
-            Leading, PAGE_MAX_WIDTH, PROSE_MAX_WIDTH, Palette, Radius, SegmentPos, Space, Tracking,
-            Type, action_button, badge, card, card_header, connected_segment, divider,
-            empty_state_emblem, empty_state_muted_tile, gutter_px, is_bento_layout,
-            is_compact_height, is_large_text, is_ultra_narrow, is_wide_layout, page_scroll_body,
-            text_input,
+            Leading, PAGE_MAX_WIDTH, PROSE_MAX_WIDTH, Palette, Radius, SegmentPos, SemanticTone,
+            Space, Tracking, Type, action_button, badge, card, card_header_accent, card_shadows,
+            connected_segment, divider, empty_state_emblem, empty_state_muted_tile, gutter_px,
+            is_bento_layout, is_compact_height, is_large_text, is_ultra_narrow, is_wide_layout,
+            page_scroll_body, quiet_danger_icon_button, semantic_pill_button, text_input,
         },
     },
 };
 
 fn log_filter_controls(ctrl: AppController) -> impl IntoElement {
     let filter_ctrl = ctrl.clone();
+    let filter_clear_ctrl = ctrl.clone();
     let log_filter = ctrl.log_filter;
+    let search_sig = ctrl.log_search;
     let accent = ctrl.accent;
     let language = ctrl.language;
 
     view()
         .style_when(is_wide_layout, |s| s.flex_row().items_center().gap_3())
         .style_when(move || !is_wide_layout(), |s| s.gap_2())
-        .child(text_input(
-            ctrl.log_search,
-            move || language.get().resolve().log_search_placeholder().to_owned(),
-            "Search Query Log",
-            |_: &str| {},
-        ))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(44.0))
+                .px_3()
+                .rounded(px(Radius::INPUT))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(Palette::TONE_BORDER)
+                .bg(Palette::SURFACE_ALT)
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(glyph(ICON_SEARCH, 15.0, Palette::TEXT_MUTED))
+                .child(
+                    text_input(
+                        ctrl.log_search,
+                        move || language.get().resolve().log_search_placeholder().to_owned(),
+                        "Search Query Log",
+                        |_: &str| {},
+                    )
+                    .h(px(40.0))
+                    .px_0()
+                    .bg(AdaptiveColor::TRANSPARENT)
+                    .border_none()
+                    .focus(|s| {
+                        s.bg(AdaptiveColor::TRANSPARENT)
+                            .border_color(AdaptiveColor::TRANSPARENT)
+                            .ring(px(0.0))
+                    }),
+                )
+                .child(when(
+                    move || !search_sig.get().is_empty(),
+                    move || {
+                        button()
+                            .accessibility_label(Some("Clear log search".into()))
+                            .on_press(move || search_sig.set(String::new()))
+                            .cursor_pointer()
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .hit_slop(EdgeInsets::all(px(8.0)))
+                            .rounded_full()
+                            .bg(Palette::CARD)
+                            .border_1()
+                            .border_color(Palette::CARD_RING)
+                            .items_center()
+                            .justify_center()
+                            .transition()
+                            .duration(DURATION_FEEDBACK_MS)
+                            .hover(|s| s.bg(Palette::CARD_HOVER))
+                            .active(|s| s.scale(0.92).opacity(0.8))
+                            .child(glyph(ICON_CLOSE, 11.0, Palette::TEXT_MUTED))
+                    },
+                )),
+        )
         .child(
             view()
                 .flex_row()
-                .gap_1()
-                .style_when(is_wide_layout, |s| s.w(px(300.0)).flex_shrink_0())
-                .children(
-                    [
-                        (LogFilter::All, "All", SegmentPos::First),
-                        (LogFilter::Blocked, "Blocked", SegmentPos::Middle),
-                        (LogFilter::Allowed, "Allowed", SegmentPos::Last),
-                    ]
-                    .into_iter()
-                    .map(move |(kind, a11y, pos)| {
-                        let set_filter = filter_ctrl.log_filter;
-                        connected_segment(
-                            None,
-                            move || {
-                                SharedString::from(language.get().resolve().log_filter_label(kind))
-                            },
-                            format!("Filter log {a11y}"),
-                            pos,
-                            move || log_filter.get() == kind,
-                            accent,
-                            move || set_filter.set(kind),
-                        )
-                    }),
-                ),
+                .items_center()
+                .gap_2()
+                .child(
+                    view()
+                        .flex_row()
+                        .gap_1()
+                        .style_when(is_wide_layout, |s| s.w(px(300.0)).flex_shrink_0())
+                        .style_when(move || !is_wide_layout(), |s| s.flex_1().min_w(px(0.0)))
+                        .children(
+                            [
+                                (LogFilter::All, "All", SegmentPos::First),
+                                (LogFilter::Blocked, "Blocked", SegmentPos::Middle),
+                                (LogFilter::Allowed, "Allowed", SegmentPos::Last),
+                            ]
+                            .into_iter()
+                            .map(move |(kind, a11y, pos)| {
+                                let set_filter = filter_ctrl.log_filter;
+                                connected_segment(
+                                    None,
+                                    move || {
+                                        SharedString::from(
+                                            language.get().resolve().log_filter_label(kind),
+                                        )
+                                    },
+                                    format!("Filter log {a11y}"),
+                                    pos,
+                                    move || log_filter.get() == kind,
+                                    accent,
+                                    move || set_filter.set(kind),
+                                )
+                            }),
+                        ),
+                )
+                .child(quiet_danger_icon_button(
+                    ICON_TRASH,
+                    "Clear Query Log",
+                    accent,
+                    move || filter_clear_ctrl.request_clear_query_log(),
+                )),
         )
 }
 
 /// Renders the live in-memory DNS query Activity screen.
 pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
-    let clear_ctrl = ctrl.clone();
     let wide_controls_ctrl = ctrl.clone();
     let compact_controls_ctrl = ctrl.clone();
     let enable_logging_ctrl = ctrl.clone();
@@ -82,7 +151,6 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
     let reset_filter_ctrl = ctrl.clone();
     let empty_action_ctrl = ctrl.clone();
     let has_logs = ctrl.logs;
-    let enabled = ctrl.protection_enabled;
     let is_desktop = ctrl.platform.is_desktop;
     let har_enabled = ctrl.har_recording_enabled;
 
@@ -104,31 +172,54 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                     .flex_wrap()
                     .gap_3()
                     .bg(Palette::AMBER_SOFT)
+                    .border_color(Palette::AMBER)
                     .bind_opacity(&op)
                     .bind_translate_y(&ty)
                     .child(
                         view()
                             .flex_1()
                             .min_w(px(180.0))
-                            .gap_1()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
                             .child(
-                                text(move || {
-                                    language.get().resolve().activity_logging_paused_title()
-                                })
-                                .text_size(px(Type::BODY))
-                                .line_height(px(Leading::BODY))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(Palette::AMBER),
+                                view()
+                                    .w(px(32.0))
+                                    .h(px(32.0))
+                                    .rounded(px(Radius::CHIP))
+                                    .border_curve(BorderCurve::Continuous)
+                                    .bg(Palette::CARD)
+                                    .border_1()
+                                    .border_color(Palette::CARD_RING)
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .child(glyph(ICON_PULSE, 16.0, Palette::AMBER)),
                             )
                             .child(
-                                text(move || {
-                                    language.get().resolve().activity_logging_paused_desc()
-                                })
-                                .max_w(px(PROSE_MAX_WIDTH))
-                                .text_size(px(Type::LABEL))
-                                .line_height(px(Leading::LABEL))
-                                .text_pretty()
-                                .text_color(Palette::TEXT_SECONDARY),
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .gap_1()
+                                    .child(
+                                        text(move || {
+                                            language.get().resolve().activity_logging_paused_title()
+                                        })
+                                        .text_size(px(Type::BODY))
+                                        .line_height(px(Leading::BODY))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(Palette::AMBER),
+                                    )
+                                    .child(
+                                        text(move || {
+                                            language.get().resolve().activity_logging_paused_desc()
+                                        })
+                                        .max_w(px(PROSE_MAX_WIDTH))
+                                        .text_size(px(Type::LABEL))
+                                        .line_height(px(Leading::LABEL))
+                                        .text_pretty()
+                                        .text_color(Palette::TEXT_SECONDARY),
+                                    ),
                             ),
                     )
                     .child(action_button(
@@ -152,9 +243,11 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                     .gap_2()
                     .bind_opacity(&op)
                     .bind_translate_y(&ty)
-                    .child(card_header(ICON_PULSE, move || {
-                        SharedString::from(language.get().resolve().top_blocked_title())
-                    }))
+                    .child(card_header_accent(
+                        ICON_PULSE,
+                        move || SharedString::from(language.get().resolve().top_blocked_title()),
+                        accent,
+                    ))
                     .child(view().flex_row().flex_wrap().gap_2().child(each(
                         top_blocked,
                         |item: &DomainHitCount| item.domain.clone(),
@@ -176,20 +269,20 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                                 .cursor_pointer()
                                 .min_h(px(36.0))
                                 .hit_slop(EdgeInsets::all(px(6.0)))
-                                .max_w(px(220.0))
+                                .max_w(px(250.0))
                                 .px_2()
                                 .py_1()
+                                .flex_row()
                                 .items_center()
-                                .justify_center()
-                                .rounded(px(Radius::MICRO))
-                                .border_curve(BorderCurve::Continuous)
+                                .gap_2()
+                                .rounded_full()
                                 .bg(Palette::BLOCKED_SOFT)
                                 .border_1()
                                 .border_color(move || {
                                     if search_sig.get() == sel_dom {
                                         Palette::BLOCKED
                                     } else {
-                                        AdaptiveColor::TRANSPARENT
+                                        Palette::CARD_RING
                                     }
                                 })
                                 .transition()
@@ -210,15 +303,27 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                                         .ring_color(move || accent.get().tokens().primary)
                                 })
                                 .child(
-                                    text(move || {
-                                        let item = item_sig.get();
-                                        format!("{} ({})", item.domain, item.count)
-                                    })
-                                    .truncate()
-                                    .text_size(px(Type::CAPTION))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .tabular_nums()
-                                    .text_color(Palette::BLOCKED),
+                                    view().flex_shrink(1.0).min_w(px(0.0)).child(
+                                        text(move || item_sig.get().domain)
+                                            .truncate()
+                                            .text_size(px(Type::CAPTION))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(Palette::BLOCKED),
+                                    ),
+                                )
+                                .child(
+                                    view()
+                                        .px_2()
+                                        .py(px(1.5))
+                                        .rounded_full()
+                                        .bg(Palette::CARD)
+                                        .child(
+                                            text(move || item_sig.get().count.to_string())
+                                                .text_size(px(Type::MICRO))
+                                                .font_weight(FontWeight::BOLD)
+                                                .tabular_nums()
+                                                .text_color(Palette::BLOCKED),
+                                        ),
                                 )
                         },
                     )))
@@ -243,7 +348,7 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                     card()
                         .items_center()
                         .gap_3()
-                        .py_6()
+                        .py_5()
                         .bind_opacity(&op)
                         .bind_translate_y(&ty)
                         .child(when(
@@ -273,21 +378,24 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                         .child(when(
                             move || has_logs.get().is_empty(),
                             move || {
+                                let label_ctrl = act_ctrl.clone();
                                 let c = act_ctrl.clone();
                                 action_button(
                                     move || {
                                         let lang = language.get().resolve();
-                                        SharedString::from(if enabled.get() {
-                                            lang.btn_inspect_domain()
-                                        } else {
-                                            lang.hero_toggle_action(false)
-                                        })
+                                        SharedString::from(
+                                            if label_ctrl.is_rule_filtering_active() {
+                                                lang.btn_inspect_domain()
+                                            } else {
+                                                lang.hero_toggle_action(false)
+                                            },
+                                        )
                                     },
                                     "Orient From Empty Activity",
                                     true,
                                     accent,
                                     move || {
-                                        if c.protection_enabled.get_untracked() {
+                                        if c.is_rule_filtering_active_untracked() {
                                             c.open_rule_inspector();
                                         } else {
                                             c.toggle_protection();
@@ -348,7 +456,15 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                 .w_full()
                 .items_center()
                 .px(move || px(gutter_px()))
-                .pt_1()
+                .pt(move || {
+                    if is_compact_height() {
+                        px(8.0)
+                    } else if is_wide_layout() {
+                        px(16.0)
+                    } else {
+                        px(12.0)
+                    }
+                })
                 .pb(move || {
                     if is_compact_height() {
                         px(4.0)
@@ -360,6 +476,15 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                     view()
                         .w_full()
                         .max_w(px(PAGE_MAX_WIDTH))
+                        .rounded(px(Radius::TILE))
+                        .border_curve(BorderCurve::Continuous)
+                        .bg(Palette::CARD)
+                        .border_1()
+                        .border_color(Palette::CARD_RING)
+                        .border_t_color(Palette::CARD_TOP_EDGE)
+                        .style_with(|s| s.shadow(card_shadows(dark())))
+                        .px_4()
+                        .py_3()
                         .gap_2()
                         .child(
                             view()
@@ -416,22 +541,12 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                                                 )
                                             },
                                         )),
-                                )
-                                .child(action_button(
-                                    move || {
-                                        SharedString::from(language.get().resolve().btn_clear_log())
-                                    },
-                                    "Clear Query Log",
-                                    false,
-                                    accent,
-                                    move || clear_ctrl.request_clear_query_log(),
-                                )),
+                                ),
                         )
                         .child(when(
                             move || is_wide_layout() && !is_compact_height(),
                             move || log_filter_controls(wide_controls_ctrl.clone()),
-                        ))
-                        .child(divider()),
+                        )),
                 ),
         )
         .child(
@@ -442,6 +557,10 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
                     .child(when(
                         move || !is_wide_layout() || is_compact_height(),
                         move || log_filter_controls(compact_controls_ctrl.clone()),
+                    ))
+                    .child(when(
+                        move || !has_logs.get().is_empty(),
+                        move || log_summary_strip(has_logs, language),
                     ))
                     .child(when(
                         move || !is_bento_layout(),
@@ -478,13 +597,120 @@ pub fn activity_screen(ctrl: AppController) -> impl IntoElement {
         )
 }
 
-fn status_dot(status_fg: AdaptiveColor) -> View {
+fn log_summary_strip(
+    logs: Signal<Vec<QueryLogEntry>>,
+    language: Signal<crate::i18n::AppLanguage>,
+) -> impl IntoElement {
+    let blocked_ratio = animated_ratio(move || {
+        logs.with(|items| {
+            if items.is_empty() {
+                return 0.0;
+            }
+            let blocked = items.iter().filter(|e| e.outcome.is_blocked()).count();
+            blocked as f32 / items.len() as f32
+        })
+    });
+
+    card()
+        .gap_2()
+        .py_3()
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(badge(
+                            move || {
+                                let lang = language.get().resolve();
+                                SharedString::from(format!(
+                                    "{} {}",
+                                    lang.log_filter_label(LogFilter::All),
+                                    logs.with(Vec::len)
+                                ))
+                            },
+                            Palette::TEXT_SECONDARY,
+                            Palette::TONE,
+                        ))
+                        .child(badge(
+                            move || {
+                                let lang = language.get().resolve();
+                                let n = logs.with(|items| {
+                                    items.iter().filter(|e| e.outcome.is_blocked()).count()
+                                });
+                                SharedString::from(format!(
+                                    "{} {n}",
+                                    lang.log_filter_label(LogFilter::Blocked)
+                                ))
+                            },
+                            Palette::BLOCKED,
+                            Palette::BLOCKED_SOFT,
+                        ))
+                        .child(badge(
+                            move || {
+                                let lang = language.get().resolve();
+                                let n = logs.with(|items| {
+                                    items.iter().filter(|e| !e.outcome.is_blocked()).count()
+                                });
+                                SharedString::from(format!(
+                                    "{} {n}",
+                                    lang.log_filter_label(LogFilter::Allowed)
+                                ))
+                            },
+                            Palette::ALLOWED,
+                            Palette::ALLOWED_SOFT,
+                        )),
+                ),
+        )
+        .child(
+            view()
+                .h(px(5.0))
+                .w_full()
+                .rounded_full()
+                .bg(Palette::ALLOWED_SOFT)
+                .overflow_hidden()
+                .flex_row()
+                .child(
+                    view()
+                        .h_full()
+                        .w_full()
+                        .rounded_full()
+                        .origin_left()
+                        .bg(Palette::BLOCKED)
+                        .bind_transform(TransformKind::ScaleX, &blocked_ratio),
+                ),
+        )
+}
+
+fn outcome_icon_tile(
+    outcome: QueryOutcome,
+    status_fg: AdaptiveColor,
+    status_bg: AdaptiveColor,
+    size: f32,
+) -> View {
+    let icon_svg = match outcome {
+        QueryOutcome::Blocked => ICON_SHIELD,
+        QueryOutcome::CnameBlocked => ICON_BRANCH,
+        QueryOutcome::Allowed => ICON_CHECK,
+        QueryOutcome::Error => ICON_CLOSE,
+    };
     view()
-        .w(px(8.0))
-        .h(px(8.0))
-        .rounded_full()
+        .w(px(size))
+        .h(px(size))
+        .rounded(px(Radius::MICRO))
+        .border_curve(BorderCurve::Continuous)
         .flex_shrink_0()
-        .bg(status_fg)
+        .bg(status_bg)
+        .items_center()
+        .justify_center()
+        .child(glyph(icon_svg, size * 0.52, status_fg))
 }
 
 fn query_log_row(
@@ -534,7 +760,7 @@ fn query_log_row(
     let toggle_btn = move || {
         let act = action_ctrl.clone();
         let dom = domain.clone();
-        action_button(
+        semantic_pill_button(
             move || {
                 let lang = language.get().resolve();
                 SharedString::from(if is_blocked {
@@ -548,7 +774,13 @@ fn query_log_row(
             } else {
                 format!("Block {domain}")
             },
-            false,
+            move || {
+                if is_blocked {
+                    SemanticTone::Allow
+                } else {
+                    SemanticTone::Block
+                }
+            },
             accent,
             move || {
                 if is_blocked {
@@ -570,14 +802,25 @@ fn query_log_row(
         .child(when(move || idx_sig.get() > 0, divider))
         .child(
             view()
+                .px_2()
                 .py_1()
+                .rounded(px(Radius::ROW))
+                .border_curve(BorderCurve::Continuous)
+                .transition_colors()
+                .duration(DURATION_FEEDBACK_MS)
+                .hover(|s| s.bg(Palette::CARD_HOVER))
                 .child(when(is_wide_layout, move || {
                     view()
                         .flex_row()
                         .items_center()
                         .justify_between()
                         .gap_3()
-                        .child(status_dot(status_fg))
+                        .child(outcome_icon_tile(
+                            initial.outcome,
+                            status_fg,
+                            status_bg,
+                            28.0,
+                        ))
                         .child(
                             view()
                                 .flex_1()
@@ -622,7 +865,12 @@ fn query_log_row(
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
-                                    .child(status_dot(status_fg))
+                                    .child(outcome_icon_tile(
+                                        initial.outcome,
+                                        status_fg,
+                                        status_bg,
+                                        24.0,
+                                    ))
                                     .child(
                                         view().flex_1().min_w(px(120.0)).child(
                                             text(move || entry_sig.get().domain)

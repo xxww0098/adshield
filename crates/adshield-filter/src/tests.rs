@@ -705,3 +705,77 @@ fn disable_export_metadata_preserves_dns_matching_while_reducing_memory() {
             .is_blocked()
     );
 }
+
+#[test]
+fn compact_dns_rules_preserve_raw_text_export_order_and_match_ties() {
+    let first = "|Tie.Unit.Test^\n||tie.unit.test^$dnstype=AAAA|A\n||deep.parent.test^\n@@||safe.test^\nplain.test\n0.0.0.0 one.test two.test\nDOMAIN-KEYWORD,asset,REJECT";
+    let second = "||tie.unit.test^$dnstype=A\n||parent.test^\n||a*.wild.test^$important\n||as*.wild.test^$important";
+    let mut builder = FilterEngineBuilder::new();
+    builder.add_subscription_list("first", first);
+    builder.add_subscription_list("second", second);
+    let engine = builder.build().unwrap();
+    let expected: Vec<_> = first
+        .lines()
+        .chain(second.lines())
+        .flat_map(|line| {
+            let ParseLineResult::DnsRules(rules) = parse_rule_line(line) else {
+                panic!("expected DNS rule: {line}")
+            };
+            rules
+        })
+        .collect();
+    assert_eq!(engine.active_dns_rules(), expected);
+    for (domain, qtype, raw, list) in [
+        (
+            "tie.unit.test",
+            DnsRecordType::A,
+            "||tie.unit.test^$dnstype=AAAA|A",
+            "first",
+        ),
+        (
+            "tie.unit.test",
+            DnsRecordType::Mx,
+            "|Tie.Unit.Test^",
+            "first",
+        ),
+        (
+            "deep.parent.test",
+            DnsRecordType::A,
+            "||parent.test^",
+            "second",
+        ),
+        (
+            "asset.wild.test",
+            DnsRecordType::A,
+            "||a*.wild.test^$important",
+            "second",
+        ),
+    ] {
+        let decision = engine.evaluate(domain, qtype);
+        let matched = decision.matched_rule().unwrap();
+        assert_eq!(
+            (matched.raw.as_str(), matched.list_id.as_str()),
+            (raw, list)
+        );
+    }
+    assert!(
+        engine
+            .evaluate("child.tie.unit.test", DnsRecordType::Mx)
+            .matched_rule()
+            .is_none()
+    );
+}
+
+#[test]
+fn full_engine_keeps_large_domain_lists_compact_with_exports_enabled() {
+    let count = 4096;
+    let list: String = (0..count)
+        .map(|i| format!("||ad{i}.example.test^\n"))
+        .collect();
+    let mut builder = FilterEngineBuilder::new();
+    builder.add_subscription_list("privacy", &list);
+    let engine = builder.build().unwrap();
+    assert_eq!(engine.stats().total_dns_rules(), count);
+    assert!(engine.stats().estimated_memory_bytes < count * 150);
+    assert_eq!(export_dns_filter_list(&engine), list);
+}

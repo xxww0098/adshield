@@ -134,6 +134,18 @@ pub fn android_update_vpn_bypass(bypass_packages: &[String]) -> bool {
     }
 }
 
+#[cfg(target_os = "android")]
+pub(crate) use android::system_ui::pick_bypass_app;
+
+/// Lets a host rendering Android settings supply the selected package, or null on cancellation.
+#[cfg(not(target_os = "android"))]
+pub(crate) async fn pick_bypass_app(
+    title: &str,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let reply = host_call("vpn.pickBypassApp", serde_json::json!({ "title": title })).await?;
+    Ok(serde_json::from_value(reply)?)
+}
+
 /// Updates the localized title/body shown on `AdShieldVpnService`'s foreground notification.
 #[must_use]
 pub fn android_update_vpn_status(title: &str, body: &str) -> bool {

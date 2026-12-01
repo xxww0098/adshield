@@ -195,7 +195,6 @@ impl AppController {
         self.subscriptions.set(rows);
         self.engine_stats.set(stats);
         self.publish_compatibility_rules();
-        self.mark_export_dirty();
         self.refresh_telemetry();
         if !reset {
             self.push_safari_rules_sync(&engine);

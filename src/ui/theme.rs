@@ -19,7 +19,7 @@ use crate::{
         },
         motion::{
             DURATION_FEEDBACK_MS, DURATION_STATE_MS, animate_disclosure_layout, chevron_rotate,
-            reveal_on_mount, sync_spin_animation,
+            reveal_modal_on_mount, reveal_on_mount, sync_spin_animation,
         },
     },
 };
@@ -163,10 +163,18 @@ impl Palette {
     pub const TONE_HOVER: AdaptiveColor = AdaptiveColor::rgb(0xE6EBF3, 0x342F2A);
     /// Slightly deeper inset surface (`SurfaceLevel.inset`): text inputs & code previews.
     pub const SURFACE_ALT: AdaptiveColor = AdaptiveColor::rgb(0xECEFF5, 0x2F2B26);
+    /// Recessed track for compact segmented mode controls (`#E6EAF1` light, `#1A1715` dark).
+    pub const SEGMENT_TRACK: AdaptiveColor = AdaptiveColor::rgb(0xE6EAF1, 0x1A1715);
+    /// Lifted neutral thumb inside segmented controls (`#FFFFFF` light, `#2A2622` dark).
+    pub const SEGMENT_THUMB: AdaptiveColor = AdaptiveColor::rgb(0xFFFFFF, 0x2A2622);
     /// Subtle hairline border / divider.
     pub const BORDER: AdaptiveColor = AdaptiveColor::rgb(0xE6EAF2, 0x2E2924);
+    /// Crisp hairline border for recessed tone tiles & controls.
+    pub const TONE_BORDER: AdaptiveColor = AdaptiveColor::rgb(0xDFE5F0, 0x36302B);
     /// Ultra-faint card edge so dark-mode cards keep crisp geometry without harsh outlines.
-    pub const CARD_RING: AdaptiveColor = AdaptiveColor::rgb(0xEEF1F6, 0x2A2520);
+    pub const CARD_RING: AdaptiveColor = AdaptiveColor::rgb(0xE6EAF2, 0x2C2722);
+    /// Subtle overhead specular edge along top of elevated cards & floating capsules.
+    pub const CARD_TOP_EDGE: AdaptiveColor = AdaptiveColor::rgb(0xFFFFFF, 0x3A342E);
     /// High-contrast primary ink.
     pub const TEXT_PRIMARY: AdaptiveColor = AdaptiveColor::rgb(0x111827, 0xF5F2EE);
     /// Secondary ink.
@@ -250,22 +258,299 @@ pub fn canvas_color(adaptive: AdaptiveColor, alpha_scale: f32) -> Hsla {
 /// Multi-layer diffuse shadow for floating top-center toast.
 #[must_use]
 pub fn toast_shadows() -> [BoxShadow; 2] {
+    toast_shadows_themed(false)
+}
+
+/// Theme-aware diffuse shadow for floating top-center toast with dark-mode top rim edge.
+#[must_use]
+pub fn toast_shadows_themed(is_dark: bool) -> [BoxShadow; 2] {
+    if is_dark {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(14.0),
+                blur: px(32.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x0000005E)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(1.0),
+                blur: px(0.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0xFFFFFF12)),
+                inset: true,
+            },
+        ]
+    } else {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(14.0),
+                blur: px(32.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x11182716)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(3.0),
+                blur: px(10.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x1118270D)),
+                inset: false,
+            },
+        ]
+    }
+}
+
+/// Calibrated multi-layer elevation for primary content cards.
+#[must_use]
+pub fn card_shadows(is_dark: bool) -> [BoxShadow; 2] {
+    if is_dark {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(4.0),
+                blur: px(16.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x00000048)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(1.0),
+                blur: px(0.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0xFFFFFF0F)),
+                inset: true,
+            },
+        ]
+    } else {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(1.0),
+                blur: px(3.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x1118270A)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(6.0),
+                blur: px(20.0),
+                spread: px(-2.0),
+                color: Color::from(rgba(0x1118270D)),
+                inset: false,
+            },
+        ]
+    }
+}
+
+/// Slightly richer diffuse elevation for the Hero Status card.
+#[must_use]
+pub fn hero_shadows(is_dark: bool) -> [BoxShadow; 2] {
+    if is_dark {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(8.0),
+                blur: px(24.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x0000005A)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(1.0),
+                blur: px(0.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0xFFFFFF14)),
+                inset: true,
+            },
+        ]
+    } else {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(2.0),
+                blur: px(6.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x1118270D)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(12.0),
+                blur: px(28.0),
+                spread: px(-4.0),
+                color: Color::from(rgba(0x11182714)),
+                inset: false,
+            },
+        ]
+    }
+}
+
+/// Airy floating shadow for the compact mobile NavigationDock capsule.
+#[must_use]
+pub fn dock_shadows(is_dark: bool) -> [BoxShadow; 2] {
+    if is_dark {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(10.0),
+                blur: px(26.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x00000066)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(1.0),
+                blur: px(0.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0xFFFFFF12)),
+                inset: true,
+            },
+        ]
+    } else {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(2.0),
+                blur: px(6.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x1118270D)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(10.0),
+                blur: px(26.0),
+                spread: px(-2.0),
+                color: Color::from(rgba(0x11182717)),
+                inset: false,
+            },
+        ]
+    }
+}
+
+/// Delicate elevation for compact floating chrome (theme toggle, active sidebar card, subtab shell).
+#[must_use]
+pub fn control_shadows(is_dark: bool) -> [BoxShadow; 2] {
+    if is_dark {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(2.0),
+                blur: px(8.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x00000038)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(1.0),
+                blur: px(0.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0xFFFFFF0D)),
+                inset: true,
+            },
+        ]
+    } else {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(1.0),
+                blur: px(3.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x1118270A)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(3.0),
+                blur: px(10.0),
+                spread: px(-1.0),
+                color: Color::from(rgba(0x1118270D)),
+                inset: false,
+            },
+        ]
+    }
+}
+
+/// Deep crisp elevation for centered modal dialogs.
+#[must_use]
+pub fn modal_shadows(is_dark: bool) -> [BoxShadow; 2] {
+    if is_dark {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(20.0),
+                blur: px(48.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x00000080)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(1.0),
+                blur: px(0.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0xFFFFFF18)),
+                inset: true,
+            },
+        ]
+    } else {
+        [
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(4.0),
+                blur: px(12.0),
+                spread: px(0.0),
+                color: Color::from(rgba(0x11182714)),
+                inset: false,
+            },
+            BoxShadow {
+                offset_x: px(0.0),
+                offset_y: px(20.0),
+                blur: px(44.0),
+                spread: px(-4.0),
+                color: Color::from(rgba(0x1118271F)),
+                inset: false,
+            },
+        ]
+    }
+}
+
+/// Accent-tinted ambient glow + subtle top specular bevel for primary pill buttons.
+#[must_use]
+pub fn primary_button_shadows(accent: ThemeAccent, is_dark: bool) -> [BoxShadow; 2] {
+    let tok = accent.tokens();
+    let glow_alpha = if is_dark { 0.28 } else { 0.24 };
+    let top_spec = if is_dark {
+        Color::from(rgba(0xFFFFFF29))
+    } else {
+        Color::from(rgba(0xFFFFFF38))
+    };
     [
         BoxShadow {
             offset_x: px(0.0),
-            offset_y: px(16.0),
-            blur: px(36.0),
-            spread: px(0.0),
-            color: Color::from(rgba(0x11182714)),
+            offset_y: px(4.0),
+            blur: px(12.0),
+            spread: px(-1.0),
+            color: Color::from(canvas_color(tok.primary, glow_alpha)),
             inset: false,
         },
         BoxShadow {
             offset_x: px(0.0),
-            offset_y: px(3.0),
-            blur: px(10.0),
+            offset_y: px(1.0),
+            blur: px(0.0),
             spread: px(0.0),
-            color: Color::from(rgba(0x1118270D)),
-            inset: false,
+            color: top_spec,
+            inset: true,
         },
     ]
 }
@@ -275,14 +560,22 @@ pub fn toast_shadows() -> [BoxShadow; 2] {
 pub struct AccentTokens {
     /// Primary interactive accent (scalloped hero toggle, active segmented pills, active dock icon).
     pub primary: AdaptiveColor,
+    /// Deeper gradient bottom stop paired with `primary` on active capsules & primary buttons.
+    pub primary_deep: AdaptiveColor,
     /// High-contrast ink painted on top of `primary`.
     pub on_primary: AdaptiveColor,
     /// Soft tinted container wash (active dock halo, hero right-side wave backdrop, active list tile).
     pub soft: AdaptiveColor,
+    /// Gentle accent-tinted hairline border for tonal controls & highlighted cards.
+    pub soft_border: AdaptiveColor,
     /// Secondary softened curve stroke color (left sparkline series).
     pub series_muted: AdaptiveColor,
     /// Preview swatch color shown in Settings color picker.
     pub swatch: AdaptiveColor,
+    /// Luminous highlight stop for the hero Aurora halo ring and radial flux ticks.
+    pub aurora_glow: AdaptiveColor,
+    /// Complementary harmonic stop for the multi-tone conic Aurora halo ring.
+    pub aurora_aux: AdaptiveColor,
 }
 
 impl ThemeAccent {
@@ -293,44 +586,64 @@ impl ThemeAccent {
             // Adaptive pairing: Cobalt Azure in Light, Warm Tangerine in Dark.
             Self::Adaptive => AccentTokens {
                 primary: AdaptiveColor::rgb(0x0A7AFF, 0xF99D3B),
+                primary_deep: AdaptiveColor::rgb(0x0060DF, 0xE07B1A),
                 on_primary: AdaptiveColor::rgb(0xFFFFFF, 0x1F1306),
                 soft: AdaptiveColor::rgb(0xE6F1FF, 0x33271A),
+                soft_border: AdaptiveColor::rgb(0xBFD9FF, 0x59422A),
                 series_muted: AdaptiveColor::rgb(0x7AB8FF, 0x996B3D),
                 swatch: AdaptiveColor::rgb(0x0A7AFF, 0xF99D3B),
+                aurora_glow: AdaptiveColor::rgb(0x38BDF8, 0xFDE68A),
+                aurora_aux: AdaptiveColor::rgb(0x6366F1, 0xF43F5E),
             },
             Self::Blue => AccentTokens {
                 primary: AdaptiveColor::rgb(0x0A7AFF, 0x4EA1FF),
+                primary_deep: AdaptiveColor::rgb(0x0060DF, 0x2D7FE0),
                 on_primary: AdaptiveColor::rgb(0xFFFFFF, 0x081B33),
                 soft: AdaptiveColor::rgb(0xE6F1FF, 0x172A40),
+                soft_border: AdaptiveColor::rgb(0xBFD9FF, 0x25456B),
                 series_muted: AdaptiveColor::rgb(0x7AB8FF, 0x3A6EA6),
                 swatch: AdaptiveColor::rgb(0x0A7AFF, 0x4EA1FF),
+                aurora_glow: AdaptiveColor::rgb(0x38BDF8, 0x93C5FD),
+                aurora_aux: AdaptiveColor::rgb(0x4F46E5, 0x38BDF8),
             },
             Self::Amber => AccentTokens {
                 primary: AdaptiveColor::rgb(0xEA7B12, 0xF99D3B),
+                primary_deep: AdaptiveColor::rgb(0xC96206, 0xDF7A1B),
                 on_primary: AdaptiveColor::rgb(0xFFFFFF, 0x1F1306),
                 soft: AdaptiveColor::rgb(0xFFF1E2, 0x33271A),
+                soft_border: AdaptiveColor::rgb(0xFAD6B0, 0x59422A),
                 series_muted: AdaptiveColor::rgb(0xF5B576, 0x996B3D),
                 swatch: AdaptiveColor::rgb(0xEA7B12, 0xF99D3B),
+                aurora_glow: AdaptiveColor::rgb(0xFBBF24, 0xFDE68A),
+                aurora_aux: AdaptiveColor::rgb(0xEF4444, 0xFB7185),
             },
             Self::Emerald => AccentTokens {
                 primary: AdaptiveColor::rgb(0x059669, 0x34D399),
+                primary_deep: AdaptiveColor::rgb(0x047857, 0x16B37C),
                 on_primary: AdaptiveColor::rgb(0xFFFFFF, 0x052E1C),
                 soft: AdaptiveColor::rgb(0xE6FAF2, 0x143326),
+                soft_border: AdaptiveColor::rgb(0xB5EBDA, 0x1F523D),
                 series_muted: AdaptiveColor::rgb(0x6EE7B7, 0x2E8A68),
                 swatch: AdaptiveColor::rgb(0x059669, 0x34D399),
+                aurora_glow: AdaptiveColor::rgb(0x34D399, 0xA7F3D0),
+                aurora_aux: AdaptiveColor::rgb(0x0EA5E9, 0x2DD4BF),
             },
             Self::Violet => AccentTokens {
                 primary: AdaptiveColor::rgb(0x6D4AFF, 0xA78BFA),
+                primary_deep: AdaptiveColor::rgb(0x5534E8, 0x8767E8),
                 on_primary: AdaptiveColor::rgb(0xFFFFFF, 0x1A0F3D),
                 soft: AdaptiveColor::rgb(0xEFEAFF, 0x271F3D),
+                soft_border: AdaptiveColor::rgb(0xD4C7FF, 0x42356B),
                 series_muted: AdaptiveColor::rgb(0xB39DFF, 0x6E5B9E),
                 swatch: AdaptiveColor::rgb(0x6D4AFF, 0xA78BFA),
+                aurora_glow: AdaptiveColor::rgb(0xA78BFA, 0xDDD6FE),
+                aurora_aux: AdaptiveColor::rgb(0xEC4899, 0xF472B6),
             },
         }
     }
 }
 
-/// Primary elevated card (`24px` continuous squircle corners, quiet elevation, subtle edge).
+/// Primary elevated card (`24px` continuous squircle corners, calibrated diffuse elevation, top specular edge).
 pub fn card() -> View {
     view()
         .rounded(px(Radius::CARD))
@@ -338,16 +651,19 @@ pub fn card() -> View {
         .bg(Palette::CARD)
         .border_1()
         .border_color(Palette::CARD_RING)
-        .shadow_xs()
+        .border_t_color(Palette::CARD_TOP_EDGE)
+        .style_with(|s| s.shadow(card_shadows(dark())))
         .p_4()
 }
 
-/// Recessed inner block tile (`SurfaceLevel.block`, `16px` continuous corners).
+/// Recessed inner block tile (`SurfaceLevel.block`, `16px` continuous corners, crisp hairline border).
 pub fn tone_tile() -> View {
     view()
         .rounded(px(Radius::TILE))
         .border_curve(BorderCurve::Continuous)
         .bg(Palette::TONE)
+        .border_1()
+        .border_color(Palette::TONE_BORDER)
         .p_3()
 }
 
@@ -356,7 +672,7 @@ pub fn divider() -> View {
     view().h(px(1.0)).w_full().bg(Palette::BORDER)
 }
 
-/// Card header with crisp 16px vector icon and clean sentence-case title (no all-caps kicker).
+/// Card header with a crisp `28×28` icon squircle badge and clean sentence-case title.
 pub fn card_header(
     icon_svg: &'static str,
     title: impl IntoReactive<SharedString>,
@@ -365,11 +681,61 @@ pub fn card_header(
         .flex_row()
         .items_center()
         .gap_2()
-        .child(glyph(icon_svg, 16.0, Palette::TEXT_SECONDARY))
+        .child(
+            view()
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded(px(Radius::MICRO))
+                .border_curve(BorderCurve::Continuous)
+                .bg(Palette::TONE)
+                .border_1()
+                .border_color(Palette::TONE_BORDER)
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .child(glyph(icon_svg, 15.0, Palette::TEXT_SECONDARY)),
+        )
         .child(
             text(title)
-                .text_size(px(Type::SUBHEAD))
-                .line_height(px(Leading::SUBHEAD))
+                .text_size(px(Type::CARD_TITLE))
+                .line_height(px(Leading::TITLE))
+                .letter_spacing(px(Tracking::HEADING))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(Palette::TEXT_PRIMARY),
+        )
+}
+
+/// Accent-tinted card header with a `28×28` tonal icon squircle for primary/featured cards.
+pub fn card_header_accent(
+    icon_svg: &'static str,
+    title: impl IntoReactive<SharedString>,
+    accent: Signal<ThemeAccent>,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            view()
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded(px(Radius::MICRO))
+                .border_curve(BorderCurve::Continuous)
+                .bg(move || accent.get().tokens().soft)
+                .border_1()
+                .border_color(move || accent.get().tokens().soft_border)
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .transition_colors()
+                .duration(DURATION_STATE_MS)
+                .child(glyph(icon_svg, 15.0, move || accent.get().tokens().primary)),
+        )
+        .child(
+            text(title)
+                .text_size(px(Type::CARD_TITLE))
+                .line_height(px(Leading::TITLE))
+                .letter_spacing(px(Tracking::HEADING))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(Palette::TEXT_PRIMARY),
         )
@@ -401,46 +767,68 @@ pub fn empty_state_muted_tile(icon_svg: &'static str) -> View {
         .rounded(px(Radius::TILE))
         .border_curve(BorderCurve::Continuous)
         .bg(Palette::TONE)
+        .border_1()
+        .border_color(Palette::TONE_BORDER)
         .items_center()
         .justify_center()
         .child(glyph(icon_svg, 20.0, Palette::TEXT_SECONDARY))
 }
 
+/// Disables NSH scroll viewport culling on Android for bounded page/modal scroll bodies
+/// so bottom cards always mount immediately and scrolling to the bottom never exposes an
+/// unmounted blank void (including in Mac.apk where `View.setOnScrollChangeListener` is a no-op).
+pub fn eager_android_scroll_body(v: View) -> View {
+    #[cfg(target_os = "android")]
+    {
+        let unit = animated_value(1.0);
+        v.bind_scale(&unit)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        v
+    }
+}
+
 /// Centered max-width scrollable page body with responsive gutters and generous section rhythm.
 pub fn page_scroll_body(max_width: f32, content: impl IntoElement) -> impl IntoElement {
-    view()
-        .w_full()
-        .items_center()
-        .px(move || px(gutter_px()))
-        .pt(move || {
-            if is_compact_height() {
-                px(4.0)
-            } else {
-                px(8.0)
-            }
-        })
-        .pb(move || {
-            if is_compact_height() {
-                px(16.0)
-            } else if is_wide_layout() {
-                px(28.0)
-            } else {
-                px(20.0)
-            }
-        })
-        .child(
-            view()
-                .w_full()
-                .max_w(px(max_width))
-                .gap(px(Space::SECTION))
-                .child(content),
-        )
+    eager_android_scroll_body(
+        view()
+            .w_full()
+            .items_center()
+            .px(move || px(gutter_px()))
+            .pt(move || {
+                if is_compact_height() {
+                    px(8.0)
+                } else if is_wide_layout() {
+                    px(16.0)
+                } else {
+                    px(12.0)
+                }
+            })
+            .pb(move || {
+                if is_compact_height() {
+                    px(10.0)
+                } else if is_wide_layout() {
+                    px(20.0)
+                } else {
+                    px(12.0)
+                }
+            })
+            .child(
+                view()
+                    .w_full()
+                    .max_w(px(max_width))
+                    .gap(px(Space::SECTION))
+                    .child(content),
+            ),
+    )
 }
 
 /// Clean Settings / screen group heading sitting directly on the page canvas.
 pub fn section_heading(title: impl IntoReactive<SharedString>) -> impl IntoElement {
-    view().px_1().pt_2().child(
+    view().w_full().px_1().pt_3().child(
         text(title)
+            .truncate()
             .text_size(px(Type::LABEL))
             .line_height(px(Leading::LABEL))
             .font_weight(FontWeight::SEMIBOLD)
@@ -476,42 +864,88 @@ pub fn badge(
         )
 }
 
+/// Visual tone tier for AdShield pill action buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionTone {
+    /// Primary gradient accent CTA with subtle glow shadow.
+    Primary,
+    /// Soft accent-tinted secondary CTA (`accent.soft` fill + `accent.soft_border`).
+    Tonal,
+    /// Recessed neutral pill (`Palette::TONE`) for secondary actions sitting on `Palette::CARD`.
+    Neutral,
+    /// Elevated white/charcoal surface pill (`Palette::CARD`) for actions nested inside `tone_tile`.
+    Surface,
+    /// Subtle rose caution pill (`Palette::BLOCKED_SOFT`) for high-consequence destructive actions.
+    Danger,
+    /// Quiet compact pill (`Palette::TONE`) that shifts to rose tint on hover for row removal.
+    QuietDanger,
+}
+
+/// Semantic one-tap domain override tone for query log rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SemanticTone {
+    /// Soft emerald-teal Allow pill.
+    Allow,
+    /// Soft rose-crimson Block pill.
+    Block,
+}
+
 #[allow(clippy::too_many_arguments)]
-fn build_pill_button<I, B>(
+fn build_pill_button<I, B, T>(
     icon: Option<(I, B)>,
     title: impl IntoReactive<SharedString>,
     accessibility_label: impl Into<SharedString>,
-    primary: bool,
+    tone: T,
     accent: Signal<ThemeAccent>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement
 where
     I: Fn() -> &'static str + 'static,
     B: Fn() -> bool + Copy + 'static,
+    T: Fn() -> ActionTone + Copy + 'static,
 {
-    let has_icon = icon.is_some();
+    let is_compact_quiet = untracked(|| matches!(tone(), ActionTone::QuietDanger));
     let mut btn = button()
         .accessibility_label(Some(accessibility_label.into()))
         .on_press(on_press)
         .cursor_pointer()
         .flex_shrink_0()
-        .min_h(px(36.0))
+        .min_h(px(if is_compact_quiet { 34.0 } else { 36.0 }))
         .hit_slop(EdgeInsets::all(px(6.0)))
-        .py_2()
+        .py(px(if is_compact_quiet { 6.0 } else { 8.0 }))
         .rounded_full()
-        .bg(move || {
-            if primary {
-                accent.get().tokens().primary
-            } else {
-                Palette::CARD
-            }
-        })
         .border_1()
-        .border_color(move || {
-            if primary {
-                AdaptiveColor::TRANSPARENT
-            } else {
-                Palette::BORDER
+        .style_with(move |s| {
+            let tok = accent.get().tokens();
+            let is_dark = dark();
+            match tone() {
+                ActionTone::Primary => s
+                    .bg(tok.primary)
+                    .bg_linear_to_b()
+                    .gradient_from(tok.primary)
+                    .gradient_to(tok.primary_deep)
+                    .border_color(AdaptiveColor::TRANSPARENT)
+                    .shadow(primary_button_shadows(accent.get(), is_dark)),
+                ActionTone::Tonal => s
+                    .bg_gradient_none()
+                    .bg(tok.soft)
+                    .border_color(tok.soft_border)
+                    .shadow_none(),
+                ActionTone::Neutral | ActionTone::QuietDanger => s
+                    .bg_gradient_none()
+                    .bg(Palette::TONE)
+                    .border_color(Palette::TONE_BORDER)
+                    .shadow_none(),
+                ActionTone::Surface => s
+                    .bg_gradient_none()
+                    .bg(Palette::CARD)
+                    .border_color(Palette::BORDER)
+                    .shadow_none(),
+                ActionTone::Danger => s
+                    .bg_gradient_none()
+                    .bg(Palette::BLOCKED_SOFT)
+                    .border_color(Palette::CARD_RING)
+                    .shadow_none(),
             }
         })
         .items_center()
@@ -520,11 +954,14 @@ where
         .duration(DURATION_FEEDBACK_MS)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
         .hover(move |s| {
-            if primary {
-                s.opacity(0.92)
-            } else {
-                s.bg(Palette::CARD_HOVER)
-            }
+            s.style_with(move |s| match tone() {
+                ActionTone::Primary | ActionTone::Tonal | ActionTone::Danger => s.opacity(0.90),
+                ActionTone::Neutral => s.bg(Palette::TONE_HOVER),
+                ActionTone::Surface => s.bg(Palette::CARD_HOVER),
+                ActionTone::QuietDanger => {
+                    s.bg(Palette::BLOCKED_SOFT).border_color(Palette::BLOCKED)
+                }
+            })
         })
         .active(|s| s.scale(0.95).opacity(0.84))
         .focus_visible(move |s| {
@@ -536,29 +973,40 @@ where
     if let Some((icon_fn, busy)) = icon {
         btn = btn.busy(busy).flex_row().gap_1().px_3().child(
             glyph_reactive(icon_fn, 14.0, move || {
-                if primary {
-                    accent.get().tokens().on_primary
-                } else {
-                    Palette::TEXT_SECONDARY
+                let tok = accent.get().tokens();
+                match tone() {
+                    ActionTone::Primary => tok.on_primary,
+                    ActionTone::Tonal => tok.primary,
+                    ActionTone::Danger | ActionTone::QuietDanger => Palette::BLOCKED,
+                    ActionTone::Neutral | ActionTone::Surface => Palette::TEXT_SECONDARY,
                 }
             })
             .style_when(busy, |s| s.animation(sync_spin_animation())),
         );
     } else {
-        btn = btn.px_4();
+        btn = btn.px(px(if is_compact_quiet { 12.0 } else { 16.0 }));
     }
 
-    let _ = has_icon;
     btn.child(
         text(title)
-            .text_size(px(Type::BODY))
-            .line_height(px(Leading::BODY))
+            .text_size(px(if is_compact_quiet {
+                Type::LABEL
+            } else {
+                Type::BODY
+            }))
+            .line_height(px(if is_compact_quiet {
+                Leading::LABEL
+            } else {
+                Leading::BODY
+            }))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(move || {
-                if primary {
-                    accent.get().tokens().on_primary
-                } else {
-                    Palette::TEXT_PRIMARY
+                let tok = accent.get().tokens();
+                match tone() {
+                    ActionTone::Primary => tok.on_primary,
+                    ActionTone::Tonal => tok.primary,
+                    ActionTone::Danger | ActionTone::QuietDanger => Palette::BLOCKED,
+                    ActionTone::Neutral | ActionTone::Surface => Palette::TEXT_PRIMARY,
                 }
             })
             .transition_colors()
@@ -566,7 +1014,7 @@ where
     )
 }
 
-/// Pill action button (filled accent primary or soft recessed secondary).
+/// Pill action button (filled accent gradient primary or soft recessed secondary).
 pub fn action_button(
     title: impl IntoReactive<SharedString>,
     accessibility_label: impl Into<SharedString>,
@@ -574,11 +1022,124 @@ pub fn action_button(
     accent: Signal<ThemeAccent>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    build_pill_button::<fn() -> &'static str, fn() -> bool>(
+    let tone = if primary {
+        ActionTone::Primary
+    } else {
+        ActionTone::Neutral
+    };
+    build_pill_button::<fn() -> &'static str, fn() -> bool, _>(
         None,
         title,
         accessibility_label,
-        primary,
+        move || tone,
+        accent,
+        on_press,
+    )
+}
+
+/// Soft accent-tinted secondary pill button (`accent.soft` + `accent.soft_border`).
+pub fn tonal_action_button(
+    title: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    build_pill_button::<fn() -> &'static str, fn() -> bool, _>(
+        None,
+        title,
+        accessibility_label,
+        || ActionTone::Tonal,
+        accent,
+        on_press,
+    )
+}
+
+/// Soft accent-tinted pill button with a leading 14px vector icon.
+pub fn tonal_icon_action_button(
+    icon_svg: &'static str,
+    title: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    build_pill_button(
+        Some((move || icon_svg, || false)),
+        title,
+        accessibility_label,
+        || ActionTone::Tonal,
+        accent,
+        on_press,
+    )
+}
+
+/// Elevated white/charcoal pill button (`Palette::CARD`) for actions nested inside `tone_tile`.
+pub fn surface_action_button(
+    title: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    build_pill_button::<fn() -> &'static str, fn() -> bool, _>(
+        None,
+        title,
+        accessibility_label,
+        || ActionTone::Surface,
+        accent,
+        on_press,
+    )
+}
+
+/// Elevated white/charcoal pill button with leading 14px vector icon for use inside `tone_tile`.
+pub fn surface_icon_action_button(
+    icon_svg: &'static str,
+    title: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    build_pill_button(
+        Some((move || icon_svg, || false)),
+        title,
+        accessibility_label,
+        || ActionTone::Surface,
+        accent,
+        on_press,
+    )
+}
+
+/// Pill action button whose visual tone adapts reactively (e.g., active onboarding step vs waiting).
+pub fn adaptive_action_button(
+    title: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    tone: impl Fn() -> ActionTone + Copy + 'static,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    build_pill_button::<fn() -> &'static str, fn() -> bool, _>(
+        None,
+        title,
+        accessibility_label,
+        tone,
+        accent,
+        on_press,
+    )
+}
+
+/// Busy-capable icon pill action button whose visual tone adapts reactively.
+pub fn adaptive_icon_action_button_busy(
+    icon_svg: &'static str,
+    title: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    tone: impl Fn() -> ActionTone + Copy + 'static,
+    busy: impl Fn() -> bool + Copy + 'static,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    build_pill_button(
+        Some((move || icon_svg, busy)),
+        title,
+        accessibility_label,
+        tone,
         accent,
         on_press,
     )
@@ -591,17 +1152,92 @@ pub fn danger_action_button(
     accent: Signal<ThemeAccent>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    build_pill_button::<fn() -> &'static str, fn() -> bool, _>(
+        None,
+        title,
+        accessibility_label,
+        || ActionTone::Danger,
+        accent,
+        on_press,
+    )
+}
+
+/// Quiet compact destructive pill (`Palette::TONE` resting, `BLOCKED_SOFT` hover) for row removal.
+pub fn quiet_danger_button(
+    title: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    build_pill_button::<fn() -> &'static str, fn() -> bool, _>(
+        None,
+        title,
+        accessibility_label,
+        || ActionTone::QuietDanger,
+        accent,
+        on_press,
+    )
+}
+
+/// Compact icon-only quiet destructive squircle (`40×40`, `14pt` continuous corners) for
+/// clearing a whole panel (`Palette::TONE` resting, rose wash on hover, always-rose glyph) so a
+/// destructive action can sit in a control row without a full-width label pill.
+pub fn quiet_danger_icon_button(
+    icon_svg: &'static str,
+    accessibility_label: impl Into<SharedString>,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
     button()
         .accessibility_label(Some(accessibility_label.into()))
         .on_press(on_press)
         .cursor_pointer()
         .flex_shrink_0()
-        .min_h(px(36.0))
+        .w(px(40.0))
+        .h(px(40.0))
         .hit_slop(EdgeInsets::all(px(6.0)))
-        .px_4()
-        .py_2()
+        .rounded(px(Radius::INPUT))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .bg(Palette::TONE)
+        .border_color(Palette::TONE_BORDER)
+        .items_center()
+        .justify_center()
+        .transition()
+        .duration(DURATION_FEEDBACK_MS)
+        .ease_bezier(0.16, 1.0, 0.3, 1.0)
+        .hover(|s| s.bg(Palette::BLOCKED_SOFT).border_color(Palette::BLOCKED))
+        .active(|s| s.scale(0.94).opacity(0.84))
+        .focus_visible(move |s| {
+            s.ring(px(2.0))
+                .ring_color(move || accent.get().tokens().primary)
+                .ring_offset(px(2.0))
+        })
+        .child(glyph(icon_svg, 16.0, Palette::BLOCKED))
+}
+
+/// Compact semantic pill button for one-tap domain Allow / Block actions.
+pub fn semantic_pill_button(
+    title: impl IntoReactive<SharedString>,
+    accessibility_label: impl Into<SharedString>,
+    tone: impl Fn() -> SemanticTone + Copy + 'static,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .accessibility_label(Some(accessibility_label.into()))
+        .on_press(on_press)
+        .cursor_pointer()
+        .flex_shrink_0()
+        .min_h(px(34.0))
+        .hit_slop(EdgeInsets::all(px(6.0)))
+        .px_3()
+        .py(px(6.0))
         .rounded_full()
-        .bg(Palette::BLOCKED_SOFT)
+        .bg(move || match tone() {
+            SemanticTone::Allow => Palette::ALLOWED_SOFT,
+            SemanticTone::Block => Palette::BLOCKED_SOFT,
+        })
         .border_1()
         .border_color(Palette::CARD_RING)
         .items_center()
@@ -609,19 +1245,28 @@ pub fn danger_action_button(
         .transition()
         .duration(DURATION_FEEDBACK_MS)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
-        .hover(|s| s.opacity(0.88))
-        .active(|s| s.scale(0.95).opacity(0.80))
+        .hover(move |s| {
+            s.border_color(move || match tone() {
+                SemanticTone::Allow => Palette::ALLOWED,
+                SemanticTone::Block => Palette::BLOCKED,
+            })
+            .opacity(0.92)
+        })
+        .active(|s| s.scale(0.95).opacity(0.82))
         .focus_visible(move |s| {
             s.ring(px(2.0))
                 .ring_color(move || accent.get().tokens().primary)
-                .ring_offset(px(2.0))
+                .ring_offset(px(1.5))
         })
         .child(
             text(title)
-                .text_size(px(Type::BODY))
-                .line_height(px(Leading::BODY))
+                .text_size(px(Type::LABEL))
+                .line_height(px(Leading::LABEL))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(Palette::BLOCKED),
+                .text_color(move || match tone() {
+                    SemanticTone::Allow => Palette::ALLOWED,
+                    SemanticTone::Block => Palette::BLOCKED,
+                }),
         )
 }
 
@@ -655,11 +1300,16 @@ pub fn action_button_busy(
     accent: Signal<ThemeAccent>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let tone = if primary {
+        ActionTone::Primary
+    } else {
+        ActionTone::Neutral
+    };
     build_pill_button(
         Some((move || icon_svg, busy)),
         title,
         accessibility_label,
-        primary,
+        move || tone,
         accent,
         on_press,
     )
@@ -683,6 +1333,11 @@ pub fn copy_action_button(
         }
     });
 
+    let tone = if primary {
+        ActionTone::Primary
+    } else {
+        ActionTone::Surface
+    };
     build_pill_button(
         Some((
             move || if copied.get() { ICON_CHECK } else { ICON_COPY },
@@ -696,7 +1351,7 @@ pub fn copy_action_button(
             }
         },
         accessibility_label,
-        primary,
+        move || tone,
         accent,
         move || {
             on_press();
@@ -712,6 +1367,103 @@ pub fn copy_action_button(
             *timer_slot.borrow_mut() = Some(handle);
         },
     )
+}
+
+/// Baseline copy chip (`22pt` resting height) that confirms in place
+/// (`Copy -> Checkmark + Copied` for 1.4 s). Unlike [`copy_action_button`] it is short enough to
+/// share a row with a caption line, so the surrounding card keeps its single-line height instead
+/// of growing by a full pill row.
+pub fn inline_copy_chip(
+    label: impl Fn() -> SharedString + 'static,
+    copied_label: impl Fn() -> SharedString + 'static,
+    accessibility_label: impl Into<SharedString>,
+    accent: Signal<ThemeAccent>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let copied = signal(false);
+    let timer_slot: Rc<RefCell<Option<Spawned<()>>>> = Rc::new(RefCell::new(None));
+    let timer_for_cleanup = timer_slot.clone();
+    cleanup(move || {
+        if let Some(t) = timer_for_cleanup.borrow_mut().take() {
+            t.cancel();
+        }
+    });
+    let press_slot = timer_slot.clone();
+    button()
+        .accessibility_label(Some(accessibility_label.into()))
+        .on_press(move || {
+            on_press();
+            copied.set(true);
+            if let Some(prev) = press_slot.borrow_mut().take() {
+                prev.cancel();
+            }
+            let clear_slot = press_slot.clone();
+            let handle = set_timeout(Duration::from_millis(1400), move || {
+                let _ = clear_slot.borrow_mut().take();
+                copied.set(false);
+            });
+            *press_slot.borrow_mut() = Some(handle);
+        })
+        .cursor_pointer()
+        .flex_shrink_0()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .min_h(px(20.0))
+        .hit_slop(EdgeInsets::all(px(8.0)))
+        .px_2()
+        .py(px(1.0))
+        .rounded(px(Radius::INPUT))
+        .border_curve(BorderCurve::Continuous)
+        .bg(Palette::TONE)
+        .border_1()
+        .border_color(Palette::TONE_BORDER)
+        .transition()
+        .duration(DURATION_FEEDBACK_MS)
+        .ease_bezier(0.16, 1.0, 0.3, 1.0)
+        .hover(|s| s.bg(Palette::TONE_HOVER).border_color(Palette::BORDER))
+        .active(|s| s.scale(0.96).opacity(0.88))
+        .focus_visible(move |s| {
+            s.ring(px(2.0))
+                .ring_color(move || accent.get().tokens().primary)
+                .ring_offset(px(1.5))
+        })
+        .child(
+            glyph_reactive(
+                move || if copied.get() { ICON_CHECK } else { ICON_COPY },
+                12.0,
+                move || {
+                    if copied.get() {
+                        accent.get().tokens().primary
+                    } else {
+                        Palette::TEXT_SECONDARY
+                    }
+                },
+            )
+            .transition_colors()
+            .duration(DURATION_FEEDBACK_MS),
+        )
+        .child(
+            text(move || {
+                if copied.get() {
+                    copied_label()
+                } else {
+                    label()
+                }
+            })
+            .text_size(px(Type::CAPTION))
+            .line_height(px(Leading::CAPTION))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || {
+                if copied.get() {
+                    accent.get().tokens().primary
+                } else {
+                    Palette::TEXT_SECONDARY
+                }
+            })
+            .transition_colors()
+            .duration(DURATION_FEEDBACK_MS),
+        )
 }
 
 /// Selectable pill choice button (e.g., Language chips, GitHub mirror pills).
@@ -736,22 +1488,32 @@ pub fn pill_choice_button(
         .px_3()
         .py_2()
         .rounded_full()
-        .bg(move || {
+        .border_1()
+        .style_with(move |s| {
+            let tok = accent.get().tokens();
             if selected() {
-                accent.get().tokens().primary
+                s.bg(tok.primary)
+                    .bg_linear_to_b()
+                    .gradient_from(tok.primary)
+                    .gradient_to(tok.primary_deep)
+                    .border_color(AdaptiveColor::TRANSPARENT)
+                    .shadow(primary_button_shadows(accent.get(), dark()))
             } else {
-                Palette::TONE
+                s.bg_gradient_none()
+                    .bg(Palette::TONE)
+                    .border_color(Palette::TONE_BORDER)
+                    .shadow_none()
             }
         })
         .transition()
         .duration(DURATION_FEEDBACK_MS)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
         .hover(move |s| {
-            s.bg(move || {
+            s.style_with(move |s| {
                 if selected() {
-                    accent.get().tokens().primary
+                    s.opacity(0.92)
                 } else {
-                    Palette::TONE_HOVER
+                    s.bg(Palette::TONE_HOVER)
                 }
             })
         })
@@ -794,10 +1556,12 @@ pub fn chip_button(
         .py_1()
         .rounded_full()
         .bg(Palette::TONE)
+        .border_1()
+        .border_color(Palette::TONE_BORDER)
         .transition()
         .duration(DURATION_FEEDBACK_MS)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
-        .hover(|s| s.bg(Palette::TONE_HOVER))
+        .hover(|s| s.bg(Palette::TONE_HOVER).border_color(Palette::BORDER))
         .active(|s| s.scale(0.94).opacity(0.82))
         .focus_visible(|s| {
             s.ring(px(2.0))
@@ -888,14 +1652,24 @@ pub fn connected_segment(
         .rounded_bl(bl)
         .rounded_tr(tr)
         .rounded_br(br)
+        .border_1()
         .items_center()
         .justify_center()
         .gap_1()
-        .bg(move || {
+        .style_with(move |s| {
+            let tok = accent.get().tokens();
             if selected() {
-                accent.get().tokens().primary
+                s.bg(tok.primary)
+                    .bg_linear_to_b()
+                    .gradient_from(tok.primary)
+                    .gradient_to(tok.primary_deep)
+                    .border_color(AdaptiveColor::TRANSPARENT)
+                    .shadow(primary_button_shadows(accent.get(), dark()))
             } else {
-                Palette::TONE
+                s.bg_gradient_none()
+                    .bg(Palette::TONE)
+                    .border_color(Palette::TONE_BORDER)
+                    .shadow_none()
             }
         })
         // Native shape + color morph: inner joints smoothly expand 10px -> 22px into a capsule.
@@ -903,11 +1677,11 @@ pub fn connected_segment(
         .duration(180.0)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
         .hover(move |s| {
-            s.bg(move || {
+            s.style_with(move |s| {
                 if selected() {
-                    accent.get().tokens().primary
+                    s.opacity(0.92)
                 } else {
-                    Palette::TONE_HOVER
+                    s.bg(Palette::TONE_HOVER)
                 }
             })
         })
@@ -986,7 +1760,7 @@ pub fn toggle_switch(
             })
         })
         .thumb_class(Some(
-            "w-[22px] h-[22px] rounded-full bg-white shadow-xs translate-x-0 checked:translate-x-[20px] origin-left checked:origin-right active:scale-x-[1.16] transition-transform ease-spring-[580,40]"
+            "w-[22px] h-[22px] rounded-full bg-white shadow-sm translate-x-0 checked:translate-x-[20px] origin-left checked:origin-right active:scale-x-[1.16] transition-transform ease-spring-[580,40]"
                 .into(),
         ))
 }
@@ -1033,6 +1807,36 @@ pub fn toggle_row(
         ))
 }
 
+/// Compact single-line settings toggle row (title and right-aligned pill toggle switch).
+pub fn toggle_row_compact(
+    title: impl IntoReactive<SharedString>,
+    checked: impl Fn() -> bool + 'static,
+    accessibility_label: &'static str,
+    accent: Signal<ThemeAccent>,
+    on_change: impl Fn(bool) + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            view().flex_1().min_w(px(0.0)).child(
+                text(title)
+                    .text_size(px(Type::SUBHEAD))
+                    .line_height(px(Leading::SUBHEAD))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(Palette::TEXT_PRIMARY),
+            ),
+        )
+        .child(toggle_switch(
+            checked,
+            accessibility_label,
+            accent,
+            on_change,
+        ))
+}
+
 /// Canonical centered modal dialog shell with scrim backdrop, icon header, body slot, and footer.
 #[allow(clippy::too_many_arguments)]
 pub fn modal_shell(
@@ -1047,7 +1851,7 @@ pub fn modal_shell(
     body: impl IntoElement,
     footer: impl IntoElement,
 ) -> View {
-    let (op, ty) = reveal_on_mount(10.0, 180.0);
+    let (op, ty, sc) = reveal_modal_on_mount();
     let dialog = card()
         .w_full()
         .style_with(move |s| {
@@ -1056,27 +1860,32 @@ pub fn modal_shell(
             let avail_w = (win.width.0 - sa.left.0 - sa.right.0 - 24.0).max(240.0);
             let avail_h = (win.height.0 - sa.top.0 - sa.bottom.0 - 24.0).max(220.0);
             let clamped_h = max_height.map_or(avail_h, |mh| mh.min(avail_h));
-            s.max_w(px(max_width.min(avail_w))).max_h(px(clamped_h))
+            s.max_w(px(max_width.min(avail_w)))
+                .max_h(px(clamped_h))
+                .shadow(modal_shadows(dark()))
         })
         .gap_3()
         .bind_opacity(&op)
         .bind_translate_y(&ty)
+        .bind_scale(&sc)
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .gap_3()
                 .child(
                     view()
-                        .w(px(32.0))
-                        .h(px(32.0))
+                        .w(px(36.0))
+                        .h(px(36.0))
                         .rounded(px(Radius::CHIP))
                         .border_curve(BorderCurve::Continuous)
                         .bg(icon_bg)
+                        .border_1()
+                        .border_color(Palette::CARD_RING)
                         .items_center()
                         .justify_center()
                         .flex_shrink_0()
-                        .child(glyph(icon_svg, 16.0, icon_fg)),
+                        .child(glyph(icon_svg, 17.0, icon_fg)),
                 )
                 .child(
                     view().flex_1().min_w(px(0.0)).child(
@@ -1131,12 +1940,17 @@ pub fn text_input(
         .rounded(px(Radius::INPUT))
         .border_curve(BorderCurve::Continuous)
         .border_1()
-        .border_color(AdaptiveColor::TRANSPARENT)
+        .border_color(Palette::TONE_BORDER)
         .bg(Palette::SURFACE_ALT)
         .transition_colors()
         .duration(DURATION_FEEDBACK_MS)
         .ease_bezier(0.16, 1.0, 0.3, 1.0)
-        .focus(|s| s.bg(Palette::CARD).border_color(Palette::BORDER))
+        .focus(|s| {
+            s.bg(Palette::CARD)
+                .border_color(Palette::BORDER)
+                .ring(px(2.0))
+                .ring_color(Palette::BORDER)
+        })
         .text_size(px(Type::BODY))
         .text_color(move || theme().foreground)
 }
@@ -1153,12 +1967,10 @@ pub fn input_action_row(input_el: Input, action_el: impl IntoElement) -> View {
         .child(action_el)
 }
 
-/// Compact disclosure button used for progressive disclosure of advanced tools & settings.
-#[allow(clippy::too_many_arguments)]
+/// Compact single-row disclosure button used for progressive disclosure of advanced tools & settings.
 pub fn disclosure_button(
     icon_svg: &'static str,
     title: impl IntoReactive<SharedString>,
-    subtitle: impl IntoReactive<SharedString>,
     summary_badge: impl Fn() -> Option<SharedString> + Copy + 'static,
     accessibility_label: &'static str,
     expanded: Signal<bool>,
@@ -1176,13 +1988,21 @@ pub fn disclosure_button(
         })
         .cursor_pointer()
         .w_full()
-        .p_4()
+        .px_4()
+        .py_3()
         .rounded(px(24.0))
         .border_curve(BorderCurve::Continuous)
         .bg(Palette::CARD)
         .border_1()
-        .border_color(Palette::CARD_RING)
-        .shadow_xs()
+        .border_color(move || {
+            if expanded.get() {
+                accent.get().tokens().soft_border
+            } else {
+                Palette::CARD_RING
+            }
+        })
+        .border_t_color(Palette::CARD_TOP_EDGE)
+        .style_with(|s| s.shadow(card_shadows(dark())))
         .flex_row()
         .items_center()
         .justify_between()
@@ -1208,34 +2028,45 @@ pub fn disclosure_button(
                     view()
                         .w(px(34.0))
                         .h(px(34.0))
-                        .rounded(px(11.0))
+                        .rounded(px(Radius::ICON_TILE))
                         .border_curve(BorderCurve::Continuous)
                         .flex_shrink_0()
-                        .bg(Palette::TONE)
+                        .bg(move || {
+                            if expanded.get() {
+                                accent.get().tokens().soft
+                            } else {
+                                Palette::TONE
+                            }
+                        })
+                        .border_1()
+                        .border_color(move || {
+                            if expanded.get() {
+                                accent.get().tokens().soft_border
+                            } else {
+                                Palette::TONE_BORDER
+                            }
+                        })
+                        .transition_colors()
+                        .duration(DURATION_STATE_MS)
                         .items_center()
                         .justify_center()
-                        .child(glyph(icon_svg, 16.0, Palette::TEXT_SECONDARY)),
+                        .child(glyph(icon_svg, 15.0, move || {
+                            if expanded.get() {
+                                accent.get().tokens().primary
+                            } else {
+                                Palette::TEXT_SECONDARY
+                            }
+                        })),
                 )
                 .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap_1()
-                        .child(
-                            text(title)
-                                .truncate()
-                                .text_size(px(Type::SUBHEAD))
-                                .line_height(px(Leading::SUBHEAD))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(Palette::TEXT_PRIMARY),
-                        )
-                        .child(
-                            text(subtitle)
-                                .text_size(px(Type::CAPTION))
-                                .line_height(px(Leading::CAPTION))
-                                .text_pretty()
-                                .text_color(Palette::TEXT_MUTED),
-                        ),
+                    view().flex_1().min_w(px(0.0)).child(
+                        text(title)
+                            .truncate()
+                            .text_size(px(Type::SUBHEAD))
+                            .line_height(px(Leading::SUBHEAD))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(Palette::TEXT_PRIMARY),
+                    ),
                 ),
         )
         .child(
@@ -1249,8 +2080,20 @@ pub fn disclosure_button(
                     move || {
                         badge(
                             move || summary_badge().unwrap_or_default(),
-                            Palette::TEXT_SECONDARY,
-                            Palette::TONE,
+                            move || {
+                                if expanded.get() {
+                                    accent.get().tokens().primary
+                                } else {
+                                    Palette::TEXT_SECONDARY
+                                }
+                            },
+                            move || {
+                                if expanded.get() {
+                                    accent.get().tokens().soft
+                                } else {
+                                    Palette::TONE
+                                }
+                            },
                         )
                     },
                 ))
@@ -1335,10 +2178,9 @@ pub fn card_error_banner(
                         .items_center()
                         .gap_1()
                         .flex_shrink_0()
-                        .child(action_button(
+                        .child(surface_action_button(
                             action_label,
                             action_label(),
-                            false,
                             accent,
                             act_cb,
                         ))
@@ -1436,12 +2278,19 @@ pub fn is_bento_layout() -> bool {
 /// Formats byte counts cleanly (`0 B`, `14.2 KiB`, `2.4 MiB`).
 #[must_use]
 pub fn format_bytes(bytes: u64) -> String {
+    let (value, unit) = format_bytes_parts(bytes);
+    format!("{value} {unit}")
+}
+
+/// Splits a formatted byte count into numeric value and unit (`("14.2", "KiB")`).
+#[must_use]
+pub fn format_bytes_parts(bytes: u64) -> (String, &'static str) {
     if bytes >= 1024 * 1024 {
-        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+        (format!("{:.1}", bytes as f64 / (1024.0 * 1024.0)), "MiB")
     } else if bytes >= 1024 {
-        format!("{:.1} KiB", bytes as f64 / 1024.0)
+        (format!("{:.1}", bytes as f64 / 1024.0), "KiB")
     } else {
-        format!("{bytes} B")
+        (bytes.to_string(), "B")
     }
 }
 

@@ -3,7 +3,6 @@
 use adshield_dns::BlockMode;
 
 use super::Lang;
-use crate::state::ExportFormat;
 
 impl Lang {
     #[must_use]
@@ -375,18 +374,6 @@ impl Lang {
     }
 
     #[must_use]
-    pub fn notice_copied_export(self, fmt: ExportFormat) -> String {
-        let label = self.export_format_label(fmt);
-        match self {
-            Self::En => format!("Copied {label} to clipboard"),
-            Self::ZhHans => format!("已复制 {label} 到剪贴板"),
-            Self::ZhHant => format!("已複製 {label} 至剪貼簿"),
-            Self::Ja => format!("{label} をクリップボードにコピーしました"),
-            Self::Ko => format!("{label}을(를) 클립보드에 복사했습니다"),
-        }
-    }
-
-    #[must_use]
     pub const fn notice_copy_requested(self) -> &'static str {
         match self {
             Self::En => "Copy requested",
@@ -427,17 +414,6 @@ impl Lang {
             Self::ZhHant => format!("已分享 {label}"),
             Self::Ja => format!("{label} を共有しました"),
             Self::Ko => format!("{label} 공유 완료"),
-        }
-    }
-
-    #[must_use]
-    pub fn notice_saved_file(self, name: &str) -> String {
-        match self {
-            Self::En => format!("Saved {name}"),
-            Self::ZhHans => format!("已保存 {name}"),
-            Self::ZhHant => format!("已儲存 {name}"),
-            Self::Ja => format!("{name} を保存しました"),
-            Self::Ko => format!("{name} 저장됨"),
         }
     }
 
@@ -551,17 +527,6 @@ impl Lang {
     }
 
     #[must_use]
-    pub fn dialog_save_title(self, label: &str) -> String {
-        match self {
-            Self::En => format!("Save AdShield {label}"),
-            Self::ZhHans => format!("保存 AdShield {label}"),
-            Self::ZhHant => format!("儲存 AdShield {label}"),
-            Self::Ja => format!("AdShield {label} を保存"),
-            Self::Ko => format!("AdShield {label} 저장"),
-        }
-    }
-
-    #[must_use]
     pub const fn dialog_import_title(self) -> &'static str {
         match self {
             Self::En => "Import Filter Rule List",
@@ -587,19 +552,19 @@ impl Lang {
     pub const fn notice_local_proxy_native_only(self) -> &'static str {
         match self {
             Self::En => {
-                "Local UDP DNS proxy requires the native desktop or mobile app; Rule Inspector and Export still work here."
+                "Local DNS proxying is available in the desktop and mobile apps. Use Rule Inspector here to check a domain."
             }
             Self::ZhHans => {
-                "本地 UDP DNS 代理仅支持原生桌面端与移动端；您仍可在此使用规则检测器与规则导出。"
+                "本地 DNS 代理可在桌面或移动应用中使用。您可以在此使用规则检测器检查域名。"
             }
             Self::ZhHant => {
-                "本機 UDP DNS 代理僅支援原生桌面版與行動版；您仍可在此使用規則檢測器與規則匯出。"
+                "本機 DNS 代理可在桌面或行動應用程式中使用。您可以在此使用規則檢測器檢查網域。"
             }
             Self::Ja => {
-                "ローカル UDP DNS プロキシはネイティブ版専用です。ブラウザ上ではルール検査とエクスポートをご利用いただけます。"
+                "ローカル UDP DNS プロキシはネイティブ版専用です。ブラウザ上ではルール検査をご利用いただけます。"
             }
             Self::Ko => {
-                "로컬 UDP DNS 프록시는 네이티브 앱 전용입니다. 여기서는 규칙 검사기와 내보내기를 사용할 수 있습니다."
+                "로컬 UDP DNS 프록시는 네이티브 앱 전용입니다. 여기서는 규칙 검사기를 사용할 수 있습니다."
             }
         }
     }
@@ -777,17 +742,6 @@ impl Lang {
             Self::ZhHant => "關閉提示",
             Self::Ja => "メッセージを閉じる",
             Self::Ko => "안내 닫기",
-        }
-    }
-
-    #[must_use]
-    pub const fn btn_copy_rules_fallback(self) -> &'static str {
-        match self {
-            Self::En => "Copy Rules",
-            Self::ZhHans => "复制规则",
-            Self::ZhHant => "複製規則",
-            Self::Ja => "ルールをコピー",
-            Self::Ko => "규칙 복사",
         }
     }
 

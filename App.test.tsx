@@ -2,7 +2,7 @@
 // Linux, and Web viewports, pure BYOL (Bring Your Own List) HTTPS URL subscriptions with
 // zero built-in blocklists, Smart GitHub mirror acceleration, Guideline 5.4 privacy disclosure
 // & consent gating, in-memory query logging control, deep-link confirmation modals,
-// Safari / Apple .mobileconfig exports, native host bridge, and desktop proxy.
+// Safari rule synchronization, the native host bridge, and the desktop proxy.
 import { describe, expect, open, test } from "nsh/test";
 
 type OpenedApp = Awaited<ReturnType<typeof open>>;
@@ -23,6 +23,25 @@ async function acceptConsentAndEnable(app: OpenedApp) {
   await app.waitUntil(() => app.layout("id:privacy-consent-modal") !== null);
   await app.press("label:Agree & Enable");
   await app.waitUntil(() => app.layout("id:privacy-consent-modal") === null);
+}
+
+/** Opens the Filters -> Lists "Add Filter List URL" modal (the add form is a dialog now). */
+async function openAddListModal(app: OpenedApp) {
+  await app.press("label:Add Filter List");
+  await app.waitUntil(() => app.layout("id:add-filter-list-modal") !== null);
+}
+
+/**
+ * Asserts a card's action row is flush with the card's trailing edge: only the card padding
+ * sits between the rightmost button and the border. A wrapped action row keeps that alignment
+ * (a plain `justify-between` row would fall back to the card's left edge instead).
+ */
+function expectActionsFlushRight(app: OpenedApp, cardId: string, buttonLabel: string) {
+  const card = app.layout(cardId);
+  const button = app.layout(buttonLabel);
+  expect(card).not.toBeNull();
+  expect(button).not.toBeNull();
+  expect(button!.x + button!.width).toBeGreaterThan(card!.x + card!.width - 24);
 }
 
 /** Adds a custom rule via Filters -> Custom Rules and returns to Protection. */
@@ -63,7 +82,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     });
 
     const initial = app.texts();
-    expect(initial).toContain("AdShield");
+    expect(app.layout("label:Quick toggle appearance")).toBeNull();
     expect(initial).not.toContain("iOS");
     expect(initial).toContain("Protection Paused");
     expect(initial).toContain("Protection overview");
@@ -85,10 +104,17 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(app.layout("id:getting-started-card")).toBeNull();
     expect(app.layout("id:no-rules-cta-banner")).not.toBeNull();
 
-    // Tapping the empty-rules CTA navigates straight to Filters -> Lists with elevated URL card
-    await app.press("label:Add Rule Source URL");
+    // The empty-rules banner now offers only the starter pack: the URL CTA is gone, and
+    // Filters -> Lists (with its elevated URL card) is reached from the navigation instead.
+    expect(app.layout("label:Add Rule Source URL")).toBeNull();
+    await app.press("label:Filters");
     expect(app.layout("id:add-filter-source-card")).not.toBeNull();
     expect(app.layout("id:filters-empty-state")).not.toBeNull();
+
+    // At iPhone width both card action rows wrap below their copy, and a wrapped row that is
+    // merely `justify-between` sits at the card's left edge (the mobile regression this guards).
+    expectActionsFlushRight(app, "id:add-filter-source-card", "label:Add Filter List");
+    expectActionsFlushRight(app, "id:filters-empty-state", "label:Open Custom Rules Tab");
 
     // Return to Protection: tapping Toggle Protection before consent opens Privacy Disclosure modal
     await app.press("label:Protection");
@@ -116,12 +142,17 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(app.texts()).toContain("ALLOWED");
 
     // Add a user HTTPS URL source (leaving optional name blank) -> auto-syncs & applies live!
+    // The form is a modal now, so the list view stays scannable until it is opened.
     await app.press("label:Filters");
+    expect(app.layout("id:add-filter-list-modal")).toBeNull();
+    await openAddListModal(app);
     await app.type(
       "label:Subscription URL Input",
       "https://filters.example.test/privacy-pack.txt"
     );
     await app.press("label:Add Custom Subscription");
+    // A committed subscription dismisses the modal and surfaces the syncing row.
+    await app.waitUntil(() => app.layout("id:add-filter-list-modal") === null);
     await app.waitUntil(() =>
       app.texts().some((t) => t.includes("filters.example.test · privacy-pack"))
     );
@@ -191,10 +222,12 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     });
     await acceptConsentAndEnable(app);
 
-    // Subscribe to HTTPS rule source (auto-syncs immediately)
+    // Subscribe to HTTPS rule source (auto-syncs immediately) via the add-list modal
     await app.press("label:Filters");
+    await openAddListModal(app);
     await app.type("label:Subscription URL Input", "https://filters.example.test/security.txt");
     await app.press("label:Add Custom Subscription");
+    await app.waitUntil(() => app.layout("id:add-filter-list-modal") === null);
     await app.waitUntil(() => app.texts().some((t) => t.includes("Synced")));
     await app.press("label:Protection");
 
@@ -296,10 +329,16 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     });
     await acceptConsentAndEnable(app);
 
-    // Switch to Filters: empty state + directly visible Add Filter Source URL form (zero built-in presets)
+    // Switch to Filters: empty state + the compact "Add Filter List URL" entry card
+    // (zero built-in presets; the URL form itself only appears inside the modal)
     await app.press("label:Filters");
     expect(app.layout("id:add-filter-source-card")).not.toBeNull();
     expect(app.layout("id:filters-empty-state")).not.toBeNull();
+    // iPhone SE width: both action rows wrap, and both stay right-aligned on their new line.
+    expectActionsFlushRight(app, "id:add-filter-source-card", "label:Add Filter List");
+    expectActionsFlushRight(app, "id:filters-empty-state", "label:Open Custom Rules Tab");
+    expect(app.layout("id:add-filter-list-modal")).toBeNull();
+    expect(app.layout("label:Subscription URL Input")).toBeNull();
     expect(app.texts()).not.toContain("Core Privacy & Tracker Shield");
 
     // Refreshing with 0 remote URLs shows helpful guidance toast with zero network calls
@@ -308,15 +347,23 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       app.texts().some((t) => t.includes("No HTTPS filter list URLs added yet"))
     );
 
-    // Reject plaintext http:// immediately
+    // Cancel leaves the list untouched and closes the modal
+    await openAddListModal(app);
+    await app.press("label:Cancel Add Filter List");
+    await app.waitUntil(() => app.layout("id:add-filter-list-modal") === null);
+
+    // Reject plaintext http:// immediately, keeping the modal open with an inline error
+    await openAddListModal(app);
     await app.type("label:Subscription URL Input", "http://insecure.example.test/list.txt");
     await app.press("label:Add Custom Subscription");
     expect(app.texts().join("\n")).toContain("https://");
+    expect(app.layout("id:add-filter-list-modal")).not.toBeNull();
 
     // Add valid https:// URL with BLANK optional name -> auto-derives name and syncs live immediately!
     await app.clear("label:Subscription URL Input");
     await app.type("label:Subscription URL Input", "https://filters.example.test/privacy.txt");
     await app.press("label:Add Custom Subscription");
+    await app.waitUntil(() => app.layout("id:add-filter-list-modal") === null);
     await app.waitUntil(() =>
       app.texts().some((t) => t.includes("filters.example.test · privacy"))
     );
@@ -325,21 +372,27 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     );
 
     // Add captive portal URL -> fails validation cleanly, keeps row for Retry/Remove, shows error
+    await openAddListModal(app);
     await app.type("label:Subscription Name Input", "Captive Feed");
     await app.type("label:Subscription URL Input", "https://portal.example.test/captive.txt");
     await app.press("label:Add Custom Subscription");
+    await app.waitUntil(() => app.layout("id:add-filter-list-modal") === null);
     await app.waitUntil(() =>
       app.texts().some((t) => t.includes("Added Captive Feed, but sync failed"))
     );
     expect(app.texts()).toContain("Captive Feed");
 
     // Two non-ASCII custom subscriptions keep unique IDs
+    await openAddListModal(app);
     await app.type("label:Subscription Name Input", "中文隐私列表");
     await app.type("label:Subscription URL Input", "https://filters.example.test/cn-privacy.txt");
     await app.press("label:Add Custom Subscription");
+    await app.waitUntil(() => app.layout("id:add-filter-list-modal") === null);
+    await openAddListModal(app);
     await app.type("label:Subscription Name Input", "安全防护列表");
     await app.type("label:Subscription URL Input", "https://filters.example.test/cn-security.txt");
     await app.press("label:Add Custom Subscription");
+    await app.waitUntil(() => app.layout("id:add-filter-list-modal") === null);
     expect(app.texts()).toContain("中文隐私列表");
     expect(app.texts()).toContain("安全防护列表");
 
@@ -358,6 +411,96 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(restarted.texts()).toContain("中文隐私列表");
     expect(restarted.texts()).toContain("安全防护列表");
     expect(restarted.texts()).toContain("URL");
+  });
+
+  test("Android Rules opens the recommended catalog on demand", async () => {
+    const app = await open(".", { platform: "android", width: 390, height: 844 });
+    await app.press("label:Filters");
+    const entry = "label:Subscribe recommended rec-hagezi-light";
+    const starter = app.layout("label:Subscribe Recommended Starter Pack");
+    const toggle = app.layout("label:Toggle Recommended Catalog");
+    expect(starter).not.toBeNull();
+    // The catalog toggle is the header's rightmost action, after the starter pack CTA.
+    expect(toggle!.x).toBeGreaterThan(starter!.x);
+    const card = app.layout("id:recommended-catalog-card")!;
+    expect(card.x + card.width - (toggle!.x + toggle!.width)).toBeLessThanOrEqual(20);
+    expect(app.layout(entry)).toBeNull();
+    await app.press("label:Toggle Recommended Catalog");
+    expect(app.layout(entry)).not.toBeNull();
+    await app.press("label:Toggle Recommended Catalog");
+    expect(app.layout(entry)).toBeNull();
+  });
+
+  const desktopLists = ["AdGuard URL Tracking Filter", "EasyPrivacy"];
+  const chineseList = "Anti-AD (CN DNS)";
+  for (const [platform, width, locale, button, extraLists] of [
+    ["android", 1024, "zh-CN", "一键订阅", [chineseList]],
+    ["ios", 390, "en-US", "One-Click Subscribe", []],
+    ["macos", 390, "zh-TW", "一鍵訂閱", [chineseList, ...desktopLists]],
+    ["windows", 1024, "ja-JP", "ワンクリックで追加", desktopLists],
+    ["linux", 1024, "ko-KR", "원클릭 구독", desktopLists],
+    ["web", 1024, "en-US", "One-Click Subscribe", []],
+  ] as const) {
+    test(`Recommended starter pack uses the ${platform} host`, async () => {
+      const app = await open(".", {
+        platform, width, height: 844, locale,
+        network: { "https://*": { status: 200, body: "||starter.example.test^\n" } },
+      });
+      await app.press("label:Filters");
+      await app.press("label:Subscribe Recommended Starter Pack");
+      await app.press("label:Subscribe Recommended Starter Pack");
+      const rows = JSON.parse(app.storage().adshield_state_v1).custom_subscriptions;
+      expect(rows.map((row: { name: string }) => row.name).sort()).toEqual([
+        "HaGeZi Multi LIGHT (DNS)", "HaGeZi Threat Intelligence Mini", ...extraLists,
+      ].sort());
+      expect(app.texts()).toContain(button);
+    });
+  }
+
+  test("Android Rules pages through subscriptions and custom rules and handles removing the last page", async () => {
+    const custom_subscriptions = Array.from({ length: 13 }, (_, i) => ({
+      id: `list-${i}`, name: `List ${i}`, url: `https://example.invalid/${i}.txt`, enabled: true,
+    }));
+    const user_rules = custom_subscriptions.map((_, i) => `||tracker-${i}.example.invalid^`);
+    const app = await open(".", {
+      platform: "android", width: 390, height: 620,
+      storage: { adshield_state_v1: JSON.stringify({ custom_subscriptions, user_rules }) },
+    });
+    const prefs = () => JSON.parse(app.storage().adshield_state_v1);
+
+    await app.press("label:Filters");
+    expect(app.layout("label:Toggle List 0")).not.toBeNull();
+    expect(app.layout("label:Toggle List 6")).toBeNull();
+    expect(app.layout("label:Previous Page")).toBeNull();
+    await app.press("label:Next Page");
+    expect(app.layout("label:Toggle List 0")).toBeNull();
+    expect(app.layout("label:Toggle List 6")).not.toBeNull();
+    await app.press("label:Next Page");
+    expect(app.layout("label:Toggle List 12")).not.toBeNull();
+    expect(app.layout("label:Next Page")).toBeNull();
+    await app.press("label:Toggle List 12");
+    expect(prefs().custom_subscriptions[12].enabled).toBe(false);
+    expect(prefs().custom_subscriptions[0].enabled).toBe(true);
+    await app.press("label:Remove subscription list-12");
+    expect(prefs().custom_subscriptions.map((r: { id: string }) => r.id))
+      .toEqual(custom_subscriptions.slice(0, -1).map(r => r.id));
+    expect(app.layout("label:Toggle List 6")).not.toBeNull();
+    expect(app.layout("label:Next Page")).toBeNull();
+
+    await app.press("label:Protection");
+    await app.press("label:Filters");
+    expect(app.layout("label:Toggle List 0")).not.toBeNull();
+    expect(app.layout("label:Toggle List 6")).toBeNull();
+    await app.press("label:Custom Rules");
+    expect(app.layout(`label:Remove rule ${user_rules[0]}`)).not.toBeNull();
+    await app.press("label:Next Page");
+    await app.press("label:Previous Page");
+    expect(app.layout(`label:Remove rule ${user_rules[0]}`)).not.toBeNull();
+    await app.press("label:Next Page");
+    await app.press("label:Next Page");
+    await app.press(`label:Remove rule ${user_rules[12]}`);
+    expect(prefs().user_rules).toEqual(user_rules.slice(0, -1));
+    expect(app.layout(`label:Remove rule ${user_rules[6]}`)).not.toBeNull();
   });
 
   test("iOS uses confirmed system status after restart, while connecting, and without a host", async () => {
@@ -388,9 +531,17 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
         platform, width: platform === "android" ? 320 : 390, height: 844,
         host: { handlers: iosVpnHandlers() },
       });
+      expect(app.layout("id:vpn-mode-switcher")).toBeNull();
+      await app.press("label:Settings");
+      expect(app.layout("id:vpn-mode-switcher")).not.toBeNull();
       await app.press("label:Use with my VPN");
       await app.press("label:Agree & Enable");
       await app.waitUntil(() => app.texts().includes("Waiting for the VPN to fetch this revision"));
+      await app.press("label:Toggle Compatibility Config Preview");
+      await app.waitUntil(() => app.texts().some((t) => t.includes("function main(config)")));
+      await app.press("label:Preview YAML Tab");
+      await app.waitUntil(() => app.texts().some((t) => t.includes("http://127.0.0.1:")));
+      await app.press("label:Toggle Compatibility Config Preview");
       if (platform === "ios") {
         await app.onShare({action: "shared"});
         await app.press("label:Share Clash Mi script");
@@ -404,11 +555,18 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       const setup = app.clipboard()!;
       expect(setup).toContain("http://127.0.0.1:");
       expect(setup).toContain("adshield-user-important-allow,PASS");
+      await app.press("label:Protection");
+      expect(app.layout("id:vpn-mode-switcher")).toBeNull();
+      expect(app.layout("label:Copy Mihomo YAML")).toBeNull();
+      expect(app.layout("label:Enable Protection Step")).toBeNull();
+      expect(app.layout("id:mobile-background-guide-card")).toBeNull();
+      await app.waitUntil(() => app.texts().includes("Waiting for the VPN to fetch this revision"));
       await addCustomRule(app, "||ads.example.test^");
       await app.press("label:Toggle Protection");
       expect(app.texts()).toContain("Paused · the VPN will clear these rules on refresh");
       await app.press("label:Toggle Protection");
       await app.waitUntil(() => app.texts().includes("Waiting for the VPN to fetch this revision"));
+      await app.press("label:Settings");
       await app.press("label:Copy Mihomo YAML");
       expect(app.clipboard()).toBe(setup);
       expect(app.host.calls().some((c) => c.name === "vpn.setEnabled")).toBe(false);
@@ -417,21 +575,23 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       await reopened.waitUntil(() => reopened.texts().some(t => t.includes("Local rule subscription unavailable")));
       expect(reopened.texts()).not.toContain("Waiting for the VPN to fetch this revision");
       // Release the first test app's listener while keeping its saved pairing in the reopened app.
-      await app.press("label:Settings");
       app.onDialog((d) => d.buttons.includes("Clear Local Data") ? "Clear Local Data" : null);
       await app.press("label:Clear All Local Data & Logs");
-      await app.press("label:Protection");
       expect(app.texts()).toContain("Use with my VPN");
+      await app.press("label:Protection");
+      expect(app.layout("id:vpn-mode-switcher")).toBeNull();
       await reopened.press("label:Retry VPN compatibility");
       await reopened.waitUntil(() => reopened.texts().includes("Waiting for the VPN to fetch this revision"));
+      await reopened.press("label:Settings");
       await reopened.press("label:Copy Mihomo YAML");
       expect(reopened.clipboard()).toBe(setup);
       await reopened.press("label:Use local VPN mode");
+      await reopened.press("label:Protection");
       expect(reopened.texts()).toContain("Protection Paused");
       expect(reopened.host.calls().some((c) => c.name === "vpn.setEnabled")).toBe(false);
     });
 
-    test(`VPN coexistence on ${platform}: exports DNS rules on a paused phone without requesting a tunnel`, async () => {
+    test(`VPN coexistence on ${platform}: syncs rule edits on a paused phone without requesting a tunnel`, async () => {
       const width = platform === "android" ? 320 : 390;
       const app = await open(".", {
         platform, width, height: 844,
@@ -445,26 +605,10 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       await addCustomRule(app, "@@||allowed.tracker.example.test^");
       await addCustomRule(app, "##.sponsor");
       expect(app.texts()).toContain("Protection Paused");
-      await app.press("label:Filters");
-      await app.press("Export");
-      const button = app.layout("label:DNS Rules");
-      expect(button).not.toBeNull();
-      expect(button!.x).toBeGreaterThanOrEqual(0);
-      expect(button!.x + button!.width).toBeLessThanOrEqual(width);
-      await app.press("label:DNS Rules");
-      await app.press("label:Copy Exported Rules");
-      const rules = (app.clipboard() ?? "").trim().split("\n");
-      expect(rules).toContain("||tracker.example.test^");
-      expect(rules).toContain("@@||allowed.tracker.example.test^");
-      expect(rules).not.toContain("##.sponsor");
-      await app.onShare({action: "shared"});
-      await app.press("label:Share Exported Rules");
-      await app.waitUntil(() => app.texts().includes("Shared DNS Rules"));
-      const sheet = app.shares()[0];
-      expect(sheet.files.length).toBe(0);
-      expect(sheet.text?.trim()).toBe(rules.join("\n"));
       const configs = app.host.posts().filter((post) => post.name === "vpn.syncConfig");
       expect(configs.length).toBeGreaterThan(0);
+      const synced = configs.at(-1)!.data as { userRules: string };
+      expect(synced.userRules.split("\n")).toContain("||tracker.example.test^");
       for (const post of configs) {
         const { config } = post.data as { config: { update_on_demand: boolean; silent_background: boolean } };
         expect(config.update_on_demand).toBe(false);
@@ -484,11 +628,6 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
         await app.host.send("vpn.status", { active: false });
         expect(app.texts()).toContain("Protection Paused");
       }
-      await addCustomRule(app, "||unsupported-record.example.test^$dnstype=65280");
-      await app.press("label:Filters");
-      await app.press("Export");
-      await app.press("label:DNS Rules");
-      expect(app.layout("id:dns-export-warning")).not.toBeNull();
       expect(app.host.calls().some((call) => call.name === "vpn.setEnabled")).toBe(false);
     });
   }
@@ -497,47 +636,36 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     const app = await open("./tests/fixtures/clipboard-denied/App.tsx", {
       platform: "android", clipboard: "existing",
     });
-    await app.press("label:Filters");
-    await app.press("Export");
-    await app.press("label:Copy Exported Rules");
+    await app.press("label:Settings");
+    await app.press("label:Use with my VPN");
+    await app.press("label:Agree & Enable");
+    await app.waitUntil(() => app.layout("label:Copy Mihomo YAML") !== null);
+    await app.press("label:Copy Mihomo YAML");
     await app.waitUntil(() => app.texts().includes("Could not write to the clipboard"));
     expect(app.clipboard()).toBe("existing");
-    expect(app.texts().some(t => t.includes("to clipboard"))).toBe(false);
+    expect(app.texts()).not.toContain("Copied");
   });
 
-  test("iOS and Android share 40,000 DNS rules as a file and report a cancelled share", async () => {
-    const rules = Array.from({length: 40000}, (_, i) => `||ad${i}.long-test.example.invalid^`);
-    const bytes = rules.join("\n").length + 1;
-    expect(bytes).toBe(1468890);
-    for (const platform of ["ios", "android"] as const) {
-      const app = await open(".", {
-        platform, width: 390, height: 844,
-        storage: { adshield_state_v1: JSON.stringify({ user_rules: rules }) },
-      });
+  test("Filters offer only subscriptions and custom rules on every platform", async () => {
+    for (const platform of ["macos", "windows", "linux", "web", "ios", "android"] as const) {
+      const app = await open(".", { platform });
       await app.press("label:Filters");
-      await app.press("Export");
-      await app.press("label:DNS Rules");
-      expect(app.texts()).toContain(`40000 lines · ${bytes} bytes`);
-      expect(app.layout("label:Copy Exported Rules")).toBeNull();
-      await app.onShare({action: "dismissed"});
-      await app.press("label:Share Exported Rules");
-      await app.waitUntil(() => app.texts().includes("Share cancelled"));
-      expect(app.texts()).not.toContain("Shared DNS Rules");
-      await app.onShare({action: "shared", target: "files"});
-      await app.press("label:Share Exported Rules");
-      await app.waitUntil(() => app.texts().includes("Shared DNS Rules"));
-      const sheets = app.shares();
-      expect(sheets.length).toBe(2);
-      for (const sheet of sheets) {
-        expect(sheet.text ?? null).toBeNull();
-        expect(sheet.files.length).toBe(1);
-        expect(sheet.files[0].endsWith("/adshield-dns-rules.txt")).toBe(true);
+      expect(app.layout("label:Lists")).not.toBeNull();
+      expect(app.layout("label:Custom Rules")).not.toBeNull();
+      expect(app.layout("label:Export")).toBeNull();
+      await app.press("label:Custom Rules");
+      expect(app.layout("label:Custom Rule Input")).not.toBeNull();
+      if (platform === "ios") {
+        await app.press("label:Protection");
+        await app.press("label:Open iOS Background Setup");
+        expect(app.layout("label:Toggle Silent Background Mode")).not.toBeNull();
+        expect(app.layout("label:Open Safari JSON Export")).toBeNull();
+        expect(app.layout("label:Open iOS DNS Profile Export")).toBeNull();
       }
-      expect(sheets[0].files[0] === sheets[1].files[0]).toBe(false);
     }
   });
 
-  test("Filters: validates custom rules (cosmetic, allow, wildcard, regex rejection) and exports Safari JSON (empty & populated) & iOS Profile", async () => {
+  test("Filters: validates cosmetic, allow and wildcard rules and rejects invalid patterns", async () => {
     const app = await open(".", {
       platform: "ios",
       host: { handlers: iosVpnHandlers() },
@@ -546,21 +674,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     });
     await acceptConsentAndEnable(app);
 
-    // Export with 0 rules produces clean empty Safari JSON (`[]`) and valid `.mobileconfig`
     await app.press("label:Filters");
-    await app.press("Export");
-    expect(app.texts()).toContain("Safari JSON");
-    expect(app.texts()).toContain("iOS Profile");
-    await app.press("label:Copy Exported Rules");
-    expect((app.clipboard() ?? "").trim()).toBe("[]");
-
-    await app.press("label:iOS Profile");
-    await app.press("label:Copy Exported Rules");
-    const profileClip = app.clipboard() ?? "";
-    expect(profileClip).toContain("com.apple.dnsSettings.managed");
-    expect(profileClip).toContain("2606:4700:4700::1111");
-
-    // Custom Rules: reject invalid regex & malformed rules, accept cosmetic, allow, wildcard, and block rules
     await app.press("Custom Rules");
     await app.type("label:Custom Rule Input", "/([broken/");
     await app.press("label:Add Custom Rule");
@@ -586,25 +700,50 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     await app.press("label:Add Custom Rule");
     expect(app.texts()).toContain("*.custom-wild.test");
 
-    await app.clear("label:Custom Rule Input");
-    await app.type("label:Custom Rule Input", "||export-tracker.example.invalid^");
-    await app.press("label:Add Custom Rule");
-
-    // Export Safari JSON now contains WebKit-safe `url-filter` rules
-    await app.press("Export");
-    await app.press("label:Safari JSON");
-    await app.press("label:Copy Exported Rules");
-    const safariClip = app.clipboard() ?? "";
-    expect(safariClip).toContain("url-filter");
-    expect(safariClip).toContain("export-tracker");
-    expect(safariClip).not.toContain("([:/]|$)");
-
     // Verify wildcard custom rule blocks on Protection
     await app.press("label:Protection");
     await app.press("label:Toggle Rule Diagnostics");
     await app.type("label:Test Domain Input", "api.custom-wild.test");
     await app.press("label:Check Domain");
     expect(app.texts()).toContain("BLOCKED");
+  });
+
+  test("Android installed app picker saves and syncs only new selections", async () => {
+    const pkg = "com.example.picked";
+    const replies = [null, pkg, pkg];
+    const app = await open(".", {
+      platform: "android", width: 390, height: 700, locale: "en-US",
+      storage: { adshield_state_v1: JSON.stringify({ bypassed_apps: [] }) },
+      host: { handlers: {
+        "vpn.setBypassApps": () => ({ ok: true }),
+        "vpn.pickBypassApp": () => {
+          if (!replies.length) throw new Error("Picker unavailable");
+          return replies.shift() ?? null;
+        },
+      } },
+    });
+    await app.press("label:Settings");
+    const pick = () => app.press("label:Choose an installed app");
+    const syncs = () => app.host.posts().filter((p) => p.name === "vpn.setBypassApps");
+    await app.waitUntil(() => syncs().length > 0);
+    const initial = syncs().length;
+
+    await pick();
+    expect(syncs().length).toBe(initial);
+    await pick();
+    await app.waitUntil(() => syncs().length === initial + 1);
+    expect(app.texts()).toContain(pkg);
+    expect(syncs().at(-1)?.data).toEqual({ packages: [pkg] });
+    expect(JSON.parse(app.storage().adshield_state_v1).bypassed_apps).toEqual([pkg]);
+    await pick();
+    await app.waitUntil(() => app.texts().includes(`${pkg} is already in excluded apps`));
+    await pick();
+    await app.waitUntil(() => app.texts().some((t) => t.includes("Enter its package name manually")));
+    expect(syncs().length).toBe(initial + 1);
+    await app.type("label:Bypass App Package Input", "com.example.manual");
+    await app.press("label:Add Bypassed App");
+    await app.waitUntil(() => syncs().length === initial + 2);
+    expect(syncs().at(-1)?.data).toEqual({ packages: [pkg, "com.example.manual"] });
   });
 
   test("Android: auto-selects AliDNS DoH for zh-CN, manages split-tunnel bypass, 5-mode GitHub mirror acceleration (Smart/jsDelivr/GHProxy/Custom/Direct), UDP proxy, and Clear All Data", async () => {
@@ -653,6 +792,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(app.texts()).toContain("检查更新");
 
     // Add an excluded Android package
+    expect(app.layout("label:从已安装应用选择")).not.toBeNull();
     await app.type("label:Bypass App Package Input", "com.example.bank");
     await app.press("label:Add Bypassed App");
     expect(app.texts()).toContain("com.example.bank");
@@ -680,6 +820,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
 
     // Add a user GitHub HTTPS subscription -> Smart Auto mode immediately syncs via ghfast.top!
     await app.press("label:Filters");
+    await openAddListModal(app);
     await app.type("label:Subscription Name Input", "Example GitHub List");
     await app.type(
       "label:Subscription URL Input",
@@ -986,7 +1127,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(mac.texts()).toContain("Protection Paused");
     await mac.fake("system_proxy", "setInitialUpstream", [{ host: "127.0.0.1", port: 7891 }]);
     await mac.press("label:Retry");
-    await mac.waitUntil(() => mac.texts().some((t) => t.includes("Your system proxy is 127.0.0.1:7891")));
+    await mac.waitUntil(() => mac.texts().includes("System proxy 127.0.0.1:7891"));
     expect(mac.texts()).toContain("Local Proxy Ready");
     await mac.press("label:Toggle Protection");
     const state = await mac.fake("system_proxy", "state") as {
@@ -1000,7 +1141,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
   test("macOS restore failure keeps the local proxy online and lets the user retry pausing", async () => {
     const mac = await open(".", { platform: "macos", width: 1040, height: 720 });
     await acceptConsentAndEnable(mac);
-    await mac.waitUntil(() => mac.texts().some((t) => t.includes("System proxy active")));
+    await mac.waitUntil(() => mac.texts().some((t) => t.endsWith(" · filtering live")));
     await addCustomRule(mac, "||tracker-test.example.invalid^");
     const before = (await mac.fake("system_proxy", "state")) as {
       activePort: number | null;
@@ -1039,7 +1180,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       const app = await open(".", { platform: "macos", width: 1040, height: 720 });
       await app.fake("system_proxy", "setInitialUpstream", [null, false]);
       await acceptConsentAndEnable(app);
-      await app.waitUntil(() => app.texts().some(t => t.includes("System proxy active")));
+      await app.waitUntil(() => app.texts().some(t => t.endsWith(" · filtering live")));
       if (trigger === "foreground") await app.setLifecycle("background");
       if (trigger === "home") await app.press("label:Settings");
       await app.fake("system_proxy", "setInitialUpstream", [
@@ -1048,7 +1189,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       if (trigger === "foreground") await app.setLifecycle("active");
       if (trigger === "home") await app.press("label:Protection");
       await app.waitUntil(() => app.texts().includes("Local Proxy Ready"));
-      expect(app.texts().some(t => t.includes("System proxy active"))).toBe(false);
+      expect(app.texts().some(t => t.endsWith(" · filtering live"))).toBe(false);
       const state = await app.fake("system_proxy", "state") as {
         activePort: number | null, externalUpstream: string, restoreCount: number,
       };
@@ -1067,7 +1208,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       ]);
       await acceptConsentAndEnable(mac);
       await mac.waitUntil(() =>
-        mac.texts().some((t) => t.includes("Your system proxy is 127.0.0.1:7891"))
+        mac.texts().some((t) => t.includes("System proxy 127.0.0.1:7891"))
       );
       expect(mac.texts()).toContain("Local Proxy Ready");
 
@@ -1088,12 +1229,12 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
         await mac.setLifecycle("active");
       }
       await mac.waitUntil(() =>
-        mac.texts().some((t) => t.includes("Your system proxy is 127.0.0.1:7892"))
+        mac.texts().some((t) => t.includes("System proxy 127.0.0.1:7892"))
       );
 
       await mac.fake("system_proxy", "setInitialUpstream", [null, true]);
       await mac.waitUntil(() =>
-        mac.texts().some((t) => t.includes("Local filter proxy running on"))
+        mac.texts().some((t) => t.includes("System proxy unchanged"))
       );
       expect(mac.texts().some((t) => t.includes("127.0.0.1:7892"))).toBe(false);
     }
@@ -1115,7 +1256,9 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     };
     expect(beforeConsentProxy.activePort).toBeNull();
     expect(mac.texts()).toContain("隐私防护已暂停");
-    expect(mac.texts()).toContain("快捷键: ⌘⇧A");
+    // The sidebar footer status card is gone: no shield summary or hotkey caption beside the nav.
+    expect(mac.layout("label:Open Protection Status")).toBeNull();
+    expect(mac.texts().some((t) => t.includes("快捷键: ⌘⇧A"))).toBe(false);
 
     // Accept consent & enable -> desktop system proxy starts automatically
     await acceptConsentAndEnable(mac);
@@ -1163,7 +1306,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     ]);
     await mac.press("id:hero-shield-toggle");
     await mac.waitUntil(() =>
-      mac.texts().some((t) => t.includes("系统代理由 127.0.0.1:7890 管理"))
+      mac.texts().some((t) => t.includes("系统代理 127.0.0.1:7890"))
     );
     const chained = (await mac.fake("system_proxy", "state")) as {
       activePort: number | null;
@@ -1171,21 +1314,49 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     };
     expect(chained.activePort).toBeNull();
     expect(chained.chainedUpstream).toBe("127.0.0.1:7890");
+    // The route summary stays on one caption line and the browser address lives in a copy chip,
+    // so the overview card never grows the stretched bento row it shares with the queries card.
+    const routeLine = mac.layout("text:系统代理 127.0.0.1:7890");
+    expect(routeLine).not.toBeNull();
+    expect(routeLine!.height).toBeLessThanOrEqual(20);
+    await mac.press("label:Copy Browser Proxy Address");
+    expect(mac.clipboard()).toMatch(/^127\.0\.0\.1:\d+$/);
 
     // Settings shows Desktop card, Updates card, Privacy & Legal card, Accent & Theme persistence, and `dig` command
     await mac.press("label:Settings");
     expect(mac.layout("label:Check for Updates")).not.toBeNull();
     expect(mac.layout("label:Open GitHub Releases")).not.toBeNull();
+    // Settings stacks one section per row: the device section sits below the appearance card, and
+    // both headings share the page's left edge instead of splitting into side-by-side columns.
+    const appearanceSection = mac.layout("text:外观与语言");
+    const deviceSection = mac.layout("text:本机设置");
+    expect(appearanceSection).not.toBeNull();
+    expect(deviceSection).not.toBeNull();
+    expect(Math.abs(deviceSection!.x - appearanceSection!.x)).toBeLessThanOrEqual(1);
+    expect(deviceSection!.y).toBeGreaterThan(appearanceSection!.y + 100);
+    // The updater card is the page's last block, below the privacy section.
+    const privacySection = mac.layout("text:隐私与法律信息");
+    const updatesCard = mac.layout("text:软件版本更新");
+    expect(privacySection).not.toBeNull();
+    expect(updatesCard).not.toBeNull();
+    expect(updatesCard!.y).toBeGreaterThan(privacySection!.y);
+    // The desktop card only offers Launch at Login; the global shortcut row is gone.
+    expect(mac.shows("text:全局快捷键")).toBe(false);
     await mac.press("label:Accent Emerald");
     await mac.press("label:Theme Dark");
     await mac.press("label:Toggle Advanced Settings");
+    expect(mac.texts().some((t) =>
+      t.includes("关闭某个应用的开关会放行它的普通连接") &&
+      t.includes("53 端口的查询使用独立的排除名单") &&
+      t.includes("本地代理模式会过滤所有使用系统代理的应用")
+    )).toBe(true);
     await mac.press("label:Copy System DNS Command");
     expect(mac.clipboard() ?? "").toContain("dig @127.0.0.1");
     expect(mac.clipboard() ?? "").toContain("tracker-test.example.invalid");
 
     // 2. Windows, Linux, and Web (WASM) surfaces
     const winApp = await open(".", { platform: "windows", width: 1040, height: 720 });
-    expect(winApp.texts()).toContain("Hotkey: Ctrl+Shift+A");
+    expect(winApp.layout("label:Open Protection Status")).toBeNull();
     await winApp.press("label:Settings");
     expect(winApp.texts()).toContain("Desktop & system tray");
     expect(winApp.layout("label:Check for Updates")).not.toBeNull();
@@ -1194,7 +1365,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(winApp.clipboard() ?? "").toContain("Resolve-DnsName");
 
     const linuxApp = await open(".", { platform: "linux", width: 1040, height: 720 });
-    expect(linuxApp.texts()).toContain("Hotkey: Ctrl+Shift+A");
+    expect(linuxApp.layout("label:Open Protection Status")).toBeNull();
     await linuxApp.press("label:Settings");
     expect(linuxApp.layout("label:Check for Updates")).not.toBeNull();
     await linuxApp.press("label:Toggle Advanced Settings");
@@ -1202,7 +1373,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(linuxApp.clipboard() ?? "").toContain("resolvectl");
 
     const webApp = await open(".", { platform: "web", width: 1040, height: 720 });
-    expect(webApp.texts()).toContain("Dashboard");
+    expect(webApp.texts()).toContain("Protection Paused");
     await webApp.press("label:Settings");
     expect(webApp.layout("label:Check for Updates")).toBeNull();
     await webApp.press("label:Protection");
@@ -1220,7 +1391,6 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       height: 720,
       locale: "zh-CN",
     });
-    expect(zhApp.texts()).toContain("仪表盘");
     expect(zhApp.texts()).toContain("隐私防护已暂停");
     expect(zhApp.texts()).toContain("规则检测器");
 
@@ -1234,7 +1404,6 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(zhApp.texts()).toContain("プライバシーとオープンソースライセンス");
 
     await zhApp.press("label:Protection");
-    expect(zhApp.texts()).toContain("ダッシュボード");
     expect(zhApp.texts()).toContain("プライバシー保護が有効");
 
     await zhApp.press("label:Settings");
@@ -1306,10 +1475,10 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     // Clear Log requires AlertDialog confirmation
     let dialogAction: "Cancel" | "Clear Log & Stats" = "Cancel";
     desktop.onDialog(() => dialogAction);
-    await desktop.press("Clear Log & Stats");
+    await desktop.press("label:Clear Query Log");
     expect(desktop.texts()).toContain("tracker-test.example.invalid");
     dialogAction = "Clear Log & Stats";
-    await desktop.press("Clear Log & Stats");
+    await desktop.press("label:Clear Query Log");
     await desktop.waitUntil(() =>
       desktop.texts().some((t) => t.includes("Cleared query log and counters"))
     );
@@ -1319,7 +1488,9 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     await desktop.host.send("vpn.status", { active: false });
     await desktop.waitUntil(() => desktop.texts().includes("Protection disconnected"));
     await desktop.press("Reconnect");
-    await desktop.waitUntil(() => desktop.texts().includes("Shield Running"));
+    await desktop.waitUntil(() => !desktop.texts().includes("Protection disconnected"));
+    await desktop.press("label:Protection");
+    expect(desktop.texts()).toContain("Protection Active");
 
     // 2. Android safe-area toast placement & auto-dismiss after tab switch
     const android = await open(".", {
@@ -1339,11 +1510,9 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       android.texts().some((t) => t.includes("已清空查询日志与统计计数"))
     );
     await android.press("label:Protection");
-    const brandBounds = android.layout("AdShield");
     const toastBounds = android.layout("id:active-toast");
-    expect(brandBounds).not.toBeNull();
     expect(toastBounds).not.toBeNull();
-    expect(toastBounds!.y).toBeGreaterThanOrEqual(brandBounds!.y + brandBounds!.height);
+    expect(toastBounds!.y).toBeGreaterThanOrEqual(48);
     await android.clock!.runFor(4500);
     expect(android.layout("id:active-toast")).toBeNull();
 
@@ -1382,6 +1551,19 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(wHero).not.toBeNull();
     expect(wWave).not.toBeNull();
     expect(wWave!.x).toBeGreaterThan(wHero!.x + wHero!.width - 10);
+
+    await wide.press("label:Dismiss Quick Setup");
+    const heroCard = wide.layout("id:hero-status-card");
+    const overviewCard = wide.layout("id:protection-overview-card");
+    const queriesCard = wide.layout("id:recent-queries-preview-card");
+    expect(heroCard).not.toBeNull();
+    expect(overviewCard).not.toBeNull();
+    expect(queriesCard).not.toBeNull();
+    expect(Math.abs(overviewCard!.x - heroCard!.x)).toBeLessThanOrEqual(1);
+    expect(overviewCard!.y).toBeGreaterThan(heroCard!.y + heroCard!.height);
+    expect(queriesCard!.x).toBeGreaterThan(overviewCard!.x + overviewCard!.width - 10);
+    expect(queriesCard!.width).toBeGreaterThan(overviewCard!.width);
+    expect(queriesCard!.height).toBeLessThan(overviewCard!.height);
   });
 
   test("Mobile background guide, privacy-safe lock-screen status notification (off by default), and Android OEM battery confirmation", async () => {

@@ -211,38 +211,4 @@ impl Lang {
             _ => self.tab_label(tab),
         }
     }
-
-    /// Sidebar footer live status headline.
-    #[must_use]
-    pub const fn sidebar_status(self, active: bool) -> &'static str {
-        match (self, active) {
-            (Self::En, true) => "Shield Running",
-            (Self::En, false) => "Shield Paused",
-            (Self::ZhHans, true) => "防护运行中",
-            (Self::ZhHans, false) => "防护已暂停",
-            (Self::ZhHant, true) => "防護執行中",
-            (Self::ZhHant, false) => "防護已暫停",
-            (Self::Ja, true) => "保護が有効",
-            (Self::Ja, false) => "保護を一時停止",
-            (Self::Ko, true) => "보호 실행 중",
-            (Self::Ko, false) => "보호 일시정지",
-        }
-    }
-
-    /// Sidebar footer hotkey caption.
-    #[must_use]
-    pub const fn sidebar_hotkey(self, is_macos: bool) -> &'static str {
-        match (self, is_macos) {
-            (Self::En, true) => "Hotkey: ⌘⇧A",
-            (Self::En, false) => "Hotkey: Ctrl+Shift+A",
-            (Self::ZhHans, true) => "快捷键: ⌘⇧A",
-            (Self::ZhHans, false) => "快捷键: Ctrl+Shift+A",
-            (Self::ZhHant, true) => "快捷鍵: ⌘⇧A",
-            (Self::ZhHant, false) => "快捷鍵: Ctrl+Shift+A",
-            (Self::Ja, true) => "ショートカット: ⌘⇧A",
-            (Self::Ja, false) => "ショートカット: Ctrl+Shift+A",
-            (Self::Ko, true) => "단축키: ⌘⇧A",
-            (Self::Ko, false) => "단축키: Ctrl+Shift+A",
-        }
-    }
 }

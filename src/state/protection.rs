@@ -529,7 +529,7 @@ impl AppController {
             let started = std::time::Instant::now();
             let engine = self.resolver.engine();
             if let Some(raw_decision) = engine.try_evaluate_url(trimmed) {
-                let decision = if self.protection_enabled.get_untracked() {
+                let decision = if self.is_rule_filtering_active_untracked() {
                     raw_decision
                 } else {
                     Decision::Allowed { matched_rule: None }
@@ -556,7 +556,11 @@ impl AppController {
             }
         }
 
-        match self.resolver.inspect_domain(trimmed, DnsRecordType::A) {
+        match self.resolver.inspect_domain_with_active(
+            trimmed,
+            DnsRecordType::A,
+            self.is_rule_filtering_active_untracked(),
+        ) {
             Ok(result) => {
                 if result.outcome.is_blocked() {
                     haptic(Haptic::Notification(HapticNotification::Warning));
@@ -758,7 +762,11 @@ impl AppController {
                 self.filter_subtab.set(FilterSubTab::Subscriptions);
                 self.new_sub_name.set(name);
                 self.new_sub_url.set(url);
-                self.add_custom_subscription();
+                if !self.add_custom_subscription() {
+                    // Validation/duplicate rejection: surface the form (with its inline error)
+                    // instead of failing silently behind a now-modal form.
+                    self.show_add_list_modal.set(true);
+                }
             }
             PendingDeepLink::ApplyDnsStamp { stamp, summary } => {
                 self.active_tab.set(AppTab::Settings);
@@ -844,6 +852,16 @@ impl AppController {
             drop(set_clipboard(cmd));
             haptic(Haptic::Notification(HapticNotification::Success));
             self.show_status_toast(self.lang_untracked().notice_copied_proxy_cmd(label));
+        }
+    }
+
+    /// Copies the desktop local proxy address (e.g. `127.0.0.1:17890`) so it can be pasted
+    /// straight into a browser or system proxy field. The calling chip confirms in place, so this
+    /// deliberately skips the toast used by the longer command copies.
+    pub fn copy_browser_proxy_addr(&self) {
+        if let Some(addr) = self.system_proxy_addr.get_untracked() {
+            drop(set_clipboard(addr));
+            haptic(Haptic::Selection);
         }
     }
 

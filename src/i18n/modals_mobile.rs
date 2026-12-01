@@ -77,32 +77,24 @@ impl Lang {
                 "Configure battery policy and optional silent status alerts so the local encrypted DNS tunnel stays stable in the background."
             }
             (Self::En, true) => {
-                "Keep local encrypted DNS and Safari Content Blocker protection active when locked or switched away."
+                "Manage background DNS protection and optional status notifications."
             }
             (Self::ZhHans, false) => {
                 "配置电池策略与可选静默状态通知，保持本机加密 DNS 隐私通道在后台稳定运行。"
             }
-            (Self::ZhHans, true) => {
-                "搭配系统级加密 DNS 描述文件与 Safari 内容拦截器，在锁屏或切换应用后持续保持隐私防护。"
-            }
+            (Self::ZhHans, true) => "管理后台 DNS 防护和可选的状态通知。",
             (Self::ZhHant, false) => {
                 "設定電池策略與選用靜默狀態通知，維持本機加密 DNS 隱私通道在背景穩定執行。"
             }
-            (Self::ZhHant, true) => {
-                "搭配系統級加密 DNS 描述檔與 Safari 內容封鎖器，在鎖屏或切換應用後持續維持隱私防護。"
-            }
+            (Self::ZhHant, true) => "管理背景 DNS 防護與選用的狀態通知。",
             (Self::Ja, false) => {
                 "バッテリー設定と任意のサイレント状態通知を構成すると、ローカル暗号化 DNS トンネルがバックグラウンドで安定動作します。"
             }
-            (Self::Ja, true) => {
-                "暗号化 DNS プロファイルと Safari コンテンツブロッカーで、ロック中やバックグラウンドでも保護を維持します。"
-            }
+            (Self::Ja, true) => "バックグラウンドの DNS 保護と任意のステータス通知を管理します。",
             (Self::Ko, false) => {
                 "배터리 정책과 선택형 무음 상태 알림을 설정하면 로컬 암호화 DNS 터널이 백그라운드에서 안정적으로 유지됩니다."
             }
-            (Self::Ko, true) => {
-                "암호화 DNS 프로필과 Safari 콘텐츠 차단기를 함께 설정하면 화면 잠금 중에도 개인정보 보호가 유지됩니다."
-            }
+            (Self::Ko, true) => "백그라운드 DNS 보호 및 선택적 상태 알림을 관리하세요.",
         }
     }
 
@@ -252,38 +244,6 @@ impl Lang {
             }
             Self::Ko => {
                 "AdShield 배터리 설정에서 '제한 없음'을 선택하면 화면이 잠겨도 DNS 필터링을 계속할 수 있습니다."
-            }
-        }
-    }
-
-    #[must_use]
-    pub const fn mobile_step_ios_silent_title(self) -> &'static str {
-        match self {
-            Self::En => "System-level encrypted DNS & Safari shield",
-            Self::ZhHans => "系统级加密 DNS 与 Safari 内容拦截",
-            Self::ZhHant => "系統級加密 DNS 與 Safari 內容封鎖",
-            Self::Ja => "システムレベルの暗号化 DNS と Safari 保護",
-            Self::Ko => "시스템 수준 암호화 DNS 및 Safari 보호",
-        }
-    }
-
-    #[must_use]
-    pub const fn mobile_step_ios_silent_desc(self) -> &'static str {
-        match self {
-            Self::En => {
-                "Install AdShield's encrypted .mobileconfig DNS profile and enable the Safari Content Blocker for continuous low-power privacy protection."
-            }
-            Self::ZhHans => {
-                "安装 AdShield 加密 .mobileconfig DNS 描述文件并启用 Safari 内容拦截器，在低功耗下持续保持隐私防护。"
-            }
-            Self::ZhHant => {
-                "安裝 AdShield 加密 .mobileconfig DNS 描述檔並啟用 Safari 內容封鎖器，在低功耗下持續維持隱私防護。"
-            }
-            Self::Ja => {
-                "暗号化 .mobileconfig DNS プロファイルと Safari コンテンツブロッカーを有効にすると省電力で保護を維持できます。"
-            }
-            Self::Ko => {
-                "암호화 .mobileconfig DNS 프로필을 설치하고 Safari 콘텐츠 차단기를 켜면 저전력으로 개인정보 보호가 유지됩니다."
             }
         }
     }
@@ -444,31 +404,31 @@ impl Lang {
                 "Background tip: On devices with aggressive battery management, set Battery to Unrestricted in System Settings and disable custom Android Private DNS if local DNS filtering is bypassed."
             }
             (Self::En, true) => {
-                "Background tip: For low-power continuous DNS privacy on iPhone/iPad, install the .mobileconfig encrypted DNS profile in Filters → Export and enable Safari Content Blocker."
+                "Enable the AdShield content blocker in Safari settings to apply your rules while browsing."
             }
             (Self::ZhHans, false) => {
                 "后台提示：在具有严格省电策略的设备上，请在系统设置中将电池策略设为「无限制」；如系统开启了自定义「私人 DNS」，请设为「关闭」以免绕过本机加密 DNS 隧道。"
             }
             (Self::ZhHans, true) => {
-                "静默提示：iPhone/iPad 可前往「规则 → 导出」安装 .mobileconfig 加密 DNS 描述文件并在系统设置启用 Safari 内容拦截器，实现持续低功耗隐私防护。"
+                "在 Safari 设置中启用 AdShield 内容拦截器，即可在浏览网页时应用规则。"
             }
             (Self::ZhHant, false) => {
                 "背景提示：在具有嚴格省電策略的裝置上，請在系統設定中將電池策略設為「無限制」；若系統啟用了自訂「私人 DNS」，請設為「關閉」以免繞過本機加密 DNS 通道。"
             }
             (Self::ZhHant, true) => {
-                "靜默提示：iPhone/iPad 可前往「規則 → 匯出」安裝 .mobileconfig 加密 DNS 描述檔並在系統設定啟用 Safari 內容封鎖器，實現持續低功耗隱私防護。"
+                "在 Safari 設定中啟用 AdShield 內容阻擋器，即可在瀏覽網頁時套用規則。"
             }
             (Self::Ja, false) => {
                 "ヒント：省電力制限が強い端末ではバッテリー設定を「制限なし」にし、カスタム「プライベート DNS」が有効な場合はオフにするとローカル DNS 保護が安定します。"
             }
             (Self::Ja, true) => {
-                "ヒント：iPhone/iPad では「フィルタ → エクスポート」から .mobileconfig 暗号化 DNS を導入し Safari 拡張を有効にすると省電力で保護が安定します。"
+                "Safari の設定で AdShield コンテンツブロッカーを有効にすると、閲覧時にルールが適用されます。"
             }
             (Self::Ko, false) => {
                 "팁: 배터리 절약 제한이 강한 기기에서는 시스템 설정에서 배터리를 '제한 없음'으로 설정하고, 사용자 지정 '프라이빗 DNS'가 켜져 있다면 꺼야 로컬 DNS 보호가 우회되지 않습니다."
             }
             (Self::Ko, true) => {
-                "팁: iPhone/iPad에서는 '필터 → 내보내기'에서 .mobileconfig 암호화 DNS 프로필을 설치하고 Safari 콘텐츠 차단기를 켜면 안정적으로 보호됩니다."
+                "Safari 설정에서 AdShield 콘텐츠 차단기를 켜면 웹 탐색 시 규칙이 적용됩니다."
             }
         }
     }
@@ -1047,20 +1007,8 @@ impl Lang {
     #[must_use]
     pub const fn licenses_desc(self) -> &'static str {
         match self {
-            Self::En => {
-                "Licensed under Apache-2.0. Third-party library attributions are included in NOTICE and THIRD_PARTY_LICENSES.md."
-            }
-            Self::ZhHans => {
-                "本项目采用 Apache-2.0 许可证，第三方开源组件声明与许可文本详见 NOTICE 与 THIRD_PARTY_LICENSES.md。"
-            }
-            Self::ZhHant => {
-                "本專案採用 Apache-2.0 授權條款，第三方開源元件聲明與授權全文詳見 NOTICE 與 THIRD_PARTY_LICENSES.md。"
-            }
-            Self::Ja => {
-                "Apache-2.0 ライセンスで提供されています。サードパーティ帰属表示は NOTICE および THIRD_PARTY_LICENSES.md に記載されています。"
-            }
-            Self::Ko => {
-                "Apache-2.0 라이선스로 배포됩니다. 서드파티 라이브러리 고지는 NOTICE 및 THIRD_PARTY_LICENSES.md에 포함되어 있습니다."
+            Self::En | Self::ZhHans | Self::ZhHant | Self::Ja | Self::Ko => {
+                "Apache-2.0 · NOTICE & THIRD_PARTY_LICENSES.md"
             }
         }
     }

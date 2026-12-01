@@ -652,13 +652,30 @@ impl DnsResolver {
         domain: &str,
         record_type: DnsRecordType,
     ) -> Result<DomainInspection, DnsError> {
+        let active = self.config().protection_enabled;
+        self.inspect_domain_with_active(domain, record_type, active)
+    }
+
+    /// Evaluates a domain locally against the [`FilterEngine`] using an explicit filtering-active
+    /// flag (for example, when mobile VPN compatibility mode is actively serving rules while the
+    /// local TUN tunnel is yielded to another VPN).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DnsError::InvalidDomain`] if `domain` is empty or fails RFC 1035 validation.
+    pub fn inspect_domain_with_active(
+        &self,
+        domain: &str,
+        record_type: DnsRecordType,
+        filtering_active: bool,
+    ) -> Result<DomainInspection, DnsError> {
         let normalized =
             normalize_domain(domain).ok_or_else(|| DnsError::InvalidDomain(domain.to_owned()))?;
         let started = Stopwatch::start();
         let cfg = self.config();
         let engine = self.engine();
 
-        let decision = if cfg.protection_enabled {
+        let decision = if filtering_active {
             engine.evaluate(&normalized, record_type)
         } else {
             Decision::Allowed { matched_rule: None }

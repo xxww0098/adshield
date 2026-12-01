@@ -76,17 +76,11 @@ impl Lang {
     #[must_use]
     pub const fn activity_empty(self) -> &'static str {
         match self {
-            Self::En => {
-                "No activity yet. Blocked and allowed requests appear here while protection is running."
-            }
-            Self::ZhHans => "暂无活动日志。开启防护后，拦截与放行的网络请求会实时显示在这里。",
-            Self::ZhHant => "尚無活動日誌。開啟防護後，封鎖與放行的網路請求會即時顯示在這裡。",
-            Self::Ja => {
-                "まだ履歴はありません。保護が有効になるとブロック・許可された通信がここに表示されます。"
-            }
-            Self::Ko => {
-                "아직 기록이 없습니다. 보호가 활성화되면 차단 및 허용된 요청이 여기에 표시됩니다."
-            }
+            Self::En => "No activity yet",
+            Self::ZhHans => "暂无活动日志",
+            Self::ZhHant => "尚無活動日誌",
+            Self::Ja => "まだ履歴はありません",
+            Self::Ko => "아직 활동 기록이 없습니다",
         }
     }
 

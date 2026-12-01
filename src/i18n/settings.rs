@@ -62,27 +62,6 @@ impl Lang {
     }
 
     #[must_use]
-    pub const fn ios_quick_setup_desc(self) -> &'static str {
-        match self {
-            Self::En => {
-                "Export rules to Safari Content Blocker or install an encrypted iOS DNS profile in one tap."
-            }
-            Self::ZhHans => {
-                "一键导出 Safari 内容拦截规则，或安装无需 VPN 占用的 iOS 加密 DNS 描述文件。"
-            }
-            Self::ZhHant => {
-                "一鍵匯出 Safari 內容封鎖規則，或安裝無需 VPN 佔用的 iOS 加密 DNS 描述檔。"
-            }
-            Self::Ja => {
-                "Safari コンテンツブロッカー用ルール出力や、暗号化 iOS DNS プロファイルをすぐ作成できます。"
-            }
-            Self::Ko => {
-                "Safari 콘텐츠 차단기 규칙 내보내기 또는 암호화 iOS DNS 프로필을 간편하게 설치할 수 있습니다."
-            }
-        }
-    }
-
-    #[must_use]
     pub const fn appearance_theme_title(self) -> &'static str {
         match self {
             Self::En => "Appearance & theme",
@@ -227,17 +206,6 @@ impl Lang {
             Self::ZhHant => "隨 macOS / Windows / Linux 桌面工作階段自動啟動 AdShield",
             Self::Ja => "macOS / Windows / Linux ログイン時に AdShield を自動起動",
             Self::Ko => "macOS / Windows / Linux 로그인 시 AdShield 자동 시작",
-        }
-    }
-
-    #[must_use]
-    pub const fn desktop_hotkey_desc(self) -> &'static str {
-        match self {
-            Self::En => "Global shortcut to toggle protection (runs in system tray)",
-            Self::ZhHans => "全局快捷键随时切换防护（支持后台系统托盘常驻）",
-            Self::ZhHant => "全域快捷鍵隨時切換防護（支援背景系統匣常駐）",
-            Self::Ja => "どこからでも保護を切り替えられるショートカット（トレイ常駐対応）",
-            Self::Ko => "어디서나 보호를 켜고 끄는 전역 단축키(시스템 트레이 지원)",
         }
     }
 
@@ -468,16 +436,40 @@ impl Lang {
     pub const fn android_bypass_desc(self) -> &'static str {
         match self {
             Self::En => {
-                "Traffic from apps listed here bypasses local DNS filtering (useful for banking or carrier apps)."
+                "These apps bypass local DNS filtering. If an app is missing from the picker, enter its package name."
             }
-            Self::ZhHans => "加入此列表的应用将绕过本地 DNS 过滤（适用于银行或部分特定应用）。",
-            Self::ZhHant => "加入此清單的應用程式將略過本機 DNS 過濾（適用於銀行或特定應用程式）。",
+            Self::ZhHans => "这些应用会绕过本地 DNS 过滤。找不到要选的应用时，可以手动输入包名。",
+            Self::ZhHant => {
+                "這些 App 會略過本機 DNS 過濾。找不到要選的 App 時，可以手動輸入套件名稱。"
+            }
             Self::Ja => {
-                "登録したアプリはローカル DNS 保護を経由しません（銀行アプリなどに便利です）。"
+                "ここに追加したアプリはローカル DNS フィルタリングを迂回します。選択画面に見つからない場合は、パッケージ名を入力してください。"
             }
             Self::Ko => {
-                "여기에 추가된 앱은 로컬 DNS 필터링을 거치지 않습니다(금융 또는 특수 앱용)."
+                "여기에 추가한 앱은 로컬 DNS 필터링을 우회합니다. 선택 목록에 앱이 없으면 패키지 이름을 입력하세요."
             }
+        }
+    }
+
+    #[must_use]
+    pub const fn choose_installed_app(self) -> &'static str {
+        match self {
+            Self::En => "Choose an installed app",
+            Self::ZhHans => "从已安装应用选择",
+            Self::ZhHant => "從已安裝的 App 中選擇",
+            Self::Ja => "インストール済みのアプリから選ぶ",
+            Self::Ko => "설치된 앱에서 선택",
+        }
+    }
+
+    #[must_use]
+    pub const fn app_picker_unavailable(self) -> &'static str {
+        match self {
+            Self::En => "Couldn’t select an app. Enter its package name manually.",
+            Self::ZhHans => "无法选择应用，请手动输入包名。",
+            Self::ZhHant => "無法選擇 App，請手動輸入套件名稱。",
+            Self::Ja => "アプリを選択できません。パッケージ名を入力してください。",
+            Self::Ko => "앱을 선택할 수 없습니다. 패키지 이름을 직접 입력하세요.",
         }
     }
 
@@ -522,17 +514,6 @@ impl Lang {
             Self::ZhHant => "新增應用",
             Self::Ja => "アプリ追加",
             Self::Ko => "앱 추가",
-        }
-    }
-
-    #[must_use]
-    pub const fn ios_integration_title(self) -> &'static str {
-        match self {
-            Self::En => "iOS extension & profiles",
-            Self::ZhHans => "iOS 扩展与描述文件",
-            Self::ZhHant => "iOS 擴充與描述檔",
-            Self::Ja => "iOS 拡張機能とプロファイル",
-            Self::Ko => "iOS 확장 및 프로필",
         }
     }
 
@@ -1200,19 +1181,19 @@ impl Lang {
     pub const fn desktop_apps_tier1_hint(self) -> &'static str {
         match self {
             Self::En => {
-                "Per-app selection applies in macOS System Extension mode. In local proxy mode, all apps using the system proxy are filtered."
+                "In system extension mode, turning an app off lets its regular connections bypass filtering. When DNS filtering is on, queries on port 53 follow a separate exclusion list. In local proxy mode, AdShield filters all apps that use the system proxy."
             }
             Self::ZhHans => {
-                "按应用筛选仅在 macOS 系统扩展模式下生效；当前本地系统代理模式会过滤所有走系统代理的应用。"
+                "在系统扩展模式下，关闭某个应用的开关会放行它的普通连接。开启 DNS 过滤时，53 端口的查询使用独立的排除名单。本地代理模式会过滤所有使用系统代理的应用。"
             }
             Self::ZhHant => {
-                "依應用程式篩選僅於 macOS 系統延伸功能模式生效；目前本機系統代理模式會過濾所有使用系統代理的應用。"
+                "在系統延伸功能模式下，關閉某個 App 的開關就會放行它的一般連線。啟用 DNS 過濾時，連接埠 53 的查詢會使用獨立的排除清單。本機代理模式會過濾所有使用系統代理的 App。"
             }
             Self::Ja => {
-                "アプリ別選択は macOS システム拡張モードで有効です。ローカルプロキシモードではシステムプロキシ経由の通信が対象になります。"
+                "システム拡張モードでアプリをオフにすると、そのアプリの通常の通信はフィルタリングを迂回します。DNS フィルタリングが有効なとき、ポート 53 の問い合わせには別の除外リストが適用されます。ローカルプロキシモードでは、システムプロキシを使うすべてのアプリが対象です。"
             }
             Self::Ko => {
-                "앱별 선택은 macOS 시스템 확장 모드에서 적용됩니다. 로컬 프록시 모드에서는 시스템 프록시를 사용하는 모든 앱이 필터링됩니다."
+                "시스템 확장 모드에서 앱의 스위치를 끄면 해당 앱의 일반 연결은 필터링을 우회합니다. DNS 필터링이 켜져 있으면 53번 포트의 질의에는 별도의 제외 목록이 적용됩니다. 로컬 프록시 모드에서는 시스템 프록시를 사용하는 모든 앱을 필터링합니다."
             }
         }
     }

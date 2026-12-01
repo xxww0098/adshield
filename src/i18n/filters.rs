@@ -1,53 +1,28 @@
-//! Filters, custom rules, exports, and catalog localized strings.
+//! Filters, custom rules, and catalog localized strings.
 
 use adshield_filter::GithubMirrorMode;
 
 use super::Lang;
-use crate::state::{ExportFormat, FilterSubTab};
+use crate::state::FilterSubTab;
 
 impl Lang {
-    pub const fn dns_export_warning(self) -> &'static str {
-        match self {
-            Self::En => {
-                "Some rules may behave differently in your VPN. Review the compatibility notes at the start of the list before exporting."
-            }
-            Self::ZhHans => {
-                "部分规则导入 VPN 后可能有差异。复制、分享或保存前，请查看列表开头的兼容性说明。"
-            }
-            Self::ZhHant => {
-                "部分規則匯入 VPN 後可能有差異。複製、分享或儲存前，請查看清單開頭的相容性說明。"
-            }
-            Self::Ja => {
-                "VPN で一部のルールの動作が変わる場合があります。書き出す前にリスト冒頭の互換性に関する注記を確認してください。"
-            }
-            Self::Ko => {
-                "일부 규칙은 VPN에서 다르게 동작할 수 있습니다. 내보내기 전에 목록 상단의 호환성 안내를 확인하세요."
-            }
-        }
-    }
-
     #[must_use]
     pub const fn filter_subtab(self, tab: FilterSubTab) -> &'static str {
         match (self, tab) {
             (Self::En, FilterSubTab::Subscriptions) => "Lists",
             (Self::En, FilterSubTab::CustomRules) => "Custom Rules",
-            (Self::En, FilterSubTab::Export) => "Export",
 
             (Self::ZhHans, FilterSubTab::Subscriptions) => "订阅列表",
             (Self::ZhHans, FilterSubTab::CustomRules) => "自定义规则",
-            (Self::ZhHans, FilterSubTab::Export) => "规则导出",
 
             (Self::ZhHant, FilterSubTab::Subscriptions) => "訂閱清單",
             (Self::ZhHant, FilterSubTab::CustomRules) => "自訂規則",
-            (Self::ZhHant, FilterSubTab::Export) => "規則匯出",
 
             (Self::Ja, FilterSubTab::Subscriptions) => "リスト",
             (Self::Ja, FilterSubTab::CustomRules) => "カスタムルール",
-            (Self::Ja, FilterSubTab::Export) => "エクスポート",
 
             (Self::Ko, FilterSubTab::Subscriptions) => "구독 목록",
             (Self::Ko, FilterSubTab::CustomRules) => "사용자 규칙",
-            (Self::Ko, FilterSubTab::Export) => "내보내기",
         }
     }
 
@@ -70,6 +45,34 @@ impl Lang {
             Self::ZhHant => "匯入檔案",
             Self::Ja => "ファイル読込",
             Self::Ko => "파일 가져오기",
+        }
+    }
+
+    /// Primary entry-point button that opens the "Add Filter List URL" modal.
+    #[must_use]
+    pub const fn btn_open_add_list(self) -> &'static str {
+        match self {
+            Self::En => "Add List",
+            Self::ZhHans => "添加链接",
+            Self::ZhHant => "新增連結",
+            Self::Ja => "リスト追加",
+            Self::Ko => "목록 추가",
+        }
+    }
+
+    /// One-line hint under the "Add Filter List URL" card header.
+    #[must_use]
+    pub const fn add_list_hint(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Paste a trusted https:// filter list URL — it syncs right after you add it."
+            }
+            Self::ZhHans => "粘贴受信任的 https:// 规则列表链接，添加后立即同步。",
+            Self::ZhHant => "貼上受信任的 https:// 規則清單連結，新增後立即同步。",
+            Self::Ja => "信頼できる https:// フィルタリスト URL を貼り付け、追加後すぐ同期します。",
+            Self::Ko => {
+                "신뢰할 수 있는 https:// 필터 목록 URL을 붙여넣으면 추가 후 바로 동기화됩니다."
+            }
         }
     }
 
@@ -397,28 +400,6 @@ impl Lang {
     }
 
     #[must_use]
-    pub const fn export_preview_toggle_title(self) -> &'static str {
-        match self {
-            Self::En => "Preview generated rules",
-            Self::ZhHans => "查看生成的规则内容",
-            Self::ZhHant => "檢視產生的規則內容",
-            Self::Ja => "生成されたルールを表示",
-            Self::Ko => "생성된 규칙 미리보기",
-        }
-    }
-
-    #[must_use]
-    pub const fn export_preview_toggle_subtitle(self) -> &'static str {
-        match self {
-            Self::En => "Optional — inspect the raw file before copying or sharing",
-            Self::ZhHans => "可选 — 展开查看原始规则文本，日常直接复制或分享即可",
-            Self::ZhHant => "選填 — 展開檢視原始規則文字，日常直接複製或分享即可",
-            Self::Ja => "任意 — コピーや共有前に出力テキストを確認",
-            Self::Ko => "선택 — 복사 또는 공유 전에 원본 규칙 텍스트 확인",
-        }
-    }
-
-    #[must_use]
     pub const fn btn_remove(self) -> &'static str {
         match self {
             Self::En => "Remove",
@@ -563,15 +544,11 @@ impl Lang {
     #[must_use]
     pub const fn custom_rules_empty(self) -> &'static str {
         match self {
-            Self::En => "No custom rules yet. Add a domain above or use Allow/Block in Activity.",
-            Self::ZhHans => "暂无自定义规则。可在上方输入域名，或在日志页点击放行或拦截。",
-            Self::ZhHant => "尚無自訂規則。可在上方輸入網域，或在日誌頁點擊放行或封鎖。",
-            Self::Ja => {
-                "カスタムルールはまだありません。上で追加するか、ログ画面から許可・ブロックできます。"
-            }
-            Self::Ko => {
-                "사용자 규칙이 없습니다. 위에서 도메인을 추가하거나 기록 탭에서 허용/차단을 선택하세요."
-            }
+            Self::En => "No custom rules yet",
+            Self::ZhHans => "暂无自定义规则",
+            Self::ZhHant => "尚無自訂規則",
+            Self::Ja => "カスタムルールはまだありません",
+            Self::Ko => "사용자 지정 규칙이 없습니다",
         }
     }
 
@@ -605,131 +582,6 @@ impl Lang {
             Self::ZhHant => "封鎖",
             Self::Ja => "遮断",
             Self::Ko => "차단",
-        }
-    }
-
-    #[must_use]
-    pub const fn export_header(self) -> &'static str {
-        match self {
-            Self::En => "Export rules and DNS profiles",
-            Self::ZhHans => "导出规则与 DNS 描述文件",
-            Self::ZhHant => "匯出規則與 DNS 描述檔",
-            Self::Ja => "ルールと DNS プロファイルを書き出す",
-            Self::Ko => "규칙 및 DNS 프로필 내보내기",
-        }
-    }
-
-    #[must_use]
-    pub const fn export_desc(self) -> &'static str {
-        match self {
-            Self::En => {
-                "Export a snapshot for clients that accept AdGuard DNS filters, Safari content blockers, or an Apple DNS profile."
-            }
-            Self::ZhHans => {
-                "导出当前规则或配置，供支持 AdGuard DNS 规则、Safari 内容拦截或 Apple DNS 描述文件的客户端使用。"
-            }
-            Self::ZhHant => {
-                "匯出目前的規則或設定，供支援 AdGuard DNS 規則、Safari 內容阻擋或 Apple DNS 描述檔的用戶端使用。"
-            }
-            Self::Ja => {
-                "現在のルールや設定を AdGuard DNS フィルタ、Safari コンテンツブロッカー、Apple DNS プロファイル用に書き出せます。"
-            }
-            Self::Ko => {
-                "현재 규칙이나 설정을 AdGuard DNS 필터, Safari 콘텐츠 차단기 또는 Apple DNS 프로필용으로 내보낼 수 있습니다."
-            }
-        }
-    }
-
-    #[must_use]
-    pub const fn export_format_label(self, fmt: ExportFormat) -> &'static str {
-        match (self, fmt) {
-            (Self::En, ExportFormat::DnsRules) => "DNS Rules",
-            (Self::ZhHans, ExportFormat::DnsRules) => "DNS 规则",
-            (Self::ZhHant, ExportFormat::DnsRules) => "DNS 規則",
-            (Self::Ja, ExportFormat::DnsRules) => "DNS ルール",
-            (Self::Ko, ExportFormat::DnsRules) => "DNS 규칙",
-            (_, ExportFormat::SafariJson) => "Safari JSON",
-            (Self::En, ExportFormat::IosMobileConfig) => "iOS Profile",
-            (Self::ZhHans, ExportFormat::IosMobileConfig) => "iOS 描述文件",
-            (Self::ZhHant, ExportFormat::IosMobileConfig) => "iOS 描述檔",
-            (Self::Ja, ExportFormat::IosMobileConfig) => "iOS プロファイル",
-            (Self::Ko, ExportFormat::IosMobileConfig) => "iOS 프로필",
-        }
-    }
-
-    #[must_use]
-    pub fn fmt_export_size(self, lines: usize, bytes: usize) -> String {
-        match self {
-            Self::En => format!("{lines} lines · {bytes} bytes"),
-            Self::ZhHans => format!("{lines} 行 · {bytes} 字节"),
-            Self::ZhHant => format!("{lines} 行 · {bytes} 位元組"),
-            Self::Ja => format!("{lines} 行 · {bytes} バイト"),
-            Self::Ko => format!("{lines}줄 · {bytes}바이트"),
-        }
-    }
-
-    #[must_use]
-    pub const fn btn_share(self) -> &'static str {
-        match self {
-            Self::En => "Share",
-            Self::ZhHans => "分享",
-            Self::ZhHant => "分享",
-            Self::Ja => "共有",
-            Self::Ko => "공유",
-        }
-    }
-
-    #[must_use]
-    pub const fn btn_save_file(self) -> &'static str {
-        match self {
-            Self::En => "Save File",
-            Self::ZhHans => "保存文件",
-            Self::ZhHant => "儲存檔案",
-            Self::Ja => "ファイル保存",
-            Self::Ko => "파일 저장",
-        }
-    }
-
-    #[must_use]
-    pub const fn btn_copy_export(self) -> &'static str {
-        match self {
-            Self::En => "Copy Rules",
-            Self::ZhHans => "复制规则",
-            Self::ZhHant => "複製規則",
-            Self::Ja => "ルールをコピー",
-            Self::Ko => "규칙 복사",
-        }
-    }
-
-    #[must_use]
-    pub const fn generated_preview_title(self) -> &'static str {
-        match self {
-            Self::En => "Generated preview",
-            Self::ZhHans => "生成预览",
-            Self::ZhHant => "產生預覽",
-            Self::Ja => "出力プレビュー",
-            Self::Ko => "생성 미리보기",
-        }
-    }
-
-    #[must_use]
-    pub fn fmt_total_bytes_more(self, total: usize) -> String {
-        match self {
-            Self::En => {
-                format!("Preview truncated — copy, share, or save to get all {total} bytes")
-            }
-            Self::ZhHans => format!("预览已截断 — 请复制、分享或保存文件以获取全部 {total} 字节"),
-            Self::ZhHant => format!("預覽已截斷 — 請複製、分享或儲存檔案以取得全部 {total} 位元組"),
-            Self::Ja => {
-                format!(
-                    "プレビューは省略されています — 全 {total} バイトはコピー・共有・保存で確認できます"
-                )
-            }
-            Self::Ko => {
-                format!(
-                    "미리보기가 잘렸습니다 — 전체 {total}바이트를 보려면 복사, 공유 또는 저장하세요"
-                )
-            }
         }
     }
 
@@ -768,11 +620,11 @@ impl Lang {
     #[must_use]
     pub const fn btn_starter_pack(self) -> &'static str {
         match self {
-            Self::En => "One-Tap Starter Pack",
-            Self::ZhHans => "一键订阅推荐组合",
-            Self::ZhHant => "一鍵訂閱推薦組合",
-            Self::Ja => "おすすめセットを一括追加",
-            Self::Ko => "추천 스타터 팩 추가",
+            Self::En => "One-Click Subscribe",
+            Self::ZhHans => "一键订阅",
+            Self::ZhHant => "一鍵訂閱",
+            Self::Ja => "ワンクリックで追加",
+            Self::Ko => "원클릭 구독",
         }
     }
 
@@ -784,6 +636,28 @@ impl Lang {
             Self::ZhHant => "訂閱",
             Self::Ja => "追加",
             Self::Ko => "구독",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_previous_page(self) -> &'static str {
+        match self {
+            Self::En => "Previous",
+            Self::ZhHans => "上一页",
+            Self::ZhHant => "上一頁",
+            Self::Ja => "前へ",
+            Self::Ko => "이전",
+        }
+    }
+
+    #[must_use]
+    pub const fn btn_next_page(self) -> &'static str {
+        match self {
+            Self::En => "Next",
+            Self::ZhHans => "下一页",
+            Self::ZhHant => "下一頁",
+            Self::Ja => "次へ",
+            Self::Ko => "다음",
         }
     }
 

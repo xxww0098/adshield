@@ -243,6 +243,19 @@ pub enum MatcherPattern {
     Regex(String),
 }
 
+impl MatcherPattern {
+    pub(crate) fn text_storage(&self) -> &String {
+        match self {
+            Self::DomainSuffix(s)
+            | Self::ExactDomain(s)
+            | Self::Keyword(s)
+            | Self::Wildcard(s)
+            | Self::SuffixWildcard(s)
+            | Self::Regex(s) => s,
+        }
+    }
+}
+
 /// DNS rule modifiers parsed from `$...`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RuleModifiers {
@@ -312,15 +325,21 @@ impl ParsedRule {
     /// Returns the canonical key used to match `$badfilter` cancellations.
     #[must_use]
     pub fn canonical_key(&self) -> CanonicalRuleKey {
-        let mut dnstypes = self.modifiers.dnstypes.clone();
+        CanonicalRuleKey::new(self.kind, &self.pattern, &self.modifiers)
+    }
+}
+
+impl CanonicalRuleKey {
+    pub(crate) fn new(kind: RuleKind, pattern: &MatcherPattern, modifiers: &RuleModifiers) -> Self {
+        let mut dnstypes = modifiers.dnstypes.clone();
         dnstypes.sort_unstable();
         dnstypes.dedup();
-        let mut excluded_dnstypes = self.modifiers.excluded_dnstypes.clone();
+        let mut excluded_dnstypes = modifiers.excluded_dnstypes.clone();
         excluded_dnstypes.sort_unstable();
         excluded_dnstypes.dedup();
-        CanonicalRuleKey {
-            kind: self.kind,
-            pattern: self.pattern.clone(),
+        Self {
+            kind,
+            pattern: pattern.clone(),
             dnstypes,
             excluded_dnstypes,
         }

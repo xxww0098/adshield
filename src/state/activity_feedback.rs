@@ -203,7 +203,7 @@ impl AppController {
     ///
     /// When backgrounded (window closed, minimized, hidden, or mobile `Lifecycle::Background`):
     /// - Cancels UI toast timers (0 Hz idle wakeups)
-    /// - Drops UI-cloned query logs, top-blocked lists, and export text caches
+    /// - Drops UI-cloned query logs and top-blocked lists
     /// - Prunes expired DNS cache entries while keeping the blocking proxy/resolver at full speed
     pub fn set_ui_visible(&self, visible: bool) {
         if self.ui_visible.get_untracked() == visible {
@@ -226,10 +226,6 @@ impl AppController {
             }
             if !self.top_blocked.get_untracked().is_empty() {
                 self.top_blocked.set(Vec::new());
-            }
-            if !self.export_content.get_untracked().is_empty() {
-                self.export_content.set(String::new());
-                self.export_dirty.set(true);
             }
             let pruned = self.resolver.prune_expired_cache();
             let blocked = self.resolver.traffic_stats().blocked_queries;

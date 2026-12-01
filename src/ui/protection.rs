@@ -8,36 +8,58 @@ use std::f32::consts::TAU;
 
 use nsh_base::button;
 use nsh_core::{
-    TouchEvent, TouchPhase,
-    canvas::{CanvasGradient, CanvasOp, FillRule, LineCap, LineJoin, Num, PathOp},
+    TouchEvent, TouchPhase, TransformKind,
+    canvas::{CanvasGradient, CanvasOp, FillRule, LineCap, LineJoin, Num, PathOp, svg_path},
+    element::CanvasArg,
     prelude::*,
 };
 
 use crate::{
     state::{
-        AppController, AppTab, CompatibilityMode, ExportFormat, FilterSubTab,
-        MobileNotifStatusKind, QueryLogEntry, TELEMETRY_WAVE_BUCKETS, can_quick_override_domain,
+        AppController, AppTab, CompatibilityMode, CompatibilityStatus, FilterSubTab,
+        MobileNotifStatusKind, QueryLogEntry, SubscriptionRow, TELEMETRY_WAVE_BUCKETS,
+        can_quick_override_domain, upstream_preset_by_id,
     },
     ui::{
         icons::{
-            ICON_BELL, ICON_CHECK, ICON_GAUGE, ICON_PULSE, ICON_REFRESH, ICON_SEARCH, ICON_SHIELD,
-            PAUSE_SOLID, PLAY_SOLID, SCALLOP_10_BG, glyph, glyph_reactive, svg_inline,
+            ICON_BELL, ICON_CHECK, ICON_CHEVRON_RIGHT, ICON_GAUGE, ICON_GLOBE, ICON_LOCK,
+            ICON_PULSE, ICON_REFRESH, ICON_SEARCH, ICON_SHIELD, ICON_SLIDERS, PAUSE_SOLID,
+            PLAY_SOLID, SCALLOP_10_BG, SCALLOP_10_PATH, glyph, glyph_reactive, svg_inline,
         },
         motion::{
-            DURATION_STATE_MS, HeroFieldMotion, HeroShieldMotion, TelemetryWaveMotion,
-            live_dot_opacity, pulse_on_change, reveal_on_mount,
+            DURATION_FEEDBACK_MS, DURATION_STATE_MS, HeroFieldMotion, HeroShieldMotion,
+            TelemetryWaveMotion, animated_ratio, live_dot_halo, live_dot_opacity, pulse_on_change,
+            reveal_on_mount,
         },
         theme::{
-            Leading, PAGE_MAX_WIDTH, PROSE_MAX_WIDTH, Palette, Radius, Space, Tracking, Type,
-            action_button, action_button_busy, badge, canvas_color, card, card_error_banner,
-            card_header, chip_button, disclosure_button, divider, format_bytes, format_count,
-            inline_field_error, input_action_row, is_bento_layout, is_large_text, is_ultra_narrow,
-            is_wide_layout, page_scroll_body, text_input, tone_tile,
+            ActionTone, FONT_MONO, Leading, PAGE_MAX_WIDTH, PROSE_MAX_WIDTH, Palette, Radius,
+            SemanticTone, Space, Tracking, Type, action_button, adaptive_action_button,
+            adaptive_icon_action_button_busy, badge, canvas_color, card, card_error_banner,
+            card_header_accent, chip_button, disclosure_button, divider, format_bytes,
+            format_bytes_parts, format_count, hero_shadows, inline_copy_chip, inline_field_error,
+            input_action_row, is_bento_layout, is_large_text, is_ultra_narrow, is_wide_layout,
+            page_scroll_body, semantic_pill_button, surface_action_button, text_input,
+            tonal_action_button, tone_tile,
         },
     },
 };
 
-/// Renders the streamlined Protection home tab (1-col < 900pt / 2-col Bento >= 900pt).
+/// Maximum number of recent DNS query rows shown in the Protection dashboard preview card.
+const RECENT_QUERIES_PREVIEW_LIMIT: usize = 3;
+
+/// Splits wide desktop/tablet Bento content into two independent top-aligned columns
+/// (`46% / 54%`) so the telemetry wave and recent-queries feed have breathing room while
+/// each card sizes to its own content.
+fn bento_split(left: View, right: View) -> View {
+    view()
+        .flex_row()
+        .items_start()
+        .gap(px(Space::SECTION))
+        .child(left.flex_1().flex_grow(46.0).min_w(px(0.0)))
+        .child(right.flex_1().flex_grow(54.0).min_w(px(0.0)))
+}
+
+/// Renders the streamlined Protection home tab (1-col < 900pt / 2-col asymmetric Bento >= 900pt).
 pub fn protection_screen(ctrl: AppController) -> impl IntoElement {
     let single_ctrl = ctrl.clone();
     let bento_ctrl = ctrl;
@@ -64,39 +86,41 @@ pub fn protection_screen(ctrl: AppController) -> impl IntoElement {
                 },
             ))
             .child(when(is_bento_layout, move || {
+                let dismissed = bento_ctrl.onboarding_dismissed;
+                let split_ctrl = bento_ctrl.clone();
+                let stacked_ctrl = bento_ctrl.clone();
                 view()
                     .gap(px(Space::SECTION))
-                    .child(
-                        // Row 1: Hero master switch + Shield activity wave deck (equal height).
-                        view()
-                            .flex_row()
-                            .items_stretch()
-                            .gap(px(Space::SECTION))
-                            .child(hero_status_card(bento_ctrl.clone()).flex_1().min_w(px(0.0)))
-                            .child(
-                                activity_wave_card(bento_ctrl.clone())
-                                    .flex_1()
-                                    .min_w(px(0.0)),
-                            ),
-                    )
-                    .child(getting_started_section(bento_ctrl.clone()))
-                    .child(
-                        // Row 2: Active shields summary + compact recent activity feed (equal height).
-                        view()
-                            .flex_row()
-                            .items_stretch()
-                            .gap(px(Space::SECTION))
-                            .child(
-                                protection_overview_card(bento_ctrl.clone())
-                                    .flex_1()
-                                    .min_w(px(0.0)),
-                            )
-                            .child(
-                                recent_queries_preview_card(bento_ctrl.clone())
-                                    .flex_1()
-                                    .min_w(px(0.0)),
-                            ),
-                    )
+                    .child(when(
+                        move || !dismissed.get(),
+                        move || {
+                            view()
+                                .gap(px(Space::SECTION))
+                                .child(bento_split(
+                                    hero_status_card(split_ctrl.clone()),
+                                    activity_wave_card(split_ctrl.clone()),
+                                ))
+                                .child(getting_started_section(split_ctrl.clone()))
+                                .child(bento_split(
+                                    protection_overview_card(split_ctrl.clone()),
+                                    recent_queries_preview_card(split_ctrl.clone()),
+                                ))
+                        },
+                    ))
+                    .child(when(
+                        move || dismissed.get(),
+                        move || {
+                            let left_col = view()
+                                .gap(px(Space::SECTION))
+                                .child(hero_status_card(stacked_ctrl.clone()))
+                                .child(protection_overview_card(stacked_ctrl.clone()));
+                            let right_col = view()
+                                .gap(px(Space::SECTION))
+                                .child(activity_wave_card(stacked_ctrl.clone()))
+                                .child(recent_queries_preview_card(stacked_ctrl.clone()));
+                            bento_split(left_col, right_col)
+                        },
+                    ))
                     .child(mobile_background_guide_section(bento_ctrl.clone()))
                     .child(diagnostics_disclosure(bento_ctrl.clone()))
             })),
@@ -111,6 +135,7 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
     let jump_ctrl = ctrl.clone();
 
     card()
+        .test_id("recent-queries-preview-card")
         .gap_3()
         .child(
             view()
@@ -118,13 +143,14 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(card_header(ICON_PULSE, move || {
-                    SharedString::from(language.get().resolve().recent_queries_title())
-                }))
-                .child(action_button(
+                .child(card_header_accent(
+                    ICON_PULSE,
+                    move || SharedString::from(language.get().resolve().recent_queries_title()),
+                    accent,
+                ))
+                .child(tonal_action_button(
                     move || SharedString::from(language.get().resolve().btn_view_all()),
                     "Open Activity Log",
-                    false,
                     accent,
                     move || {
                         jump_ctrl.active_tab.set(AppTab::Activity);
@@ -133,17 +159,30 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
                 )),
         )
         .child(
-            // Fixed-height body container so Row 2 never jumps as DNS queries arrive (0 -> N).
             view()
-                .h(px(184.0))
                 .child(when(
                     move || logs.get().is_empty(),
                     move || {
                         tone_tile()
-                            .flex_1()
+                            .w_full()
+                            .py_5()
+                            .px_4()
                             .items_center()
                             .justify_center()
-                            .px_4()
+                            .gap_2()
+                            .child(
+                                view()
+                                    .w(px(36.0))
+                                    .h(px(36.0))
+                                    .rounded(px(Radius::ROW))
+                                    .border_curve(BorderCurve::Continuous)
+                                    .bg(Palette::CARD)
+                                    .border_1()
+                                    .border_color(Palette::CARD_RING)
+                                    .items_center()
+                                    .justify_center()
+                                    .child(glyph(ICON_PULSE, 17.0, Palette::TEXT_SECONDARY)),
+                            )
                             .child(
                                 text(move || language.get().resolve().recent_queries_empty())
                                     .text_size(px(Type::LABEL))
@@ -157,8 +196,13 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
                 .child(when(
                     move || !logs.get().is_empty(),
                     move || {
-                        scroll().flex_1().child(view().gap(px(6.0)).child(each(
-                            move || logs.get().into_iter().take(8).collect::<Vec<_>>(),
+                        view().gap(px(6.0)).child(each(
+                            move || {
+                                logs.get()
+                                    .into_iter()
+                                    .take(RECENT_QUERIES_PREVIEW_LIMIT)
+                                    .collect::<Vec<_>>()
+                            },
                             |entry: &QueryLogEntry| entry.id,
                             move |entry_sig, _| {
                                 let initial = entry_sig.get_untracked();
@@ -177,6 +221,8 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
                                     .rounded(px(Radius::ROW))
                                     .border_curve(BorderCurve::Continuous)
                                     .bg(Palette::TONE)
+                                    .border_1()
+                                    .border_color(Palette::TONE_BORDER)
                                     .child(
                                         view()
                                             .flex_1()
@@ -236,7 +282,7 @@ fn recent_queries_preview_card(ctrl: AppController) -> View {
                                             )),
                                     )
                             },
-                        )))
+                        ))
                     },
                 )),
         )
@@ -248,11 +294,6 @@ fn hero_status_card(ctrl: AppController) -> View {
     }
     let normal = ctrl.clone();
     let alternative = ctrl.clone();
-    let enter = ctrl.clone();
-    let enabled = ctrl.protection_enabled;
-    let pending = ctrl.ios_requested;
-    let language = ctrl.language;
-    let accent = ctrl.accent;
     let pairing = ctrl.mobile_pairing;
     let selected = move || {
         pairing.with(|p| {
@@ -261,7 +302,6 @@ fn hero_status_card(ctrl: AppController) -> View {
         })
     };
     view()
-        .gap_2()
         .child(when(
             move || !selected(),
             move || vpn_status_card(normal.clone()),
@@ -269,126 +309,344 @@ fn hero_status_card(ctrl: AppController) -> View {
         .child(when(selected, move || {
             compatibility_card(alternative.clone())
         }))
-        .child(when(
-            move || !selected() && !enabled.get() && pending.get().is_none(),
-            move || {
-                let ctrl = enter.clone();
-                let error = ctrl.compatibility_error;
-                view()
-                    .gap_2()
-                    .child(action_button(
-                        move || SharedString::from(language.get().resolve().compat_entry()),
-                        "Use with my VPN",
-                        false,
-                        accent,
-                        move || ctrl.set_compatibility_mode(CompatibilityMode::Sharing),
-                    ))
-                    .child(inline_field_error(error))
-            },
-        ))
 }
 
 fn compatibility_card(ctrl: AppController) -> View {
-    let ios = ctrl.platform.is_ios;
     let language = ctrl.language;
     let accent = ctrl.accent;
     let pairing = ctrl.mobile_pairing;
     let status = ctrl.compatibility_status;
-    let limited = ctrl.compatibility_limited;
     let error = ctrl.compatibility_error;
+    let engine = ctrl.engine_stats;
+    let subscriptions = ctrl.subscriptions;
+    let refreshing = ctrl.refreshing_lists;
     let paused = move || {
         pairing.with(|p| {
             p.as_ref()
                 .is_some_and(|p| p.mode == CompatibilityMode::Paused)
         })
     };
+
+    let port_ctrl = ctrl.clone();
     let toggle = ctrl.clone();
-    let copy_script = ctrl.clone();
-    let copy_yaml = ctrl.clone();
-    let retry = ctrl.clone();
-    card()
+    let zero_ctrl = ctrl.clone();
+    let retry = ctrl;
+
+    let hero_split = view()
+        .flex_1()
+        .flex_row()
+        .items_stretch()
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .py_4()
+                .pr_3()
+                .style_with(|s| s.pl(px(if is_wide_layout() { 20.0 } else { 16.0 })))
+                .justify_between()
+                .gap_3()
+                .child(
+                    view()
+                        .gap_1()
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            view()
+                                                .w(px(8.0))
+                                                .h(px(8.0))
+                                                .rounded_full()
+                                                .flex_shrink_0()
+                                                .bg(move || {
+                                                    if paused() {
+                                                        Palette::SHIELD_PAUSED
+                                                    } else if matches!(
+                                                        status.get(),
+                                                        CompatibilityStatus::Unavailable
+                                                            | CompatibilityStatus::MissingLists
+                                                    ) || error.get().is_some()
+                                                    {
+                                                        Palette::AMBER
+                                                    } else if status.get()
+                                                        == CompatibilityStatus::Fetched
+                                                    {
+                                                        Palette::RUNNING_DOT
+                                                    } else {
+                                                        accent.get().tokens().primary
+                                                    }
+                                                })
+                                                .transition_colors()
+                                                .duration(DURATION_STATE_MS),
+                                        )
+                                        .child(
+                                            view().flex_1().min_w(px(0.0)).child(
+                                                text(move || {
+                                                    language.get().resolve().compat_title()
+                                                })
+                                                .truncate()
+                                                .text_size(px(Type::SUBHEAD))
+                                                .line_height(px(Leading::SUBHEAD))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(Palette::TEXT_PRIMARY),
+                                            ),
+                                        ),
+                                )
+                                .child(
+                                    text("Mihomo")
+                                        .flex_shrink_0()
+                                        .text_size(px(Type::CAPTION))
+                                        .line_height(px(Leading::CAPTION))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(Palette::TEXT_MUTED),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_baseline()
+                                .gap(px(6.0))
+                                .child(
+                                    text(move || format_count(engine.get().total_dns_rules()))
+                                        .text_size(px(26.0))
+                                        .line_height(px(30.0))
+                                        .letter_spacing(px(-0.45))
+                                        .font_weight(FontWeight::BOLD)
+                                        .tabular_nums()
+                                        .text_color(Palette::TEXT_PRIMARY),
+                                )
+                                .child(
+                                    text(move || language.get().resolve().active_rules_label())
+                                        .truncate()
+                                        .text_size(px(Type::LABEL))
+                                        .line_height(px(Leading::LABEL))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(Palette::TEXT_SECONDARY),
+                                ),
+                        )
+                        .child(
+                            text(move || {
+                                language
+                                    .get()
+                                    .resolve()
+                                    .compat_status(status.get(), paused())
+                            })
+                            .text_size(px(Type::CAPTION))
+                            .line_height(px(Leading::CAPTION))
+                            .text_pretty()
+                            .text_color(move || {
+                                if paused() {
+                                    Palette::TEXT_MUTED
+                                } else if status.get() == CompatibilityStatus::Fetched {
+                                    Palette::ALLOWED
+                                } else if matches!(
+                                    status.get(),
+                                    CompatibilityStatus::Unavailable
+                                        | CompatibilityStatus::MissingLists
+                                ) {
+                                    Palette::AMBER
+                                } else {
+                                    accent.get().tokens().primary
+                                }
+                            }),
+                        ),
+                )
+                .child(
+                    view().gap_2().child(divider()).child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(hero_stat_column(
+                                move || {
+                                    SharedString::from(language.get().resolve().hero_stat_lists())
+                                },
+                                move || {
+                                    subscriptions.with(|subs| {
+                                        SharedString::from(format!(
+                                            "{}/{}",
+                                            SubscriptionRow::count_switched_on(subs),
+                                            subs.len()
+                                        ))
+                                    })
+                                },
+                            ))
+                            .child(
+                                view()
+                                    .w(px(1.0))
+                                    .h(px(22.0))
+                                    .bg(Palette::BORDER)
+                                    .flex_shrink_0(),
+                            )
+                            .child(hero_stat_column(
+                                move || {
+                                    SharedString::from(language.get().resolve().compat_feed_label())
+                                },
+                                move || {
+                                    SharedString::from(port_ctrl.compatibility_port().map_or_else(
+                                        || "--".to_owned(),
+                                        |p| format!("127.0.0.1:{p}"),
+                                    ))
+                                },
+                            )),
+                    ),
+                ),
+        )
+        .child(
+            view()
+                .w(move || {
+                    if is_wide_layout() {
+                        px(118.0)
+                    } else if is_ultra_narrow() {
+                        px(88.0)
+                    } else {
+                        px(98.0)
+                    }
+                })
+                .flex_shrink_0()
+                .overflow_hidden()
+                .bg(move || {
+                    if !paused() {
+                        accent.get().tokens().soft
+                    } else {
+                        Palette::TONE
+                    }
+                })
+                .transition_colors()
+                .duration(240.0)
+                .ease_bezier(0.16, 1.0, 0.3, 1.0)
+                .rounded_tl(px(Radius::HERO_BAY))
+                .rounded_bl(px(Radius::HERO_BAY))
+                .border_curve(BorderCurve::Continuous)
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .p(move || if is_ultra_narrow() { px(8.0) } else { px(12.0) })
+                .child(
+                    button()
+                        .test_id("compat-shield-toggle")
+                        .accessibility_label(Some("Toggle Protection".into()))
+                        .on_press(move || toggle.toggle_protection())
+                        .cursor_pointer()
+                        .relative()
+                        .w(px(72.0))
+                        .h(px(72.0))
+                        .rounded_full()
+                        .items_center()
+                        .justify_center()
+                        .transition()
+                        .duration(DURATION_FEEDBACK_MS)
+                        .active(|s| s.scale(0.94).opacity(0.88))
+                        .focus_visible(move |s| {
+                            s.ring(px(2.5))
+                                .ring_color(move || accent.get().tokens().primary)
+                                .ring_offset(px(3.0))
+                        })
+                        .child(
+                            svg_inline(SCALLOP_10_BG)
+                                .w(px(72.0))
+                                .h(px(72.0))
+                                .text_color(move || {
+                                    if !paused() {
+                                        accent.get().tokens().primary
+                                    } else {
+                                        Palette::SHIELD_PAUSED
+                                    }
+                                })
+                                .transition_colors()
+                                .duration(DURATION_STATE_MS),
+                        )
+                        .child(
+                            view()
+                                .absolute()
+                                .inset_0()
+                                .items_center()
+                                .justify_center()
+                                .pointer_events(PointerEvents::None)
+                                .child(glyph_reactive(
+                                    move || {
+                                        if paused() { PLAY_SOLID } else { PAUSE_SOLID }
+                                    },
+                                    22.0,
+                                    move || {
+                                        if !paused() {
+                                            accent.get().tokens().on_primary
+                                        } else {
+                                            Palette::ON_NEUTRAL
+                                        }
+                                    },
+                                )),
+                        ),
+                )
+                .child(
+                    text(move || language.get().resolve().hero_toggle_action(!paused()))
+                        .truncate()
+                        .text_size(px(Type::CAPTION))
+                        .line_height(px(Leading::CAPTION))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || {
+                            if !paused() {
+                                accent.get().tokens().primary
+                            } else {
+                                Palette::TEXT_SECONDARY
+                            }
+                        })
+                        .transition_colors()
+                        .duration(DURATION_STATE_MS),
+                ),
+        );
+
+    view()
         .test_id("vpn-compatibility-card")
-        .gap_3()
-        .child(card_header(ICON_SHIELD, move || {
-            SharedString::from(language.get().resolve().compat_title())
-        }))
-        .child(
-            text(move || {
-                language
-                    .get()
-                    .resolve()
-                    .compat_status(status.get(), paused())
-            })
-            .text_size(px(Type::BODY))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(Palette::TEXT_PRIMARY),
-        )
-        .child(
-            text(move || language.get().resolve().compat_setup(ios))
-                .text_size(px(Type::LABEL))
-                .text_pretty()
-                .text_color(Palette::TEXT_SECONDARY),
-        )
+        .rounded(px(Radius::CARD))
+        .border_curve(BorderCurve::Continuous)
+        .bg(Palette::CARD)
+        .border_1()
+        .border_color(move || {
+            if paused() {
+                Palette::CARD_RING
+            } else if error.get().is_some()
+                || matches!(
+                    status.get(),
+                    CompatibilityStatus::Unavailable | CompatibilityStatus::MissingLists
+                )
+            {
+                Palette::AMBER
+            } else {
+                accent.get().tokens().soft_border
+            }
+        })
+        .border_t_color(Palette::CARD_TOP_EDGE)
+        .style_with(|s| s.shadow(hero_shadows(dark())))
+        .transition_colors()
+        .duration(DURATION_STATE_MS)
+        .overflow_hidden()
+        .child(hero_split)
         .child(when(
-            move || limited.get() > 0,
+            move || !paused() && engine.get().total_dns_rules() == 0 && !refreshing.get(),
             move || {
-                text(move || language.get().resolve().compat_limited(limited.get()))
-                    .text_size(px(Type::CAPTION))
-                    .text_pretty()
-                    .text_color(Palette::TEXT_SECONDARY)
+                view()
+                    .px_4()
+                    .pb_4()
+                    .child(compat_zero_rules_banner(zero_ctrl.clone()))
             },
         ))
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap_2()
-                .child(action_button(
-                    move || SharedString::from(language.get().resolve().compat_script(ios)),
-                    if ios {
-                        "Share Clash Mi script"
-                    } else {
-                        "Copy FlClash script"
-                    },
-                    true,
-                    accent,
-                    move || copy_script.provide_compatibility_script(),
-                ))
-                .child(action_button(
-                    move || SharedString::from(language.get().resolve().compat_copy_yaml()),
-                    "Copy Mihomo YAML",
-                    false,
-                    accent,
-                    move || copy_yaml.copy_mihomo_yaml(),
-                )),
-        )
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap_2()
-                .child(action_button(
-                    move || {
-                        SharedString::from(language.get().resolve().hero_toggle_action(!paused()))
-                    },
-                    "Toggle Protection",
-                    false,
-                    accent,
-                    move || toggle.toggle_protection(),
-                ))
-                .child(action_button(
-                    move || SharedString::from(language.get().resolve().compat_local()),
-                    "Use local VPN mode",
-                    false,
-                    accent,
-                    move || ctrl.set_compatibility_mode(CompatibilityMode::LocalVpn),
-                )),
-        )
         .child(when(
             move || error.get().is_some(),
             move || {
                 let retry = retry.clone();
                 view()
+                    .px_4()
+                    .pb_4()
                     .gap_2()
                     .child(inline_field_error(error))
                     .child(action_button(
@@ -402,6 +660,82 @@ fn compatibility_card(ctrl: AppController) -> View {
         ))
 }
 
+fn compat_zero_rules_banner(ctrl: AppController) -> impl IntoElement {
+    let language = ctrl.language;
+    let accent = ctrl.accent;
+    let starter = ctrl.clone();
+    let manage = ctrl;
+
+    tone_tile()
+        .bg(Palette::AMBER_SOFT)
+        .border_color(Palette::AMBER)
+        .gap_2()
+        .child(
+            view()
+                .gap_1()
+                .child(
+                    text(move || language.get().resolve().compat_zero_rules_title())
+                        .text_size(px(Type::LABEL))
+                        .line_height(px(Leading::LABEL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Palette::AMBER),
+                )
+                .child(
+                    text(move || language.get().resolve().compat_zero_rules_desc())
+                        .text_size(px(Type::CAPTION))
+                        .line_height(px(Leading::CAPTION))
+                        .text_pretty()
+                        .text_color(Palette::TEXT_SECONDARY),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .child(tonal_action_button(
+                    move || SharedString::from(language.get().resolve().btn_use_starter_pack()),
+                    "Compat Use Starter Pack",
+                    accent,
+                    move || starter.subscribe_recommended_starter_pack(),
+                ))
+                .child(surface_action_button(
+                    move || SharedString::from(language.get().resolve().btn_manage_rules()),
+                    "Compat Open Filters",
+                    accent,
+                    move || manage.active_tab.set(AppTab::Filters),
+                )),
+        )
+}
+
+/// Open borderless typographic stat cell used in the hero card's 3-column summary strip.
+fn hero_stat_column<L, V>(label: L, value: V) -> View
+where
+    L: Fn() -> SharedString + 'static,
+    V: Fn() -> SharedString + 'static,
+{
+    view()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(2.0))
+        .child(
+            text(label)
+                .truncate()
+                .text_size(px(Type::CAPTION))
+                .line_height(px(Leading::CAPTION))
+                .text_color(Palette::TEXT_MUTED),
+        )
+        .child(
+            text(value)
+                .truncate()
+                .text_size(px(Type::BODY))
+                .line_height(px(Leading::BODY))
+                .font_weight(FontWeight::SEMIBOLD)
+                .tabular_nums()
+                .text_color(Palette::TEXT_PRIMARY),
+        )
+}
+
 /// Hero `Status` card with the local VPN/desktop protection switch.
 fn vpn_status_card(ctrl: AppController) -> View {
     let toggle_ctrl = ctrl.clone();
@@ -412,11 +746,16 @@ fn vpn_status_card(ctrl: AppController) -> View {
     let enabled = ctrl.protection_enabled;
     let traffic = ctrl.traffic_stats;
     let engine = ctrl.engine_stats;
+    let subscriptions = ctrl.subscriptions;
+    let cache_stats = ctrl.cache_stats;
+    let upstream_id = ctrl.upstream_id;
+    let custom_sdns = ctrl.custom_sdns_stamp;
     let accent = ctrl.accent;
     let language = ctrl.language;
     let shield_motion = HeroShieldMotion::new(enabled);
     let field_motion = HeroFieldMotion::new(enabled, move || traffic.get().blocked_queries);
     let live_dot_op = live_dot_opacity(enabled);
+    let (live_halo_scale, live_halo_op) = live_dot_halo(enabled);
     let proxy_addr = ctrl.system_proxy_addr;
     let system_proxy_active = ctrl.system_proxy_active;
     let requested = ctrl.ios_requested;
@@ -424,11 +763,24 @@ fn vpn_status_card(ctrl: AppController) -> View {
         let lang = language.get().resolve();
         let active = enabled.get();
         if let Some(next) = requested.get() {
-            (lang.ios_vpn_transition(next), "")
+            lang.ios_vpn_transition(next)
         } else if active && !system_proxy_active.get() && proxy_addr.get().is_some() {
             lang.manual_proxy_status()
         } else {
-            (lang.protection_headline(active), lang.hero_subtitle(active))
+            lang.protection_headline(active)
+        }
+    };
+    let protocol_badge = move || -> SharedString {
+        if requested.get().is_some() {
+            "VPN".into()
+        } else if custom_sdns.with(|s| s.as_ref().is_some_and(|v| !v.trim().is_empty())) {
+            "SDNS".into()
+        } else {
+            let id = upstream_id.get();
+            upstream_preset_by_id(&id)
+                .map(|p| p.to_protocol().badge())
+                .unwrap_or("DoH")
+                .into()
         }
     };
 
@@ -438,8 +790,17 @@ fn vpn_status_card(ctrl: AppController) -> View {
         .border_curve(BorderCurve::Continuous)
         .bg(Palette::CARD)
         .border_1()
-        .border_color(Palette::CARD_RING)
-        .shadow_sm()
+        .border_color(move || {
+            if enabled.get() {
+                accent.get().tokens().soft_border
+            } else {
+                Palette::CARD_RING
+            }
+        })
+        .border_t_color(Palette::CARD_TOP_EDGE)
+        .style_with(|s| s.shadow(hero_shadows(dark())))
+        .transition_colors()
+        .duration(DURATION_STATE_MS)
         .overflow_hidden()
         .child(
             view()
@@ -447,118 +808,187 @@ fn vpn_status_card(ctrl: AppController) -> View {
                 .flex_row()
                 .items_stretch()
                 .child(
-                    // Left column: live status pill, clear headline, 1-line description, and rule summary.
+                    // Left column: open borderless typography — status row, large active rule focal count, 3-col summary strip.
                     view()
                         .flex_1()
                         .min_w(px(0.0))
-                        .p_4()
-                        .gap_3()
+                        .py_4()
+                        .pr_3()
+                        .style_with(|s| s.pl(px(if is_wide_layout() { 20.0 } else { 16.0 })))
                         .justify_between()
+                        .gap_3()
                         .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .self_start()
-                                .gap_1()
-                                .px_2()
-                                .py_1()
-                                .rounded_full()
-                                .bg(move || {
-                                    if enabled.get() {
-                                        Palette::RUNNING_BG
-                                    } else {
-                                        Palette::SHIELD_PAUSED_SOFT
-                                    }
-                                })
-                                .transition_colors()
-                                .duration(DURATION_STATE_MS)
-                                .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                                .child(
-                                    view()
-                                        .w(px(6.0))
-                                        .h(px(6.0))
-                                        .rounded_full()
-                                        .bg(move || {
-                                            if enabled.get() {
-                                                Palette::RUNNING_DOT
-                                            } else {
-                                                Palette::SHIELD_PAUSED
-                                            }
-                                        })
-                                        .transition_colors()
-                                        .duration(DURATION_STATE_MS)
-                                        .bind_opacity(&live_dot_op),
-                                )
-                                .child(
-                                    text(move || {
-                                        let lang = language.get().resolve();
-                                        if requested.get().is_some() {
-                                            "iOS VPN"
-                                        } else {
-                                            lang.status_pill(enabled.get())
-                                        }
-                                    })
-                                    .text_size(px(Type::CAPTION))
-                                    .line_height(px(Leading::CAPTION))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(move || {
-                                        if enabled.get() {
-                                            Palette::RUNNING_FG
-                                        } else {
-                                            Palette::SHIELD_PAUSED
-                                        }
-                                    })
-                                    .transition_colors()
-                                    .duration(DURATION_STATE_MS),
-                                ),
-                        )
-                        .child(
-                            view()
-                                .min_w(px(0.0))
-                                .gap_1()
-                                .child(
-                                    text(move || status_copy().0)
-                                        .style_when(
-                                            move || !is_ultra_narrow() && !is_large_text(),
-                                            |s| s.truncate(),
-                                        )
-                                        .text_size(px(Type::HERO))
-                                        .line_height(px(Leading::HERO))
-                                        .letter_spacing(px(Tracking::HERO))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(Palette::TEXT_PRIMARY),
-                                )
-                                .child(
-                                    text(move || status_copy().1)
-                                        .style_when(
-                                            move || !is_ultra_narrow() && !is_large_text(),
-                                            |s| s.truncate(),
-                                        )
-                                        .text_size(px(Type::LABEL))
-                                        .line_height(px(Leading::LABEL))
-                                        .text_color(Palette::TEXT_MUTED),
-                                ),
+                            view().min_w(px(0.0)).child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        view()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                view()
+                                                    .relative()
+                                                    .w(px(12.0))
+                                                    .h(px(12.0))
+                                                    .flex_shrink_0()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(
+                                                        view()
+                                                            .absolute()
+                                                            .w(px(6.0))
+                                                            .h(px(6.0))
+                                                            .rounded_full()
+                                                            .bg(Palette::RUNNING_DOT)
+                                                            .bind_scale(&live_halo_scale)
+                                                            .bind_opacity(&live_halo_op),
+                                                    )
+                                                    .child(
+                                                        view()
+                                                            .w(px(6.0))
+                                                            .h(px(6.0))
+                                                            .rounded_full()
+                                                            .bg(move || {
+                                                                if enabled.get() {
+                                                                    Palette::RUNNING_DOT
+                                                                } else {
+                                                                    Palette::SHIELD_PAUSED
+                                                                }
+                                                            })
+                                                            .transition_colors()
+                                                            .duration(DURATION_STATE_MS)
+                                                            .bind_opacity(&live_dot_op),
+                                                    ),
+                                            )
+                                            .child(
+                                                view().flex_1().min_w(px(0.0)).child(
+                                                    text(status_copy)
+                                                        .style_when(
+                                                            move || {
+                                                                !is_ultra_narrow()
+                                                                    && !is_large_text()
+                                                            },
+                                                            |s| s.truncate(),
+                                                        )
+                                                        .text_size(px(Type::SUBHEAD))
+                                                        .line_height(px(Leading::SUBHEAD))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(Palette::TEXT_PRIMARY),
+                                                ),
+                                            ),
+                                    )
+                                    .child(
+                                        text(protocol_badge)
+                                            .flex_shrink_0()
+                                            .text_size(px(Type::CAPTION))
+                                            .line_height(px(Leading::CAPTION))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(Palette::TEXT_MUTED),
+                                    ),
+                            ),
                         )
                         .child(
                             view()
                                 .flex_row()
-                                .flex_wrap()
                                 .items_baseline()
-                                .gap_1()
-                                .child(
-                                    text(move || language.get().resolve().active_rules_label())
-                                        .text_size(px(Type::CAPTION))
-                                        .line_height(px(Leading::CAPTION))
-                                        .text_color(Palette::TEXT_MUTED),
-                                )
+                                .gap(px(6.0))
                                 .child(
                                     text(move || format_count(engine.get().total_dns_rules()))
-                                        .text_size(px(Type::BODY))
-                                        .line_height(px(Leading::BODY))
+                                        .text_size(px(26.0))
+                                        .line_height(px(30.0))
+                                        .letter_spacing(px(-0.45))
                                         .font_weight(FontWeight::BOLD)
                                         .tabular_nums()
                                         .text_color(Palette::TEXT_PRIMARY),
+                                )
+                                .child(
+                                    text(move || language.get().resolve().active_rules_label())
+                                        .truncate()
+                                        .text_size(px(Type::LABEL))
+                                        .line_height(px(Leading::LABEL))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(Palette::TEXT_SECONDARY),
                                 ),
+                        )
+                        .child(
+                            view().gap_2().child(divider()).child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(hero_stat_column(
+                                        move || {
+                                            SharedString::from(
+                                                language.get().resolve().hero_stat_lists(),
+                                            )
+                                        },
+                                        move || {
+                                            subscriptions.with(|subs| {
+                                                // Switch state only — see
+                                                // `SubscriptionRow::count_contributing` for the
+                                                // stricter "active" figure in the overview card.
+                                                SharedString::from(format!(
+                                                    "{}/{}",
+                                                    SubscriptionRow::count_switched_on(subs),
+                                                    subs.len()
+                                                ))
+                                            })
+                                        },
+                                    ))
+                                    .child(
+                                        view()
+                                            .w(px(1.0))
+                                            .h(px(22.0))
+                                            .bg(Palette::BORDER)
+                                            .flex_shrink_0(),
+                                    )
+                                    .child(hero_stat_column(
+                                        move || {
+                                            SharedString::from(
+                                                language.get().resolve().hero_stat_cache(),
+                                            )
+                                        },
+                                        move || {
+                                            let c = cache_stats.get();
+                                            let total = c.hits + c.misses;
+                                            if let Some(pct) = (c.hits * 100).checked_div(total) {
+                                                SharedString::from(format!(
+                                                    "{} · {}%",
+                                                    format_count(c.entries),
+                                                    pct
+                                                ))
+                                            } else {
+                                                SharedString::from(format_count(c.entries))
+                                            }
+                                        },
+                                    ))
+                                    .child(
+                                        view()
+                                            .w(px(1.0))
+                                            .h(px(22.0))
+                                            .bg(Palette::BORDER)
+                                            .flex_shrink_0(),
+                                    )
+                                    .child(hero_stat_column(
+                                        move || {
+                                            SharedString::from(
+                                                language.get().resolve().hero_stat_memory(),
+                                            )
+                                        },
+                                        move || {
+                                            let (v, u) = format_bytes_parts(
+                                                engine.get().estimated_memory_bytes as u64,
+                                            );
+                                            SharedString::from(format!("{v} {u}"))
+                                        },
+                                    )),
+                            ),
                         ),
                 )
                 .child(
@@ -624,68 +1054,28 @@ fn vpn_status_card(ctrl: AppController) -> View {
                                         .ring_color(move || accent.get().tokens().primary)
                                         .ring_offset(px(3.0))
                                 })
-                                .child(hero_field_canvas(accent, field_motion))
+                                .child(hero_field_canvas(
+                                    accent,
+                                    enabled,
+                                    shield_motion,
+                                    field_motion,
+                                ))
                                 .child(
                                     view()
-                                        .absolute()
                                         .w(px(72.0))
                                         .h(px(72.0))
-                                        .rounded_full()
-                                        .border_2()
-                                        .border_color(move || accent.get().tokens().primary)
+                                        .items_center()
+                                        .justify_center()
                                         .pointer_events(PointerEvents::None)
                                         .accessibility_elements_hidden(true)
-                                        .bind_scale(&shield_motion.halo_scale)
-                                        .bind_opacity(&shield_motion.halo_opacity),
-                                )
-                                .child(
-                                    view()
-                                        .absolute()
-                                        .w(px(72.0))
-                                        .h(px(72.0))
-                                        .items_center()
-                                        .justify_center()
                                         .bind_scale(&shield_motion.scallop_scale)
-                                        .bind_rotate(&shield_motion.scallop_rotate)
                                         .child(
-                                            svg_inline(SCALLOP_10_BG)
-                                                .w(px(72.0))
-                                                .h(px(72.0))
-                                                .text_color(move || {
-                                                    if enabled.get() {
-                                                        accent.get().tokens().primary
-                                                    } else {
-                                                        Palette::SHIELD_PAUSED
-                                                    }
-                                                })
-                                                .transition_colors()
-                                                .duration(220.0)
-                                                .ease_bezier(0.16, 1.0, 0.3, 1.0),
+                                            view()
+                                                .items_center()
+                                                .justify_center()
+                                                .bind_scale(&field_motion.intercept_scale)
+                                                .child(hero_morph_glyph(accent, shield_motion)),
                                         ),
-                                )
-                                .child(
-                                    view()
-                                        .items_center()
-                                        .justify_center()
-                                        .bind_scale(&shield_motion.glyph_scale)
-                                        .bind_opacity(&shield_motion.glyph_opacity)
-                                        .child(glyph_reactive(
-                                            move || {
-                                                if enabled.get() {
-                                                    PAUSE_SOLID
-                                                } else {
-                                                    PLAY_SOLID
-                                                }
-                                            },
-                                            24.0,
-                                            move || {
-                                                if enabled.get() {
-                                                    accent.get().tokens().on_primary
-                                                } else {
-                                                    Palette::ON_NEUTRAL
-                                                }
-                                            },
-                                        )),
                                 )
                         })
                         .child(
@@ -746,36 +1136,178 @@ fn vpn_status_card(ctrl: AppController) -> View {
         ))
 }
 
-/// Foreground-gated native canvas drawing concentric sonar + block-intercept pulses
-/// centered behind the 10-lobe scalloped hero toggle.
+fn stroke_pulse_ring(
+    p: Painter,
+    center: f32,
+    radius: &AnimatedNode,
+    alpha: &AnimatedNode,
+    width: impl Into<CanvasArg>,
+    color: Hsla,
+) -> Painter {
+    p.save()
+        .global_alpha(alpha)
+        .stroke_style(color)
+        .line_width(width)
+        .begin_path()
+        .arc(center, center, radius, 0.0, TAU)
+        .stroke()
+        .restore()
+}
+
+/// Foreground-gated native canvas drawing the 72×72 10-lobe scalloped seal (Option A —
+/// Prism Detent & Kinetic Morph), clipped diagonal sheen, counter-detent inner bezel
+/// with 4 compass notches, soft active bay glow, and transient toggle/intercept rings.
 fn hero_field_canvas(
     accent: Signal<crate::state::ThemeAccent>,
+    enabled: Signal<bool>,
+    shield_motion: HeroShieldMotion,
     field_motion: HeroFieldMotion,
 ) -> impl IntoElement {
     const SIZE: f32 = 128.0;
     const CENTER: f32 = 64.0;
     const OFFSET: f32 = (SIZE - 72.0) * 0.5;
+    const SEAL_SCALE: f32 = 72.0 / 80.0;
+    const DEG_TO_RAD: f32 = TAU / 360.0;
+    const COMPASS_ANGLES: [f32; 4] = [0.0, TAU * 0.25, TAU * 0.5, TAU * 0.75];
+
+    let scallop_path = svg_path(SCALLOP_10_PATH);
 
     canvas(move || {
         let _ = dark();
-        let stroke = canvas_color(accent.get().tokens().primary, 1.0);
-        Painter::new()
+        let active = enabled.get();
+        let tok = accent.get().tokens();
+        let primary = canvas_color(tok.primary, 1.0);
+        let glow = canvas_color(tok.aurora_glow, 1.0);
+        let white_ink = canvas_color(Palette::ON_NEUTRAL, 1.0);
+
+        let seal_fill = shield_motion
+            .seal_progress
+            .interpolate_colors(&[0.0, 1.0], &[Palette::SHIELD_PAUSED, tok.primary]);
+
+        let ambient_grad = CanvasGradient::radial(
+            point(px(CENTER), px(CENTER)),
+            px(2.0),
+            point(px(CENTER), px(CENTER)),
+            px(46.0),
+        )
+        .add_color_stop(Percentage(0.0), canvas_color(tok.primary, 0.18))
+        .add_color_stop(Percentage(0.55), canvas_color(tok.primary, 0.05))
+        .add_color_stop(Percentage(1.0), canvas_color(tok.primary, 0.0));
+
+        let sheen_grad =
+            CanvasGradient::linear(point(px(-20.0), px(-42.0)), point(px(20.0), px(42.0)))
+                .add_color_stop(Percentage(0.0), canvas_color(Palette::ON_NEUTRAL, 0.0))
+                .add_color_stop(Percentage(0.5), canvas_color(Palette::ON_NEUTRAL, 0.44))
+                .add_color_stop(Percentage(1.0), canvas_color(Palette::ON_NEUTRAL, 0.0));
+
+        let pulse1_r = field_motion
+            .pulse1_progress
+            .interpolate(&[0.0, 1.0], &[31.0, 52.0]);
+        let pulse1_a = field_motion
+            .pulse1_progress
+            .interpolate(&[0.0, 0.02, 1.0], &[0.0, 0.42, 0.0]);
+        let pulse1_w = field_motion
+            .pulse1_progress
+            .interpolate(&[0.0, 1.0], &[2.2, 0.8]);
+
+        let pulse2_r = field_motion
+            .pulse2_progress
+            .interpolate(&[0.0, 1.0], &[31.0, 57.0]);
+        let pulse2_a = field_motion
+            .pulse2_progress
+            .interpolate(&[0.0, 0.02, 1.0], &[0.0, 0.25, 0.0]);
+
+        let intercept_r = field_motion
+            .intercept_progress
+            .interpolate(&[0.0, 1.0], &[33.0, 55.0]);
+        let intercept_a = field_motion
+            .intercept_progress
+            .interpolate(&[0.0, 0.02, 1.0], &[0.0, 0.48, 0.0]);
+
+        let sheen_x = field_motion
+            .sheen_progress
+            .interpolate(&[0.0, 1.0], &[-58.0, 58.0]);
+        let sheen_a = field_motion
+            .sheen_progress
+            .interpolate(&[0.0, 0.04, 0.94, 1.0], &[0.0, 1.0, 1.0, 0.0]);
+
+        let notch_a = shield_motion
+            .seal_progress
+            .interpolate(&[0.0, 1.0], &[0.14, 0.45]);
+
+        let scallop_rad = shield_motion.scallop_rotate.mul(DEG_TO_RAD);
+        let bezel_rad = shield_motion.inner_bezel_rotate.mul(DEG_TO_RAD);
+
+        let mut p = Painter::new()
             .save()
-            .global_alpha(&field_motion.ambient_alpha)
-            .stroke_style(stroke)
-            .line_width(1.5)
+            .global_alpha(&field_motion.ambient_glow)
+            .fill_style(ambient_grad)
             .begin_path()
-            .arc(CENTER, CENTER, &field_motion.ambient_radius, 0.0, TAU)
+            .arc(CENTER, CENTER, 46.0, 0.0, TAU)
+            .fill()
+            .restore();
+
+        p = stroke_pulse_ring(p, CENTER, &pulse1_r, &pulse1_a, &pulse1_w, primary);
+        p = stroke_pulse_ring(p, CENTER, &pulse2_r, &pulse2_a, 1.2, glow);
+        p = stroke_pulse_ring(p, CENTER, &intercept_r, &intercept_a, 2.0, primary);
+
+        p = p
+            .save()
+            .translate(CENTER, CENTER)
+            .scale(&shield_motion.scallop_scale, &shield_motion.scallop_scale)
+            .scale(&field_motion.intercept_scale, &field_motion.intercept_scale)
+            .save()
+            .rotate(&scallop_rad)
+            .scale(SEAL_SCALE, SEAL_SCALE)
+            .translate(-40.0, -40.0)
+            .save()
+            .fill_style(&seal_fill);
+
+        if active {
+            p = p.shadow(
+                canvas_color(tok.primary, 0.28),
+                px(14.0),
+                point(px(0.0), px(4.0)),
+            );
+        }
+
+        p = p
+            .fill_path(&scallop_path, FillRule::NonZero)
+            .restore()
+            .save()
+            .clip_path(&scallop_path, FillRule::NonZero)
+            .global_alpha(&sheen_a)
+            .translate(40.0, 40.0)
+            .translate(&sheen_x, 0.0)
+            .fill_style(sheen_grad)
+            .fill_rect(-22.0, -44.0, 44.0, 88.0)
+            .restore()
+            .restore()
+            .save()
+            .rotate(&bezel_rad)
+            .stroke_style(white_ink)
+            .save()
+            .global_alpha(&shield_motion.rim_opacity)
+            .line_width(1.25)
+            .begin_path()
+            .arc(0.0, 0.0, 21.5, 0.0, TAU)
             .stroke()
             .restore()
             .save()
-            .global_alpha(&field_motion.intercept_alpha)
-            .stroke_style(stroke)
-            .line_width(2.0)
-            .begin_path()
-            .arc(CENTER, CENTER, &field_motion.intercept_radius, 0.0, TAU)
-            .stroke()
-            .restore()
+            .global_alpha(&notch_a)
+            .line_width(1.4)
+            .line_cap(LineCap::Round);
+
+        for ang in COMPASS_ANGLES {
+            let (sin_a, cos_a) = ang.sin_cos();
+            p = p
+                .begin_path()
+                .move_to(cos_a * 19.2, sin_a * 19.2)
+                .line_to(cos_a * 22.8, sin_a * 22.8)
+                .stroke();
+        }
+
+        p.restore().restore().restore()
     })
     .absolute()
     .left(px(-OFFSET))
@@ -784,6 +1316,81 @@ fn hero_field_canvas(
     .h(px(SIZE))
     .pointer_events(PointerEvents::None)
     .accessibility_elements_hidden(true)
+}
+
+/// Morphing Play <-> Pause vector icon rendered natively on the UI thread via `glyph_morph`.
+fn hero_morph_glyph(
+    accent: Signal<crate::state::ThemeAccent>,
+    shield_motion: HeroShieldMotion,
+) -> impl IntoElement {
+    const SIZE: f32 = 24.0;
+    const CENTER: f32 = 12.0;
+
+    fn trace_morph_quad(
+        mut p: Painter,
+        morph: AnimatedValue,
+        corners: [((f32, f32), (f32, f32)); 4],
+    ) -> Painter {
+        for (idx, ((x0, y0), (x1, y1))) in corners.into_iter().enumerate() {
+            let x = morph.interpolate(&[0.0, 1.0], &[CENTER + x0, CENTER + x1]);
+            let y = morph.interpolate(&[0.0, 1.0], &[CENTER + y0, CENTER + y1]);
+            p = if idx == 0 {
+                p.begin_path().move_to(&x, &y)
+            } else {
+                p.line_to(&x, &y)
+            };
+        }
+        p.close_path().stroke().fill()
+    }
+
+    view()
+        .items_center()
+        .justify_center()
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .bind_scale(&shield_motion.glyph_scale)
+        .bind_rotate(&shield_motion.glyph_rotate)
+        .bind_opacity(&shield_motion.glyph_opacity)
+        .child(
+            canvas(move || {
+                let _ = dark();
+                let tok = accent.get().tokens();
+                let paint = shield_motion
+                    .glyph_morph
+                    .interpolate_colors(&[0.0, 1.0], &[Palette::ON_NEUTRAL, tok.on_primary]);
+
+                let p = Painter::new()
+                    .fill_style(&paint)
+                    .stroke_style(&paint)
+                    .line_width(1.8)
+                    .line_cap(LineCap::Round)
+                    .line_join(LineJoin::Round);
+
+                let p = trace_morph_quad(
+                    p,
+                    shield_motion.glyph_morph,
+                    [
+                        ((-4.0, -5.6), (-4.5, -5.8)),
+                        ((1.1, -2.8), (-2.3, -5.8)),
+                        ((1.1, 2.8), (-2.3, 5.8)),
+                        ((-4.0, 5.6), (-4.5, 5.8)),
+                    ],
+                );
+                trace_morph_quad(
+                    p,
+                    shield_motion.glyph_morph,
+                    [
+                        ((0.8, -2.9), (2.3, -5.8)),
+                        ((6.2, -0.15), (4.5, -5.8)),
+                        ((6.2, 0.15), (4.5, 5.8)),
+                        ((0.8, 2.9), (2.3, 5.8)),
+                    ],
+                )
+            })
+            .w(px(SIZE))
+            .h(px(SIZE))
+            .accessibility_elements_hidden(true),
+        )
 }
 
 /// Traces a monotone-safe smooth cubic Bézier path through `(xs[i], ys[i])` using UI-thread
@@ -820,6 +1427,15 @@ fn activity_wave_card(ctrl: AppController) -> View {
     let wave = ctrl.telemetry_wave;
     let accent = ctrl.accent;
     let language = ctrl.language;
+    let pairing = ctrl.mobile_pairing;
+    let is_desktop = ctrl.platform.is_desktop;
+    let compat_active = move || {
+        !is_desktop
+            && pairing.with(|p| {
+                p.as_ref()
+                    .is_some_and(|p| p.mode != CompatibilityMode::LocalVpn)
+            })
+    };
     let (blocked_scale, blocked_op) = pulse_on_change(move || traffic.get().blocked_queries);
     let (saved_scale, saved_op) = pulse_on_change(move || traffic.get().estimated_bytes_saved);
     let wave_motion = TelemetryWaveMotion::new(wave, WAVE_TOP_PAD, WAVE_USABLE_H);
@@ -1054,7 +1670,8 @@ fn activity_wave_card(ctrl: AppController) -> View {
 
                 // Interactive scrub reticle + node anchors.
                 if let Some(idx) = active_scrub {
-                    let bx = xs[idx.min(TELEMETRY_WAVE_BUCKETS - 1)];
+                    let i = idx.min(TELEMETRY_WAVE_BUCKETS - 1);
+                    let bx = xs[i];
                     p = p
                         .save()
                         .global_alpha(&wave_motion.scrub_alpha)
@@ -1068,14 +1685,14 @@ fn activity_wave_card(ctrl: AppController) -> View {
                         .stroke_style(allowed_stroke)
                         .line_width(1.8)
                         .begin_path()
-                        .arc(bx, &wave_motion.allowed_y[idx], 3.5, 0.0, TAU)
+                        .arc(bx, &wave_motion.allowed_y[i], 3.5, 0.0, TAU)
                         .fill()
                         .stroke()
                         .fill_style(card_center)
                         .stroke_style(blocked_stroke)
                         .line_width(2.2)
                         .begin_path()
-                        .arc(bx, &wave_motion.blocked_y[idx], 4.2, 0.0, TAU)
+                        .arc(bx, &wave_motion.blocked_y[i], 4.2, 0.0, TAU)
                         .fill()
                         .stroke()
                         .restore();
@@ -1097,9 +1714,22 @@ fn activity_wave_card(ctrl: AppController) -> View {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(card_header(ICON_GAUGE, move || {
-                    SharedString::from(language.get().resolve().shield_activity_title())
-                }))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(glyph(ICON_GAUGE, 16.0, Palette::TEXT_SECONDARY))
+                        .child(
+                            text(move || {
+                                SharedString::from(language.get().resolve().shield_activity_title())
+                            })
+                            .text_size(px(Type::SUBHEAD))
+                            .line_height(px(Leading::SUBHEAD))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(Palette::TEXT_PRIMARY),
+                        ),
+                )
                 .child(header_status),
         )
         .child(
@@ -1206,10 +1836,13 @@ fn activity_wave_card(ctrl: AppController) -> View {
                         )
                         .child(
                             text(move || {
-                                language
-                                    .get()
-                                    .resolve()
-                                    .data_saved_hint(traffic.get().blocked_queries)
+                                let lang = language.get().resolve();
+                                let blocked = traffic.get().blocked_queries;
+                                if compat_active() && blocked == 0 {
+                                    lang.compat_activity_hint()
+                                } else {
+                                    lang.data_saved_hint(blocked)
+                                }
                             })
                             .text_size(px(Type::CAPTION))
                             .line_height(px(Leading::CAPTION))
@@ -1227,6 +1860,7 @@ fn protection_overview_card(ctrl: AppController) -> View {
     let accent = ctrl.accent;
     let language = ctrl.language;
     let enabled = ctrl.protection_enabled;
+    let pairing = ctrl.mobile_pairing;
     let onboarding_dismissed = ctrl.onboarding_dismissed;
     let cname_enabled = ctrl.cname_uncloaking;
     let subs = ctrl.subscriptions;
@@ -1239,23 +1873,40 @@ fn protection_overview_card(ctrl: AppController) -> View {
     let chained_upstream = ctrl.chained_upstream_proxy;
     let jump_ctrl = ctrl.clone();
     let cta_ctrl = ctrl.clone();
+    let copy_ctrl = ctrl.clone();
     let p1_ctrl = ctrl.clone();
     let p2_ctrl = ctrl.clone();
     let p3_ctrl = ctrl;
 
+    let compat_active = move || {
+        !is_desktop
+            && pairing.with(|p| {
+                p.as_ref()
+                    .is_some_and(|p| p.mode != CompatibilityMode::LocalVpn)
+            })
+    };
+    let compat_sharing = move || {
+        !is_desktop
+            && pairing.with(|p| {
+                p.as_ref()
+                    .is_some_and(|p| p.mode == CompatibilityMode::Sharing)
+            })
+    };
+
     let dns_engine_active = move || enabled.get() && cname_enabled.get();
     let url_sources_active = move || {
-        enabled.get()
+        (enabled.get() || compat_sharing())
             && subs
                 .get()
                 .iter()
                 .any(|r| r.enabled && (r.rule_count > 0 || r.synced_live))
     };
-    let custom_rules_active = move || enabled.get() && !user_rules.get().is_empty();
+    let custom_rules_active =
+        move || (enabled.get() || compat_sharing()) && !user_rules.get().is_empty();
 
     card()
+        .test_id("protection-overview-card")
         .gap_3()
-        .justify_between()
         .child(
             view()
                 .gap_2()
@@ -1265,46 +1916,93 @@ fn protection_overview_card(ctrl: AppController) -> View {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(card_header(ICON_SHIELD, move || {
-                            SharedString::from(language.get().resolve().protection_overview_title())
-                        }))
-                        .child(action_button(
+                        .child(card_header_accent(
+                            ICON_SHIELD,
+                            move || {
+                                SharedString::from(
+                                    language.get().resolve().protection_overview_title(),
+                                )
+                            },
+                            accent,
+                        ))
+                        .child(tonal_action_button(
                             move || SharedString::from(language.get().resolve().btn_manage_rules()),
                             "Open Filter Rules",
-                            false,
                             accent,
                             move || {
                                 jump_ctrl.active_tab.set(AppTab::Filters);
                             },
                         )),
                 )
+                // Keep to one concise line (plus the inline copy chip when manual proxy routing
+                // applies) so the 46% left Bento column stays balanced and single-line on desktop.
                 .child(
-                    text(move || {
-                        let lang = language.get().resolve();
-                        if is_desktop {
-                            if !enabled.get() {
-                                lang.desktop_proxy_paused_note().to_owned()
-                            } else if let Some(addr) = sys_proxy_addr.get() {
-                                if sys_proxy_active.get() || chained_upstream.get().is_some() {
-                                    lang.fmt_desktop_proxy_route(
-                                        &addr,
-                                        chained_upstream.get().as_deref(),
-                                    )
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .min_h(px(22.0))
+                        .child(
+                            text(move || {
+                                let lang = language.get().resolve();
+                                if is_desktop {
+                                    if !enabled.get() {
+                                        lang.desktop_proxy_paused_note().to_owned()
+                                    } else if let Some(addr) = sys_proxy_addr.get() {
+                                        if sys_proxy_active.get()
+                                            || chained_upstream.get().is_some()
+                                        {
+                                            lang.fmt_desktop_proxy_route(
+                                                &addr,
+                                                chained_upstream.get().as_deref(),
+                                            )
+                                        } else {
+                                            lang.desktop_proxy_manual_note().to_owned()
+                                        }
+                                    } else {
+                                        lang.desktop_proxy_starting_note().to_owned()
+                                    }
+                                } else if compat_active() {
+                                    lang.compat_overview_note().to_owned()
                                 } else {
-                                    lang.fmt_desktop_proxy_manual(&addr)
+                                    lang.simple_platform_note(platform_os).to_owned()
                                 }
-                            } else {
-                                lang.desktop_proxy_starting_note().to_owned()
-                            }
-                        } else {
-                            lang.simple_platform_note(platform_os).to_owned()
-                        }
-                    })
-                    .max_w(px(PROSE_MAX_WIDTH))
-                    .text_size(px(Type::LABEL))
-                    .line_height(px(Leading::LABEL))
-                    .text_pretty()
-                    .text_color(Palette::TEXT_SECONDARY),
+                            })
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(Type::LABEL))
+                            .line_height(px(Leading::LABEL))
+                            .text_pretty()
+                            .text_color(Palette::TEXT_SECONDARY),
+                        )
+                        .child(when(
+                            // Manual routing: an existing proxy owns the system proxy, or AdShield
+                            // never took it over. Either way the address has to be pasted by hand.
+                            move || {
+                                is_desktop
+                                    && enabled.get()
+                                    && sys_proxy_addr.get().is_some()
+                                    && (chained_upstream.get().is_some() || !sys_proxy_active.get())
+                            },
+                            move || {
+                                let copy = copy_ctrl.clone();
+                                inline_copy_chip(
+                                    move || {
+                                        let addr = sys_proxy_addr.get().unwrap_or_default();
+                                        SharedString::from(format!(
+                                            "{} {addr}",
+                                            language.get().resolve().browser_proxy_chip_label()
+                                        ))
+                                    },
+                                    move || {
+                                        SharedString::from(language.get().resolve().btn_copied())
+                                    },
+                                    "Copy Browser Proxy Address",
+                                    accent,
+                                    move || copy.copy_browser_proxy_addr(),
+                                )
+                            },
+                        )),
                 )
                 .child(when(
                     move || {
@@ -1316,23 +2014,18 @@ fn protection_overview_card(ctrl: AppController) -> View {
                     },
                     move || {
                         let starter_add = cta_ctrl.clone();
-                        let jump_add = cta_ctrl.clone();
                         view()
                             .test_id("no-rules-cta-banner")
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .flex_wrap()
                             .gap_2()
                             .px_3()
-                            .py_2()
+                            .py_3()
                             .rounded(px(Radius::INPUT))
                             .border_curve(BorderCurve::Continuous)
                             .bg(move || accent.get().tokens().soft)
+                            .border_1()
+                            .border_color(move || accent.get().tokens().soft_border)
                             .child(
                                 view()
-                                    .flex_1()
-                                    .min_w(px(170.0))
                                     .gap_1()
                                     .child(
                                         text(move || {
@@ -1355,9 +2048,11 @@ fn protection_overview_card(ctrl: AppController) -> View {
                             )
                             .child(
                                 view()
+                                    .w_full()
                                     .flex_row()
                                     .flex_wrap()
                                     .items_center()
+                                    .justify_end()
                                     .gap_2()
                                     .child(action_button(
                                         move || {
@@ -1369,20 +2064,6 @@ fn protection_overview_card(ctrl: AppController) -> View {
                                         true,
                                         accent,
                                         move || starter_add.subscribe_recommended_starter_pack(),
-                                    ))
-                                    .child(action_button(
-                                        move || {
-                                            SharedString::from(
-                                                language.get().resolve().btn_add_rule_source(),
-                                            )
-                                        },
-                                        "Add Rule Source URL",
-                                        false,
-                                        accent,
-                                        move || {
-                                            jump_add.filter_subtab.set(FilterSubTab::Subscriptions);
-                                            jump_add.active_tab.set(AppTab::Filters);
-                                        },
                                     )),
                             )
                     },
@@ -1391,13 +2072,17 @@ fn protection_overview_card(ctrl: AppController) -> View {
         .child(
             view()
                 .child(shield_pillar_row(
+                    ICON_LOCK,
                     move || {
                         SharedString::from(language.get().resolve().shield_pillar_encrypted_dns())
                     },
                     move || {
-                        SharedString::from(
-                            language.get().resolve().status_pill(dns_engine_active()),
-                        )
+                        let lang = language.get().resolve();
+                        SharedString::from(if compat_sharing() {
+                            lang.compat_dns_via_vpn_badge()
+                        } else {
+                            lang.status_pill(dns_engine_active())
+                        })
                     },
                     dns_engine_active,
                     "Open Encrypted DNS Settings",
@@ -1409,20 +2094,20 @@ fn protection_overview_card(ctrl: AppController) -> View {
                 ))
                 .child(divider())
                 .child(shield_pillar_row(
+                    ICON_GLOBE,
                     move || {
                         SharedString::from(language.get().resolve().shield_pillar_url_sources())
                     },
                     move || {
                         let list = subs.get();
-                        let synced = list
-                            .iter()
-                            .filter(|r| r.enabled && r.rule_count > 0)
-                            .count();
+                        // Only sources that actually contribute rules count as active here,
+                        // which is stricter than the hero card's switch count.
+                        let active = SubscriptionRow::count_contributing(&list);
                         SharedString::from(
                             language
                                 .get()
                                 .resolve()
-                                .fmt_pillar_sources_badge(synced, list.len()),
+                                .fmt_pillar_sources_badge(active, list.len()),
                         )
                     },
                     url_sources_active,
@@ -1435,6 +2120,7 @@ fn protection_overview_card(ctrl: AppController) -> View {
                 ))
                 .child(divider())
                 .child(shield_pillar_row(
+                    ICON_SLIDERS,
                     move || {
                         SharedString::from(language.get().resolve().shield_pillar_custom_rules())
                     },
@@ -1459,6 +2145,7 @@ fn protection_overview_card(ctrl: AppController) -> View {
 }
 
 fn shield_pillar_row(
+    icon_svg: &'static str,
     label: impl IntoReactive<SharedString>,
     status_text: impl IntoReactive<SharedString>,
     active: impl Fn() -> bool + Copy + 'static,
@@ -1471,7 +2158,7 @@ fn shield_pillar_row(
         .on_press(on_press)
         .cursor_pointer()
         .w_full()
-        .min_h(px(44.0))
+        .min_h(px(46.0))
         .flex_row()
         .items_center()
         .justify_between()
@@ -1495,42 +2182,75 @@ fn shield_pillar_row(
                 .min_w(px(0.0))
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .gap_3()
                 .child(
                     view()
-                        .w(px(7.0))
-                        .h(px(7.0))
-                        .rounded_full()
+                        .w(px(30.0))
+                        .h(px(30.0))
+                        .rounded(px(Radius::MICRO))
+                        .border_curve(BorderCurve::Continuous)
                         .flex_shrink_0()
                         .bg(move || {
                             if active() {
-                                Palette::RUNNING_DOT
+                                Palette::ALLOWED_SOFT
                             } else {
-                                Palette::SHIELD_PAUSED
+                                Palette::TONE
                             }
-                        }),
+                        })
+                        .border_1()
+                        .border_color(move || {
+                            if active() {
+                                Palette::ALLOWED_SOFT
+                            } else {
+                                Palette::TONE_BORDER
+                            }
+                        })
+                        .transition_colors()
+                        .duration(DURATION_STATE_MS)
+                        .items_center()
+                        .justify_center()
+                        .child(glyph(icon_svg, 15.0, move || {
+                            if active() {
+                                Palette::ALLOWED
+                            } else {
+                                Palette::TEXT_MUTED
+                            }
+                        })),
                 )
                 .child(
                     view().flex_1().min_w(px(0.0)).child(
                         text(label)
                             .truncate()
-                            .text_size(px(Type::LABEL))
+                            .text_size(px(Type::BODY))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(Palette::TEXT_PRIMARY),
                     ),
                 ),
         )
         .child(
-            text(status_text)
-                .text_size(px(Type::CAPTION))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || {
-                    if active() {
-                        Palette::ALLOWED
-                    } else {
-                        Palette::TEXT_MUTED
-                    }
-                }),
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .flex_shrink_0()
+                .child(badge(
+                    status_text,
+                    move || {
+                        if active() {
+                            Palette::ALLOWED
+                        } else {
+                            Palette::TEXT_MUTED
+                        }
+                    },
+                    move || {
+                        if active() {
+                            Palette::ALLOWED_SOFT
+                        } else {
+                            Palette::TONE
+                        }
+                    },
+                ))
+                .child(glyph(ICON_CHEVRON_RIGHT, 14.0, Palette::TEXT_MUTED)),
         )
 }
 
@@ -1547,6 +2267,7 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
     let accent = ctrl.accent;
     let language = ctrl.language;
     let enabled = ctrl.protection_enabled;
+    let pairing = ctrl.mobile_pairing;
     let consent = ctrl.privacy_consent_accepted;
     let engine = ctrl.engine_stats;
     let traffic = ctrl.traffic_stats;
@@ -1562,7 +2283,13 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
     let test_ctrl = ctrl.clone();
     let more_tests_ctrl = ctrl;
 
-    let step1_done = move || enabled.get() && consent.get();
+    let compat_sharing = move || {
+        pairing.with(|p| {
+            p.as_ref()
+                .is_some_and(|p| p.mode == CompatibilityMode::Sharing)
+        })
+    };
+    let step1_done = move || (enabled.get() || compat_sharing()) && consent.get();
     let step2_done = move || {
         let s = engine.get();
         s.total_dns_rules() > 0 || s.http_path_rules > 0 || s.cosmetic_rules > 0
@@ -1576,6 +2303,7 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
     let done_count =
         move || usize::from(step1_done()) + usize::from(step2_done()) + usize::from(step3_done());
     let all_done = move || done_count() == 3;
+    let progress_ratio = animated_ratio(move || done_count() as f32 / 3.0);
 
     card()
         .test_id("getting-started-card")
@@ -1587,9 +2315,11 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                 .justify_between()
                 .flex_wrap()
                 .gap_2()
-                .child(card_header(ICON_SHIELD, move || {
-                    SharedString::from(language.get().resolve().onboarding_title())
-                }))
+                .child(card_header_accent(
+                    ICON_SHIELD,
+                    move || SharedString::from(language.get().resolve().onboarding_title()),
+                    accent,
+                ))
                 .child(
                     view()
                         .flex_row()
@@ -1636,12 +2366,34 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                 ),
         )
         .child(
-            text(move || language.get().resolve().onboarding_subtitle())
-                .max_w(px(PROSE_MAX_WIDTH))
-                .text_size(px(Type::LABEL))
-                .line_height(px(Leading::LABEL))
-                .text_pretty()
-                .text_color(Palette::TEXT_SECONDARY),
+            view()
+                .h(px(5.0))
+                .w_full()
+                .rounded_full()
+                .bg(Palette::TONE)
+                .overflow_hidden()
+                .flex_row()
+                .child(
+                    view()
+                        .h_full()
+                        .w_full()
+                        .rounded_full()
+                        .origin_left()
+                        .style_with(move |s| {
+                            let tok = accent.get().tokens();
+                            if all_done() {
+                                s.bg_gradient_none().bg(Palette::ALLOWED)
+                            } else {
+                                s.bg(tok.primary)
+                                    .bg_linear_to_r()
+                                    .gradient_from(tok.primary)
+                                    .gradient_to(tok.aurora_glow)
+                            }
+                        })
+                        .transition_colors()
+                        .duration(DURATION_STATE_MS)
+                        .bind_transform(TransformKind::ScaleX, &progress_ratio),
+                ),
         )
         .child(
             view()
@@ -1649,7 +2401,6 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                 .child(onboarding_step_tile(
                     "onboarding-step-1",
                     move || SharedString::from(language.get().resolve().onboarding_step1_title()),
-                    move || SharedString::from(language.get().resolve().onboarding_step1_desc()),
                     move || {
                         let lang = language.get().resolve();
                         SharedString::from(if step1_done() {
@@ -1683,7 +2434,6 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                 .child(onboarding_step_tile(
                     "onboarding-step-2",
                     move || SharedString::from(language.get().resolve().onboarding_step2_title()),
-                    move || SharedString::from(language.get().resolve().onboarding_step2_desc()),
                     move || {
                         let lang = language.get().resolve();
                         SharedString::from(if step2_done() {
@@ -1717,7 +2467,7 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                                     .flex_wrap()
                                     .items_center()
                                     .gap_2()
-                                    .child(action_button_busy(
+                                    .child(adaptive_icon_action_button_busy(
                                         ICON_REFRESH,
                                         move || {
                                             let lang = language.get().resolve();
@@ -1730,7 +2480,13 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                                             })
                                         },
                                         "Load Starter Filter Pack",
-                                        true,
+                                        move || {
+                                            if step1_done() && !step2_done() {
+                                                ActionTone::Primary
+                                            } else {
+                                                ActionTone::Tonal
+                                            }
+                                        },
                                         move || refreshing.get(),
                                         accent,
                                         move || {
@@ -1746,14 +2502,13 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                                             }
                                         },
                                     ))
-                                    .child(action_button(
+                                    .child(surface_action_button(
                                         move || {
                                             SharedString::from(
                                                 language.get().resolve().btn_custom_url(),
                                             )
                                         },
                                         "Add Custom Filter URL",
-                                        false,
                                         accent,
                                         move || {
                                             uc.filter_subtab.set(FilterSubTab::Subscriptions);
@@ -1776,7 +2531,6 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                 .child(onboarding_step_tile(
                     "onboarding-step-3",
                     move || SharedString::from(language.get().resolve().onboarding_step3_title()),
-                    move || SharedString::from(language.get().resolve().onboarding_step3_desc()),
                     move || {
                         let lang = language.get().resolve();
                         SharedString::from(if step3_done() {
@@ -1799,14 +2553,20 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                             move || !step3_done(),
                             move || {
                                 let tc = test_ctrl.clone();
-                                action_button(
+                                adaptive_action_button(
                                     move || {
                                         SharedString::from(
                                             language.get().resolve().btn_test_tracker(),
                                         )
                                     },
                                     "Test Sample Tracker Domain",
-                                    true,
+                                    move || {
+                                        if step1_done() && step2_done() && !step3_done() {
+                                            ActionTone::Primary
+                                        } else {
+                                            ActionTone::Tonal
+                                        }
+                                    },
                                     accent,
                                     move || tc.run_onboarding_sample_test(),
                                 )
@@ -1814,14 +2574,13 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                         ))
                         .child(when(step3_done, move || {
                             let mc = more_tests_ctrl.clone();
-                            action_button(
+                            surface_action_button(
                                 move || {
                                     SharedString::from(
                                         language.get().resolve().btn_open_inspector(),
                                     )
                                 },
                                 "Open Rule Inspector",
-                                false,
                                 accent,
                                 move || {
                                     mc.open_rule_inspector();
@@ -1876,7 +2635,8 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
                                                 .child(
                                                     text(move || {
                                                         let lang = language.get().resolve();
-                                                        let active = enabled.get();
+                                                        let active =
+                                                            enabled.get() || compat_sharing();
                                                         last_inspection.get().map_or_else(
                                                             String::new,
                                                             |r| {
@@ -1936,7 +2696,6 @@ fn getting_started_card(ctrl: AppController) -> impl IntoElement {
 fn onboarding_step_tile(
     test_id: &'static str,
     title: impl IntoReactive<SharedString>,
-    subtitle: impl IntoReactive<SharedString>,
     status_label: impl IntoReactive<SharedString>,
     is_done: impl Fn() -> bool + Copy + 'static,
     is_active: impl Fn() -> bool + Copy + 'static,
@@ -1946,24 +2705,43 @@ fn onboarding_step_tile(
 ) -> View {
     tone_tile()
         .test_id(test_id)
+        .bg(move || {
+            if is_active() {
+                accent.get().tokens().soft
+            } else {
+                Palette::TONE
+            }
+        })
+        .border_color(move || {
+            if is_active() {
+                accent.get().tokens().soft_border
+            } else if is_done() {
+                Palette::ALLOWED_SOFT
+            } else {
+                Palette::TONE_BORDER
+            }
+        })
+        .transition_colors()
+        .duration(DURATION_STATE_MS)
         .gap_2()
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .flex_wrap()
                 .gap_2()
                 .child(
                     view()
                         .flex_1()
-                        .min_w(px(0.0))
+                        .min_w(px(140.0))
                         .flex_row()
                         .items_center()
                         .gap_2()
                         .child(
                             view()
-                                .w(px(18.0))
-                                .h(px(18.0))
+                                .w(px(20.0))
+                                .h(px(20.0))
                                 .rounded_full()
                                 .flex_shrink_0()
                                 .items_center()
@@ -1972,9 +2750,19 @@ fn onboarding_step_tile(
                                     if is_done() {
                                         Palette::ALLOWED_SOFT
                                     } else if is_active() {
-                                        accent.get().tokens().soft
+                                        Palette::CARD
                                     } else {
                                         Palette::BORDER
+                                    }
+                                })
+                                .border_1()
+                                .border_color(move || {
+                                    if is_done() {
+                                        Palette::ALLOWED_SOFT
+                                    } else if is_active() {
+                                        accent.get().tokens().soft_border
+                                    } else {
+                                        AdaptiveColor::TRANSPARENT
                                     }
                                 })
                                 .child(when(is_done, move || {
@@ -2003,37 +2791,27 @@ fn onboarding_step_tile(
                             ),
                         ),
                 )
-                .child(badge(
-                    status_label,
-                    move || {
-                        if is_done() {
-                            Palette::ALLOWED
-                        } else if is_active() {
-                            accent.get().tokens().primary
-                        } else {
-                            Palette::TEXT_MUTED
-                        }
-                    },
-                    Palette::CARD,
-                )),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap_2()
                 .child(
-                    view().flex_1().min_w(px(160.0)).child(
-                        text(subtitle)
-                            .text_size(px(Type::CAPTION))
-                            .line_height(px(Leading::CAPTION))
-                            .text_pretty()
-                            .text_color(Palette::TEXT_MUTED),
-                    ),
-                )
-                .child(actions),
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(badge(
+                            status_label,
+                            move || {
+                                if is_done() {
+                                    Palette::ALLOWED
+                                } else if is_active() {
+                                    accent.get().tokens().primary
+                                } else {
+                                    Palette::TEXT_MUTED
+                                }
+                            },
+                            Palette::CARD,
+                        ))
+                        .child(actions),
+                ),
         )
         .child(detail)
 }
@@ -2047,9 +2825,20 @@ fn mobile_background_guide_section(ctrl: AppController) -> impl IntoElement {
     let is_android = ctrl.platform.is_android;
     let dismissed = ctrl.mobile_guide_dismissed;
     let private_dns = ctrl.private_dns_host;
+    let pairing = ctrl.mobile_pairing;
+    let compat_active = move || {
+        pairing.with(|p| {
+            p.as_ref()
+                .is_some_and(|p| p.mode != CompatibilityMode::LocalVpn)
+        })
+    };
 
     when(
-        move || is_mobile && (!dismissed.get() || (is_android && private_dns.get().is_some())),
+        move || {
+            is_mobile
+                && !compat_active()
+                && (!dismissed.get() || (is_android && private_dns.get().is_some()))
+        },
         move || mobile_background_guide_card(ctrl.clone()),
     )
 }
@@ -2073,7 +2862,7 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
     let notif_ctrl = ctrl.clone();
     let battery_ctrl = ctrl.clone();
     let net_ctrl = ctrl.clone();
-    let ios_export_ctrl = ctrl.clone();
+    let active_tab = ctrl.active_tab;
     let settings_ctrl = ctrl.clone();
 
     let battery_ready = move || battery_ok.get() == Some(true) || battery_confirmed.get();
@@ -2101,9 +2890,11 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
                 .justify_between()
                 .flex_wrap()
                 .gap_2()
-                .child(card_header(ICON_BELL, move || {
-                    SharedString::from(language.get().resolve().mobile_bg_guide_title())
-                }))
+                .child(card_header_accent(
+                    ICON_BELL,
+                    move || SharedString::from(language.get().resolve().mobile_bg_guide_title()),
+                    accent,
+                ))
                 .child(
                     view()
                         .flex_row()
@@ -2207,17 +2998,21 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
             move || is_android,
             move || android_battery_settings_row(battery_ctrl.clone()),
         ))
-        // Step 2 (iOS): System-level silent encrypted DNS profile + Safari Blocker
+        // iOS on-demand reconnect is configured in the mobile background settings.
         .child(when(
             move || is_ios,
             move || {
-                let exp_ctrl = ios_export_ctrl.clone();
                 mobile_guide_step_row(
                     move || {
-                        SharedString::from(language.get().resolve().mobile_step_ios_silent_title())
+                        SharedString::from(language.get().resolve().mobile_toggle_silent_bg_title())
                     },
                     move || {
-                        SharedString::from(language.get().resolve().mobile_step_ios_silent_desc())
+                        SharedString::from(
+                            language
+                                .get()
+                                .resolve()
+                                .mobile_toggle_silent_bg_desc(is_ios),
+                        )
                     },
                     move || {
                         let lang = language.get().resolve();
@@ -2232,11 +3027,7 @@ fn mobile_background_guide_card(ctrl: AppController) -> impl IntoElement {
                     move || SharedString::from(language.get().resolve().btn_go_configure()),
                     "Open iOS Background Setup",
                     accent,
-                    move || {
-                        exp_ctrl.select_export_format(ExportFormat::IosMobileConfig);
-                        exp_ctrl.filter_subtab.set(FilterSubTab::Export);
-                        exp_ctrl.active_tab.set(AppTab::Filters);
-                    },
+                    move || active_tab.set(AppTab::Settings),
                 )
             },
         ))
@@ -2340,8 +3131,11 @@ fn mobile_guide_step_row(
 ) -> View {
     let is_done = std::rc::Rc::new(is_done);
     let is_warn = std::rc::Rc::new(is_warn);
-    let dot_done = is_done.clone();
-    let dot_warn = is_warn.clone();
+    let dot_done_bg = is_done.clone();
+    let dot_warn_bg = is_warn.clone();
+    let dot_done_check = is_done.clone();
+    let dot_done_dot = is_done.clone();
+    let dot_warn_dot = is_warn.clone();
     let badge_done = is_done;
     let badge_warn = is_warn;
 
@@ -2362,19 +3156,38 @@ fn mobile_guide_step_row(
                         .gap_2()
                         .child(
                             view()
-                                .w(px(7.0))
-                                .h(px(7.0))
+                                .w(px(20.0))
+                                .h(px(20.0))
                                 .rounded_full()
                                 .flex_shrink_0()
+                                .items_center()
+                                .justify_center()
                                 .bg(move || {
-                                    if dot_done() {
-                                        Palette::RUNNING_DOT
-                                    } else if dot_warn() {
-                                        Palette::AMBER
+                                    if dot_done_bg() {
+                                        Palette::ALLOWED_SOFT
+                                    } else if dot_warn_bg() {
+                                        Palette::AMBER_SOFT
                                     } else {
-                                        accent.get().tokens().primary
+                                        accent.get().tokens().soft
                                     }
-                                }),
+                                })
+                                .child(when(
+                                    move || dot_done_check(),
+                                    move || glyph(ICON_CHECK, 11.0, Palette::ALLOWED),
+                                ))
+                                .child(when(
+                                    move || !dot_done_dot(),
+                                    move || {
+                                        let w = dot_warn_dot.clone();
+                                        view().w(px(7.0)).h(px(7.0)).rounded_full().bg(move || {
+                                            if w() {
+                                                Palette::AMBER
+                                            } else {
+                                                accent.get().tokens().primary
+                                            }
+                                        })
+                                    },
+                                )),
                         )
                         .child(
                             view().flex_1().min_w(px(0.0)).child(
@@ -2417,7 +3230,7 @@ fn mobile_guide_step_row(
                             .text_color(Palette::TEXT_MUTED),
                     ),
                 )
-                .child(action_button(cta_label, cta_a11y, false, accent, on_press)),
+                .child(surface_action_button(cta_label, cta_a11y, accent, on_press)),
         )
 }
 
@@ -2456,7 +3269,6 @@ fn diagnostics_disclosure(ctrl: AppController) -> impl IntoElement {
         .child(disclosure_button(
             ICON_SEARCH,
             move || SharedString::from(language.get().resolve().diagnostics_toggle_title()),
-            move || SharedString::from(language.get().resolve().diagnostics_toggle_subtitle()),
             || None,
             "Toggle Rule Diagnostics",
             show,
@@ -2482,7 +3294,6 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
     let chip2 = ctrl.clone();
     let chip3 = ctrl.clone();
     let chip4 = ctrl.clone();
-    let enabled = ctrl.protection_enabled;
     let last_inspection = ctrl.last_inspection;
     let accent = ctrl.accent;
     let language = ctrl.language;
@@ -2573,6 +3384,7 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                 move || last_inspection.get().is_some(),
                 move || {
                     let action_ctrl = override_ctrl.clone();
+                    let detail_ctrl = override_ctrl.clone();
                     let (enter_op, enter_ty) = reveal_on_mount(6.0, 180.0);
                     let (upd_scale, upd_op) = pulse_on_change(move || {
                         last_inspection
@@ -2595,9 +3407,18 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                                         Palette::ALLOWED_SOFT
                                     }
                                 })
+                                .border_color(move || {
+                                    if last_inspection
+                                        .get()
+                                        .is_some_and(|r| r.outcome.is_blocked())
+                                    {
+                                        Palette::BLOCKED
+                                    } else {
+                                        Palette::ALLOWED
+                                    }
+                                })
                                 .transition_colors()
                                 .duration(DURATION_STATE_MS)
-                                .ease_bezier(0.16, 1.0, 0.3, 1.0)
                                 .bind_scale(&upd_scale)
                                 .bind_opacity(&upd_op)
                                 .child(
@@ -2662,6 +3483,7 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                                                                 })
                                                         })
                                                         .truncate()
+                                                        .font_family(FONT_MONO)
                                                         .text_size(px(Type::SUBHEAD))
                                                         .line_height(px(Leading::SUBHEAD))
                                                         .font_weight(FontWeight::BOLD)
@@ -2706,7 +3528,7 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                                                     },
                                                     move || {
                                                         let act = action_ctrl.clone();
-                                                        action_button(
+                                                        semantic_pill_button(
                                                             move || {
                                                                 let lang = language.get().resolve();
                                                                 let blocked = last_inspection
@@ -2721,7 +3543,18 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                                                                 })
                                                             },
                                                             "Override Inspected Domain Rule",
-                                                            false,
+                                                            move || {
+                                                                if last_inspection
+                                                                    .get()
+                                                                    .is_some_and(|r| {
+                                                                        r.outcome.is_blocked()
+                                                                    })
+                                                                {
+                                                                    SemanticTone::Allow
+                                                                } else {
+                                                                    SemanticTone::Block
+                                                                }
+                                                            },
                                                             accent,
                                                             move || {
                                                                 if let Some(insp) =
@@ -2746,7 +3579,7 @@ fn domain_inspector_card(ctrl: AppController) -> impl IntoElement {
                                 .child(
                                     text(move || {
                                         let lang = language.get().resolve();
-                                        let active = enabled.get();
+                                        let active = detail_ctrl.is_rule_filtering_active();
                                         last_inspection.get().map_or_else(String::new, |r| {
                                             lang.fmt_inspection_detail(
                                                 active,

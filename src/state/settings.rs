@@ -58,7 +58,6 @@ impl AppController {
             preset.name.to_owned(),
             Arc::new(NetworkUpstream::new(preset.to_protocol())),
         );
-        self.mark_export_dirty();
         self.refresh_telemetry();
         self.persist();
         self.push_desktop_service_config();
@@ -81,7 +80,6 @@ impl AppController {
         self.sdns_input_error.set(None);
         self.resolver
             .replace_upstream(label.clone(), Arc::new(NetworkUpstream::new(proto)));
-        self.mark_export_dirty();
         self.refresh_telemetry();
         self.persist();
         self.push_desktop_service_config();
@@ -481,7 +479,7 @@ impl AppController {
     fn stop_mobile_tunnel_and_clear_data(&self) {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         if let Ok(cache) = filters::share_cache_dir() {
-            filters::clean_shared_exports(&cache, true);
+            filters::clean_share_attachments(&cache, true);
         }
         if crate::mobile_platform::is_embedded_android_vpn_supported() {
             let _ = crate::mobile_platform::android_stop_vpn();
@@ -529,6 +527,24 @@ impl AppController {
     pub fn add_bypassed_app_from_input(&self) {
         let pkg = self.new_bypass_app.get_untracked();
         self.add_bypassed_app_name(&pkg);
+    }
+
+    /// Adds the launcher app the user selects in Android's system picker.
+    pub fn choose_bypassed_app(&self) {
+        let ctrl = self.clone();
+        drop(self.spawn_root(async move {
+            let title = ctrl.lang_untracked().choose_installed_app();
+            match crate::mobile_platform::pick_bypass_app(title).await {
+                Ok(Some(package)) => ctrl.add_bypassed_app_name(&package),
+                Ok(None) => {}
+                Err(err) => {
+                    tracing::warn!(%err, "Could not pick an Android app");
+                    ctrl.bypass_input_error.set(Some(
+                        ctrl.lang_untracked().app_picker_unavailable().to_owned(),
+                    ));
+                }
+            }
+        }));
     }
 
     /// Removes an Android package name from the VPN bypass list and offers Undo.
@@ -625,7 +641,6 @@ impl AppController {
         self.bypass_input_error.set(None);
         self.vpn_error.set(None);
         self.subscriptions_error.set(None);
-        self.export_error.set(None);
         self.launch_login_error.set(None);
         self.proxy_error.set(None);
         self.system_proxy_error.set(None);
@@ -636,6 +651,7 @@ impl AppController {
         self.onboarding_dismissed.set(defaults.onboarding_dismissed);
         self.show_privacy_consent_modal.set(false);
         self.show_open_source_notices_modal.set(false);
+        self.show_add_list_modal.set(false);
         self.pending_consent_action.set(None);
         self.pending_deep_link.set(None);
         self.block_mode.set(defaults.block_mode);

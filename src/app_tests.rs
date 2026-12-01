@@ -16,7 +16,7 @@ use crate::{
     i18n::{AppLanguage, Lang, resolve_locale_tag},
     state::{
         CustomRuleMode, MAX_SUBSCRIPTION_PAYLOAD_BYTES, OPEN_SOURCE_NOTICES_TEXT, PendingDeepLink,
-        ThemeAccent, build_local_import_metadata, default_upstream_id_for_lang,
+        SubscriptionRow, ThemeAccent, build_local_import_metadata, default_upstream_id_for_lang,
         derive_subscription_name_from_url, display_url_without_query,
         domain_matches_important_rule, format_user_rule_input, has_packaged_updater,
         parse_persisted_state, percent_decode_simple, validate_custom_subscription_url,
@@ -230,6 +230,130 @@ fn validates_https_only_custom_subscriptions_and_basename_only_local_imports() {
         ),
         "https://filters.example.test/feeds/adblock.list"
     );
+}
+
+/// The BYOL add form lives behind a modal: opening clears stale errors, rejected input keeps
+/// the dialog open with an inline error (nothing committed), and cancelling preserves the
+/// half-typed URL so the user can try again.
+#[test]
+fn add_list_modal_gates_the_url_form_and_keeps_it_open_on_invalid_input() {
+    use crate::state::AppController;
+    use nsh_core::{
+        Core,
+        element::{Environment, Root},
+        geometry::size,
+    };
+
+    thread_local! {
+        static RAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[nsh_core::prelude::component]
+    fn AddListModalProbe() -> impl nsh_core::prelude::IntoElement {
+        let ctrl = AppController::init();
+
+        // Closed by default: the list view is scannable until the user asks to add a list.
+        assert!(!ctrl.show_add_list_modal.get_untracked());
+
+        // Opening clears any stale validation error from a previous attempt.
+        ctrl.sub_input_error.set(Some("stale".to_owned()));
+        ctrl.open_add_list_modal();
+        assert!(ctrl.show_add_list_modal.get_untracked());
+        assert!(ctrl.sub_input_error.get_untracked().is_none());
+
+        // Rejected input (plaintext http://) keeps the dialog open, raises the inline error,
+        // and commits no subscription row.
+        ctrl.new_sub_url
+            .set("http://insecure.example.test/list.txt".to_owned());
+        assert!(!ctrl.add_custom_subscription());
+        assert!(ctrl.show_add_list_modal.get_untracked());
+        assert!(ctrl.sub_input_error.get_untracked().is_some());
+        assert!(ctrl.subscriptions.get_untracked().is_empty());
+
+        // A valid-looking URL that still fails validation never closes the dialog either.
+        ctrl.new_sub_url.set(String::new());
+        assert!(!ctrl.add_custom_subscription());
+        assert!(ctrl.show_add_list_modal.get_untracked());
+        assert!(ctrl.subscriptions.get_untracked().is_empty());
+
+        // Cancel closes the dialog, clears the error, and keeps the typed URL for a retry.
+        ctrl.new_sub_url
+            .set("https://filters.example.test/privacy.txt".to_owned());
+        ctrl.cancel_add_list_modal();
+        assert!(!ctrl.show_add_list_modal.get_untracked());
+        assert!(ctrl.sub_input_error.get_untracked().is_none());
+        assert_eq!(
+            ctrl.new_sub_url.get_untracked(),
+            "https://filters.example.test/privacy.txt"
+        );
+
+        RAN.set(true);
+        nsh_core::prelude::view()
+    }
+
+    let mut core = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(1040.0), Points(720.0)),
+    );
+    core.set_environment(Environment {
+        os: nsh_core::platform::Os::MacOs,
+        window: size(Points(1040.0), Points(720.0)),
+        ..Default::default()
+    });
+    core.mount_root(&Root::of::<AddListModalProbe>());
+    let _ = core.commit();
+    assert!(RAN.with(std::cell::Cell::get));
+}
+
+/// Regression for the 3/3-vs-2/3 report: the hero card counts switched-on sources while the
+/// protection overview counts sources that actually contribute rules, so one unsynced or
+/// empty source legitimately makes the two figures differ. The labels must not share wording,
+/// otherwise the pair reads as a contradiction.
+#[test]
+fn hero_switch_count_and_overview_active_badge_report_distinct_figures() {
+    let source = |id: &str, enabled: bool, rule_count: usize| SubscriptionRow {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        description: format!("https://filters.example.test/{id}.txt"),
+        url: format!("https://filters.example.test/{id}.txt"),
+        category_label: "URL".to_owned(),
+        enabled,
+        is_custom: true,
+        rule_count,
+        synced_live: rule_count > 0,
+        synced_via: None,
+    };
+
+    // Three sources switched on, one of them contributing no rules yet.
+    let rows = vec![
+        source("hagezi-light", true, 96_431),
+        source("hagezi-tif-mini", true, 54_207),
+        source("anti-ad-cn", true, 0),
+    ];
+    assert_eq!(SubscriptionRow::count_switched_on(&rows), 3); // hero card shows 3/3
+    assert_eq!(SubscriptionRow::count_contributing(&rows), 2); // overview shows 2/3 active
+    assert!(rows[2].is_switched_on());
+    assert!(!rows[2].contributes_rules());
+
+    // A switched-off source never counts as active, even when it owns parsed rules.
+    let mut parked = source("parked-list", false, 1_204);
+    assert!(!parked.is_switched_on());
+    assert!(!parked.contributes_rules());
+    parked.enabled = true;
+    assert_eq!(SubscriptionRow::count_contributing(&[parked]), 1);
+
+    // Switch-state wording (enabled / 启用 / 有効 / 활성) vs. rules-in-effect wording
+    // (active / 生效 / 反映 / 적용) — never the same word for both figures.
+    assert_eq!(Lang::En.hero_stat_lists(), "Enabled lists");
+    assert_eq!(Lang::En.fmt_pillar_sources_badge(2, 3), "2/3 active");
+    assert_eq!(Lang::ZhHans.hero_stat_lists(), "启用列表");
+    assert_eq!(Lang::ZhHans.fmt_pillar_sources_badge(2, 3), "2/3 生效");
+    assert_eq!(Lang::ZhHant.hero_stat_lists(), "啟用清單");
+    assert_eq!(Lang::ZhHant.fmt_pillar_sources_badge(2, 3), "2/3 生效");
+    assert_eq!(Lang::Ja.hero_stat_lists(), "有効リスト");
+    assert_eq!(Lang::Ja.fmt_pillar_sources_badge(2, 3), "2/3 反映");
+    assert_eq!(Lang::Ko.hero_stat_lists(), "활성 목록");
+    assert_eq!(Lang::Ko.fmt_pillar_sources_badge(2, 3), "2/3 적용");
 }
 
 #[test]
@@ -483,11 +607,9 @@ fn quiet_background_mode_releases_ui_buffers_and_restores_on_foreground() {
         ctrl.accept_privacy_consent_and_enable();
         ctrl.active_tab.set(AppTab::Activity);
         ctrl.inspect_domain_text("tracker-test.example.invalid");
-        ctrl.ensure_export_ready();
 
         assert!(!ctrl.logs.get_untracked().is_empty());
         assert!(!ctrl.top_blocked.get_untracked().is_empty());
-        assert!(!ctrl.export_content.get_untracked().is_empty());
 
         // Enter quiet background mode: UI snapshots are released while the core keeps recording.
         ctrl.enter_window_closed_background();
@@ -495,7 +617,6 @@ fn quiet_background_mode_releases_ui_buffers_and_restores_on_foreground() {
         assert!(!ctrl.ui_visible.get_untracked());
         assert!(ctrl.logs.get_untracked().is_empty());
         assert!(ctrl.top_blocked.get_untracked().is_empty());
-        assert!(ctrl.export_content.get_untracked().is_empty());
 
         ctrl.inspect_domain_text("threat-test.example.invalid");
         ctrl.refresh_background_tick();
@@ -543,16 +664,13 @@ fn enforces_consent_gating_logging_toggle_deep_link_confirmation_and_full_clear_
     fn ComplianceProbe() -> impl nsh_core::prelude::IntoElement {
         let ctrl = AppController::init();
 
-        // 0. Pure BYOL default: 0 bundled subscriptions, 0 rules, Auto GitHub mirror,
-        //    and empty Safari Content Blocker export (`[]`) works cleanly.
+        // 0. Pure BYOL default: 0 bundled subscriptions, 0 rules, and Auto GitHub mirror.
         assert!(ctrl.subscriptions.get_untracked().is_empty());
         assert_eq!(ctrl.engine_stats.get_untracked().total_dns_rules(), 0);
         assert_eq!(
             ctrl.github_mirror_mode.get_untracked(),
             GithubMirrorMode::Auto
         );
-        ctrl.ensure_export_ready();
-        assert_eq!(ctrl.export_content.get_untracked().trim(), "[]");
 
         // 1. Guideline 5.4: starts paused with consent unaccepted and status notification off.
         assert!(!ctrl.privacy_consent_accepted.get_untracked());
@@ -1004,7 +1122,6 @@ fn mobile_motion_primitives_respect_tab_direction_accordion_layout_and_reduce_mo
     assert_eq!(AppTab::Settings.index(), 3);
     assert_eq!(FilterSubTab::Subscriptions.index(), 0);
     assert_eq!(FilterSubTab::CustomRules.index(), 1);
-    assert_eq!(FilterSubTab::Export.index(), 2);
 
     #[component]
     fn MotionProbe() -> impl IntoElement {
@@ -1595,7 +1712,7 @@ fn adaptive_screens_commit_cleanly_across_phone_landscape_tablet_and_narrow_desk
             activity::activity_screen,
             feedback::{modal_overlay, toast_overlay},
             filters::filters_screen,
-            nav::{bottom_nav, desktop_sidebar, top_header},
+            nav::{bottom_nav, desktop_sidebar},
             protection::protection_screen,
             settings::settings_screen,
             theme::{
@@ -1622,7 +1739,6 @@ fn adaptive_screens_commit_cleanly_across_phone_landscape_tablet_and_narrow_desk
         let ctrl = AppController::init();
         ctrl.show_advanced_settings.set(true);
         ctrl.show_diagnostics.set(true);
-        ctrl.show_export_preview.set(true);
         ctrl.show_open_source_notices_modal.set(true);
         ctrl.show_status_toast("Adaptive layout check");
 
@@ -1653,7 +1769,6 @@ fn adaptive_screens_commit_cleanly_across_phone_landscape_tablet_and_narrow_desk
                 let c = ctrl.clone();
                 move || desktop_sidebar(c.clone())
             }))
-            .child(top_header(ctrl.clone()))
             .child(protection_screen(p_ctrl))
             .child(filters_screen(f_ctrl))
             .child(activity_screen(a_ctrl))
@@ -1895,4 +2010,483 @@ fn open_rule_inspector_expands_switches_tab_and_emits_scroll_command() {
     assert!(CROSS_TAB_OK.with(|ok| ok.get()));
     assert_eq!(OPEN_SEQ.with(|s| s.get()), 3);
     let _ = core.commit();
+}
+
+#[test]
+fn aurora_halo_flux_motion_and_morph_respect_lifecycle_and_reduce_motion() {
+    use crate::{
+        state::{AppController, ThemeAccent},
+        ui::{
+            motion::{HeroFieldMotion, HeroShieldMotion, SCALLOP_LOCK_DEGREES},
+            protection::protection_screen,
+        },
+    };
+    use nsh_core::{
+        Core, Points,
+        element::{Environment, Root},
+        geometry::size,
+        platform::{Lifecycle, Os},
+        prelude::*,
+    };
+
+    for variant in [
+        ThemeAccent::Adaptive,
+        ThemeAccent::Blue,
+        ThemeAccent::Amber,
+        ThemeAccent::Emerald,
+        ThemeAccent::Violet,
+    ] {
+        let tok = variant.tokens();
+        assert_ne!(tok.aurora_glow.light, tok.primary.light);
+        assert_ne!(tok.aurora_aux.dark, tok.primary.dark);
+    }
+
+    assert_eq!(SCALLOP_LOCK_DEGREES, 36.0);
+
+    #[component]
+    fn AuroraProbe() -> impl IntoElement {
+        let enabled = signal(false);
+        let blocked = signal(0u64);
+        let shield = HeroShieldMotion::new(enabled);
+        let field = HeroFieldMotion::new(enabled, move || blocked.get());
+
+        // Hover -> Press -> Arming -> Intercept pulse -> Rapid Disarm -> Hover leave
+        shield.hover_enter();
+        shield.press_down();
+        enabled.set(true);
+        blocked.set(4);
+        enabled.set(false);
+        shield.press_down();
+        shield.press_up();
+        shield.hover_leave();
+
+        let ctrl = AppController::init();
+        ctrl.accent.set(ThemeAccent::Violet);
+        ctrl.protection_enabled.set(true);
+
+        view()
+            .bind_scale(&shield.scallop_scale)
+            .bind_rotate(&shield.scallop_rotate)
+            .bind_opacity(&shield.glyph_opacity)
+            .child(
+                view()
+                    .bind_scale(&shield.glyph_scale)
+                    .bind_rotate(&shield.glyph_rotate)
+                    .bind_opacity(&shield.rim_opacity),
+            )
+            .child(
+                view()
+                    .bind_scale(&field.intercept_scale)
+                    .bind_rotate(&shield.inner_bezel_rotate)
+                    .bind_opacity(&field.ambient_glow),
+            )
+            .child(protection_screen(ctrl))
+    }
+
+    for (lifecycle, reduced, expect_ops) in [
+        (Lifecycle::Active, false, true),
+        (Lifecycle::Active, true, true),
+        (Lifecycle::Background, false, true),
+    ] {
+        let mut core = Core::new(
+            TestTextEngine::Intrinsic,
+            size(Points(1040.0), Points(720.0)),
+        );
+        core.set_environment(Environment {
+            os: Os::MacOs,
+            window: size(Points(1040.0), Points(720.0)),
+            reduce_motion: reduced,
+            lifecycle,
+            ..Default::default()
+        });
+        core.mount_root(&Root::of::<AuroraProbe>());
+        let batch = core.commit().expect("aurora halo probe commit");
+        assert_eq!(
+            !batch.items.is_empty(),
+            expect_ops,
+            "unexpected empty batch for lifecycle={lifecycle:?}, reduced={reduced}"
+        );
+    }
+}
+
+#[test]
+fn accent_surface_tokens_and_motion_halo_modal_respect_reduce_motion() {
+    use crate::{
+        state::ThemeAccent,
+        ui::motion::{live_dot_halo, reveal_modal_on_mount},
+    };
+    use nsh_core::{
+        Core, Points,
+        element::{Environment, Root},
+        geometry::size,
+        platform::{Lifecycle, Os},
+        prelude::*,
+    };
+
+    for variant in [
+        ThemeAccent::Adaptive,
+        ThemeAccent::Blue,
+        ThemeAccent::Amber,
+        ThemeAccent::Emerald,
+        ThemeAccent::Violet,
+    ] {
+        let tok = variant.tokens();
+        assert_ne!(tok.primary_deep.light, tok.primary.light);
+        assert_ne!(tok.primary_deep.dark, tok.primary.dark);
+        assert_ne!(tok.soft_border.light, tok.soft.light);
+        assert_ne!(tok.soft_border.dark, tok.soft.dark);
+    }
+
+    #[component]
+    fn HaloModalProbe() -> impl IntoElement {
+        let active = signal(false);
+        let (halo_scale, halo_opacity) = live_dot_halo(active);
+        let (modal_opacity, modal_ty, modal_scale) = reveal_modal_on_mount();
+
+        active.set(true);
+        active.set(false);
+        active.set(true);
+
+        view()
+            .bind_scale(&halo_scale)
+            .bind_opacity(&halo_opacity)
+            .child(
+                view()
+                    .bind_opacity(&modal_opacity)
+                    .bind_translate_y(&modal_ty)
+                    .bind_scale(&modal_scale),
+            )
+    }
+
+    for (lifecycle, reduced) in [
+        (Lifecycle::Active, false),
+        (Lifecycle::Active, true),
+        (Lifecycle::Background, false),
+    ] {
+        let mut core = Core::new(
+            TestTextEngine::Intrinsic,
+            size(Points(1040.0), Points(720.0)),
+        );
+        core.set_environment(Environment {
+            os: Os::MacOs,
+            window: size(Points(1040.0), Points(720.0)),
+            reduce_motion: reduced,
+            lifecycle,
+            ..Default::default()
+        });
+        core.mount_root(&Root::of::<HaloModalProbe>());
+        let batch = core.commit().expect("halo & modal motion probe commit");
+        assert!(
+            !batch.items.is_empty(),
+            "expected committed render batch for lifecycle={lifecycle:?}, reduced={reduced}"
+        );
+    }
+}
+
+#[test]
+fn bento_independent_columns_and_recent_queries_cap_at_three() {
+    use crate::{
+        state::{AppController, QueryLogEntry, QueryOutcome},
+        ui::protection::protection_screen,
+    };
+    use adshield_filter::DnsRecordType;
+    use nsh_core::{
+        Bounds, Core, MountItem, NodeId, Points,
+        element::{Environment, Root},
+        geometry::size,
+        platform::Os,
+        prelude::*,
+    };
+    use std::collections::HashMap;
+
+    fn collect_test_bounds(items: &[MountItem]) -> (HashMap<String, Bounds<Points>>, Vec<String>) {
+        let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
+        let mut frames: HashMap<NodeId, Bounds<Points>> = HashMap::new();
+        let mut test_ids: HashMap<String, NodeId> = HashMap::new();
+        let mut texts = Vec::new();
+
+        for item in items {
+            match item {
+                MountItem::Insert { parent, child, .. } => {
+                    parents.insert(*child, *parent);
+                }
+                MountItem::Frame { id, frame } => {
+                    frames.insert(*id, *frame);
+                }
+                MountItem::ViewProps { id, props } => {
+                    if let Some(tid) = &props.test_id {
+                        test_ids.insert(tid.to_string(), *id);
+                    }
+                }
+                MountItem::Text { text, .. } => {
+                    texts.push(text.text.clone());
+                }
+                _ => {}
+            }
+        }
+
+        let abs_bounds = |mut id: NodeId| -> Bounds<Points> {
+            let local = frames.get(&id).copied().unwrap_or_default();
+            let mut x = local.origin.x.0;
+            let mut y = local.origin.y.0;
+            while let Some(&parent) = parents.get(&id) {
+                if let Some(pf) = frames.get(&parent) {
+                    x += pf.origin.x.0;
+                    y += pf.origin.y.0;
+                }
+                id = parent;
+            }
+            Bounds::from_corners(
+                nsh_core::geometry::point(px(x), px(y)),
+                nsh_core::geometry::point(px(x + local.size.width.0), px(y + local.size.height.0)),
+            )
+        };
+
+        let resolved = test_ids
+            .into_iter()
+            .map(|(k, id)| (k, abs_bounds(id)))
+            .collect();
+        (resolved, texts)
+    }
+
+    std::thread_local! {
+        static SEED_LOGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[component]
+    fn BentoColumnsProbe() -> impl IntoElement {
+        let ctrl = AppController::init();
+        ctrl.onboarding_dismissed.set(true);
+        if SEED_LOGS.with(|s| s.get()) {
+            let sample = (1..=5)
+                .map(|i| QueryLogEntry {
+                    id: i,
+                    timestamp_ms: 1_700_000_000_000 + i,
+                    domain: format!("q{i}.example.test"),
+                    record_type: DnsRecordType::A,
+                    outcome: if i % 2 == 1 {
+                        QueryOutcome::Blocked
+                    } else {
+                        QueryOutcome::Allowed
+                    },
+                    matched_rule: None,
+                    list_id: None,
+                    cname_target: None,
+                    latency_us: 25 + i,
+                    cached: false,
+                    upstream_label: "Local Engine".to_owned(),
+                })
+                .collect();
+            ctrl.logs.set(sample);
+        }
+        protection_screen(ctrl)
+    }
+
+    // 1. Empty state: independent left/right Bento columns (46% / 54%) and unstretched empty tile.
+    SEED_LOGS.with(|s| s.set(false));
+    let mut core_empty = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(1040.0), Points(720.0)),
+    );
+    core_empty.set_environment(Environment {
+        os: Os::MacOs,
+        window: size(Points(1040.0), Points(720.0)),
+        ..Default::default()
+    });
+    core_empty.mount_root(&Root::of::<BentoColumnsProbe>());
+    let empty_batch = core_empty.commit().expect("empty bento commit");
+    let (empty_bounds, _) = collect_test_bounds(&empty_batch.items);
+
+    let hero = empty_bounds
+        .get("hero-status-card")
+        .expect("hero-status-card bounds");
+    let overview = empty_bounds
+        .get("protection-overview-card")
+        .expect("protection-overview-card bounds");
+    let queries = empty_bounds
+        .get("recent-queries-preview-card")
+        .expect("recent-queries-preview-card bounds");
+
+    assert!(
+        (hero.origin.x.0 - overview.origin.x.0).abs() <= 1.0,
+        "hero and overview should share left column x: hero={hero:?}, overview={overview:?}"
+    );
+    assert!(
+        overview.origin.y.0 > hero.origin.y.0 + hero.size.height.0,
+        "overview should sit below hero in left column"
+    );
+    assert!(
+        (hero.size.width.0 - overview.size.width.0).abs() <= 1.0,
+        "hero and overview should share left column width"
+    );
+    assert!(
+        queries.origin.x.0 > overview.origin.x.0 + overview.size.width.0,
+        "recent queries should sit in right column: overview={overview:?}, queries={queries:?}"
+    );
+    assert!(
+        queries.size.width.0 > overview.size.width.0,
+        "right Bento column (54%) should be wider than left column (46%)"
+    );
+    assert!(
+        queries.size.height.0 < overview.size.height.0,
+        "empty recent queries card should stay compact instead of stretching to overview height"
+    );
+
+    // 2. Populated state: only the newest 3 queries appear in the preview card.
+    SEED_LOGS.with(|s| s.set(true));
+    let mut core_logs = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(1040.0), Points(720.0)),
+    );
+    core_logs.set_environment(Environment {
+        os: Os::MacOs,
+        window: size(Points(1040.0), Points(720.0)),
+        ..Default::default()
+    });
+    core_logs.mount_root(&Root::of::<BentoColumnsProbe>());
+    let logs_batch = core_logs.commit().expect("populated bento commit");
+    let (_, texts) = collect_test_bounds(&logs_batch.items);
+
+    for expected in ["q1.example.test", "q2.example.test", "q3.example.test"] {
+        assert!(
+            texts.iter().any(|t| t == expected),
+            "expected {expected} in protection preview"
+        );
+    }
+    for omitted in ["q4.example.test", "q5.example.test"] {
+        assert!(
+            !texts.iter().any(|t| t == omitted),
+            "did not expect {omitted} beyond 3-row preview cap"
+        );
+    }
+}
+
+#[test]
+fn compatibility_preview_and_localized_copy_cover_all_locales() {
+    use crate::state::{AppController, CompatibilityMode};
+    use nsh_core::{
+        Core,
+        element::{Environment, Root},
+        geometry::size,
+        platform::Os,
+        prelude::*,
+    };
+
+    for lang in [Lang::En, Lang::ZhHans, Lang::ZhHant, Lang::Ja, Lang::Ko] {
+        assert!(!lang.compat_mode_local_short().is_empty());
+        assert!(!lang.compat_pause_local_first().is_empty());
+        assert!(!lang.compat_feed_label().is_empty());
+        assert!(!lang.compat_zero_rules_title().is_empty());
+        assert!(!lang.compat_zero_rules_desc().is_empty());
+        assert!(!lang.compat_setup_heading().is_empty());
+        assert!(!lang.compat_setup_toggle(true).is_empty());
+        assert!(!lang.compat_setup_toggle(false).is_empty());
+        assert!(!lang.compat_step1(true).is_empty());
+        assert!(!lang.compat_step1(false).is_empty());
+        assert!(!lang.compat_step2().is_empty());
+        assert!(!lang.compat_step3().is_empty());
+        assert!(!lang.compat_preview_toggle(true).is_empty());
+        assert!(!lang.compat_preview_toggle(false).is_empty());
+        assert!(!lang.compat_preview_script_tab(true).is_empty());
+        assert!(!lang.compat_preview_script_tab(false).is_empty());
+        assert!(!lang.compat_preview_yaml_tab().is_empty());
+        assert!(!lang.compat_overview_note().is_empty());
+        assert!(!lang.compat_dns_via_vpn_badge().is_empty());
+        assert!(!lang.compat_activity_hint().is_empty());
+        assert!(!lang.compat_settings_title().is_empty());
+        assert!(!lang.compat_settings_desc().is_empty());
+        assert!(!lang.compat_open_setup_cta().is_empty());
+        assert!(!lang.compat_setup(false).is_empty());
+        assert!(!lang.compat_local().is_empty());
+    }
+
+    #[component]
+    fn CompatPreviewProbe() -> impl IntoElement {
+        let ctrl = AppController::init();
+        assert_eq!(ctrl.compatibility_port(), None);
+        assert_eq!(ctrl.compatibility_preview_script(), None);
+        assert_eq!(ctrl.compatibility_preview_yaml(), None);
+
+        ctrl.privacy_consent_accepted.set(true);
+        ctrl.set_compatibility_mode(CompatibilityMode::Sharing);
+
+        let port = ctrl
+            .compatibility_port()
+            .expect("compat port after sharing");
+        assert!(port >= 1024);
+        let script = ctrl
+            .compatibility_preview_script()
+            .expect("compat script preview");
+        assert!(script.contains("function main(config)"));
+        assert!(script.contains(&format!("http://127.0.0.1:{port}/")));
+
+        let yaml = ctrl
+            .compatibility_preview_yaml()
+            .expect("compat yaml preview");
+        assert!(yaml.contains(&format!("http://127.0.0.1:{port}/")));
+        assert!(yaml.contains("adshield-user-important-allow,PASS"));
+
+        assert!(!ctrl.protection_enabled.get_untracked());
+        ctrl.custom_rule_input.set("||tracker.example^".to_owned());
+        ctrl.add_custom_rule_from_input();
+        ctrl.inspect_domain_text("tracker.example");
+        let blocked = ctrl
+            .last_inspection
+            .get_untracked()
+            .expect("compat blocked inspection");
+        assert!(blocked.outcome.is_blocked());
+        assert!(blocked.matched_rule.is_some());
+
+        ctrl.quick_allow_domain("tracker.example");
+        assert!(
+            !ctrl
+                .last_inspection
+                .get_untracked()
+                .expect("after allow override")
+                .outcome
+                .is_blocked()
+        );
+
+        ctrl.quick_block_domain("tracker.example");
+        assert!(
+            ctrl.last_inspection
+                .get_untracked()
+                .expect("after block override")
+                .outcome
+                .is_blocked()
+        );
+
+        ctrl.set_compatibility_mode(CompatibilityMode::Paused);
+        assert!(
+            !ctrl
+                .last_inspection
+                .get_untracked()
+                .expect("after compat pause refresh")
+                .outcome
+                .is_blocked()
+        );
+        ctrl.inspect_domain_text("tracker.example");
+        assert!(
+            !ctrl
+                .last_inspection
+                .get_untracked()
+                .expect("inspect during compat pause")
+                .outcome
+                .is_blocked()
+        );
+
+        view()
+    }
+
+    let mut core = Core::new(
+        TestTextEngine::Intrinsic,
+        size(Points(412.0), Points(850.0)),
+    );
+    core.set_environment(Environment {
+        os: Os::Android,
+        window: size(Points(412.0), Points(850.0)),
+        ..Default::default()
+    });
+    core.mount_root(&Root::of::<CompatPreviewProbe>());
+    let _ = core.commit().expect("compat preview probe commit");
 }

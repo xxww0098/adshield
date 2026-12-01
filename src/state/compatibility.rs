@@ -55,6 +55,11 @@ impl AppController {
             if self.protection_enabled.get_untracked()
                 || self.ios_requested.get_untracked().is_some()
             {
+                if self.protection_enabled.get_untracked()
+                    && self.ios_requested.get_untracked().is_none()
+                {
+                    self.show_status_toast(self.lang_untracked().compat_pause_local_first());
+                }
                 return;
             }
             if !self.privacy_consent_accepted.get_untracked() {
@@ -87,6 +92,11 @@ impl AppController {
             self.vpn_error.set(None);
             self.compatibility_error.set(None);
             self.publish_compatibility_rules();
+            if let Some(prev) = self.last_inspection.get_untracked()
+                && let Some(norm) = normalize_domain(&prev.domain)
+            {
+                self.sync_last_inspection_after_rule_change(&norm);
+            }
             #[cfg(any(target_os = "ios", target_os = "android"))]
             self.refresh_compatibility_subscriptions();
         }
@@ -266,6 +276,18 @@ impl AppController {
         self.compatibility_limited.set(0);
     }
 
+    pub(crate) fn compatibility_port(&self) -> Option<u16> {
+        self.mobile_pairing.with(|p| p.as_ref().map(|p| p.port))
+    }
+
+    pub(crate) fn compatibility_preview_script(&self) -> Option<String> {
+        self.compatibility_preview(adshield_filter::mihomo::profile_script)
+    }
+
+    pub(crate) fn compatibility_preview_yaml(&self) -> Option<String> {
+        self.compatibility_preview(adshield_filter::mihomo::configuration)
+    }
+
     pub(crate) fn provide_compatibility_script(&self) {
         if let Some(content) = self.compatibility_config(adshield_filter::mihomo::profile_script) {
             if self.platform.is_ios {
@@ -287,6 +309,27 @@ impl AppController {
         }
     }
 
+    pub(crate) fn is_rule_filtering_active(&self) -> bool {
+        self.protection_enabled.get()
+            || self.mobile_pairing.with(|p| {
+                p.as_ref()
+                    .is_some_and(|p| p.mode == CompatibilityMode::Sharing)
+            })
+    }
+
+    pub(crate) fn is_rule_filtering_active_untracked(&self) -> bool {
+        self.protection_enabled.get_untracked()
+            || self.mobile_pairing.with_untracked(|p| {
+                p.as_ref()
+                    .is_some_and(|p| p.mode == CompatibilityMode::Sharing)
+            })
+    }
+
+    fn compatibility_preview(&self, format: fn(&str) -> String) -> Option<String> {
+        let pairing = self.mobile_pairing.get()?;
+        Some(format(&compatibility_base_url(&pairing)))
+    }
+
     fn compatibility_config(&self, format: fn(&str) -> String) -> Option<String> {
         let pairing = self.mobile_pairing.get_untracked()?;
         #[cfg(not(target_arch = "wasm32"))]
@@ -294,8 +337,7 @@ impl AppController {
             self.restore_compatibility();
             self.rule_feed.borrow().as_ref()?;
         }
-        let base = format!("http://127.0.0.1:{}/{}", pairing.port, pairing.key);
-        Some(format(&base))
+        Some(format(&compatibility_base_url(&pairing)))
     }
 
     fn copy_compatibility_config(&self, content: String) {
@@ -312,4 +354,8 @@ impl AppController {
             }
         }));
     }
+}
+
+fn compatibility_base_url(pairing: &MobilePairing) -> String {
+    format!("http://127.0.0.1:{}/{}", pairing.port, pairing.key)
 }

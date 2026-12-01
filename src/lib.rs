@@ -39,7 +39,7 @@ use crate::{
         feedback::{modal_overlay, toast_overlay},
         filters::filters_screen,
         motion::adaptive_nav_motion,
-        nav::{bottom_nav, desktop_sidebar, top_header},
+        nav::{bottom_nav, desktop_sidebar},
         protection::protection_screen,
         settings::settings_screen,
         theme::{Palette, is_wide_layout},
@@ -175,7 +175,6 @@ pub fn App() -> impl IntoElement {
         let show_adv = content_ctrl.show_advanced_settings;
         let back_ctrl = content_ctrl.clone();
         let sidebar_ctrl = content_ctrl.clone();
-        let header_ctrl = content_ctrl.clone();
         let overlay_ctrl = content_ctrl.clone();
         let modal_ctrl = content_ctrl.clone();
         let dock_ctrl = content_ctrl.clone();
@@ -245,7 +244,6 @@ pub fn App() -> impl IntoElement {
                             s
                         }
                     })
-                    .child(top_header(header_ctrl.clone()))
                     .child(
                         view()
                             .flex_1()

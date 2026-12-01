@@ -17,7 +17,14 @@ use crate::state::{APP_VERSION, GITHUB_REPO};
     target_os = "linux",
     target_os = "android"
 ))]
-use crate::ui::theme::{action_button, badge};
+use crate::ui::icons::ICON_REFRESH;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "android"
+))]
+use crate::ui::theme::{Leading, action_button, badge, tonal_action_button};
 use crate::{
     i18n::AppLanguage,
     state::{AppAppearance, AppController, ThemeAccent},
@@ -25,8 +32,8 @@ use crate::{
         icons::{ICON_CHECK, ICON_DEVICE, ICON_GLOBE, ICON_MOON, ICON_PALETTE, ICON_SUN, glyph},
         motion::{DURATION_FEEDBACK_MS, reveal_on_mount},
         theme::{
-            Leading, PROSE_MAX_WIDTH, Palette, SegmentPos, Type, card, card_header,
-            connected_segment, divider, pill_choice_button,
+            Palette, SegmentPos, Type, card, card_header, card_header_accent, connected_segment,
+            divider, pill_choice_button,
         },
     },
 };
@@ -52,10 +59,11 @@ pub(super) fn appearance_and_language_card(ctrl: AppController) -> View {
 
     card()
         .gap_3()
-        .justify_between()
-        .child(card_header(ICON_PALETTE, move || {
-            SharedString::from(language.get().resolve().appearance_theme_title())
-        }))
+        .child(card_header_accent(
+            ICON_PALETTE,
+            move || SharedString::from(language.get().resolve().appearance_theme_title()),
+            accent,
+        ))
         .child(
             view().flex_row().gap_1().children(choices.into_iter().map(
                 move |(choice, a11y, icon_svg, pos)| {
@@ -112,7 +120,7 @@ pub(super) fn appearance_and_language_card(ctrl: AppController) -> View {
                                 if accent.get() == seed {
                                     tokens.primary
                                 } else {
-                                    AdaptiveColor::TRANSPARENT
+                                    Palette::TONE_BORDER
                                 }
                             })
                             .transition()
@@ -135,10 +143,21 @@ pub(super) fn appearance_and_language_card(ctrl: AppController) -> View {
                             })
                             .child(
                                 view()
-                                    .w(px(18.0))
-                                    .h(px(18.0))
+                                    .w(px(20.0))
+                                    .h(px(20.0))
                                     .rounded_full()
                                     .bg(tokens.swatch)
+                                    .bg_linear_to_br()
+                                    .gradient_from(tokens.primary)
+                                    .gradient_to(tokens.aurora_glow)
+                                    .border_1()
+                                    .border_color(move || {
+                                        if accent.get() == seed {
+                                            Palette::CARD
+                                        } else {
+                                            AdaptiveColor::TRANSPARENT
+                                        }
+                                    })
                                     .items_center()
                                     .justify_center()
                                     .child(when(
@@ -191,15 +210,7 @@ pub(super) fn appearance_and_language_card(ctrl: AppController) -> View {
                             move || set_ctrl.select_language(choice),
                         )
                     }),
-                ))
-                .child(
-                    text(move || language.get().resolve().language_hint())
-                        .max_w(px(PROSE_MAX_WIDTH))
-                        .text_size(px(Type::CAPTION))
-                        .line_height(px(Leading::CAPTION))
-                        .text_pretty()
-                        .text_color(Palette::TEXT_MUTED),
-                ),
+                )),
         )
 }
 
@@ -234,12 +245,13 @@ pub(super) fn updates_card(ctrl: AppController) -> impl IntoElement {
                         .items_center()
                         .flex_wrap()
                         .gap_2()
-                        .child(
-                            text(move || language.get().resolve().updates_card_title())
-                                .text_size(px(Type::SUBHEAD))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(Palette::TEXT_PRIMARY),
-                        )
+                        .child(card_header_accent(
+                            ICON_REFRESH,
+                            move || {
+                                SharedString::from(language.get().resolve().updates_card_title())
+                            },
+                            accent,
+                        ))
                         .child(badge(
                             move || {
                                 if let Some(next) = available.get() {
@@ -264,18 +276,21 @@ pub(super) fn updates_card(ctrl: AppController) -> impl IntoElement {
                             },
                         )),
                 )
-                .child(
-                    text(move || {
-                        language
-                            .get()
-                            .resolve()
-                            .fmt_updates_card_desc(APP_VERSION, GITHUB_REPO)
-                    })
-                    .text_size(px(Type::CAPTION))
-                    .line_height(px(Leading::CAPTION))
-                    .text_pretty()
-                    .text_color(Palette::TEXT_MUTED),
-                ),
+                .child(when(
+                    move || available.get().is_some(),
+                    move || {
+                        text(move || {
+                            language
+                                .get()
+                                .resolve()
+                                .fmt_updates_card_desc(APP_VERSION, GITHUB_REPO)
+                        })
+                        .text_size(px(Type::CAPTION))
+                        .line_height(px(Leading::CAPTION))
+                        .text_pretty()
+                        .text_color(Palette::TEXT_MUTED)
+                    },
+                )),
         )
         .child(
             view()
@@ -297,10 +312,9 @@ pub(super) fn updates_card(ctrl: AppController) -> impl IntoElement {
                     accent,
                     move || check_ctrl.check_for_updates(false),
                 ))
-                .child(action_button(
+                .child(tonal_action_button(
                     move || SharedString::from(language.get().resolve().btn_github_releases()),
                     "Open GitHub Releases",
-                    false,
                     accent,
                     move || open_ctrl.open_github_releases(),
                 )),

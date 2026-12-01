@@ -15,12 +15,10 @@ pub use adshield_dns::{
 use adshield_dns::{
     CacheStats, DnsResolver, DomainInspection, NetworkUpstream, ResolverConfig, TrafficStats,
 };
-pub use adshield_filter::export::DNS_EXPORT_WARNING;
 use adshield_filter::{
     Decision, DnsRecordType, EngineStats, FetchCandidate, FilterEngine, FilterEngineBuilder,
-    IosDnsProfileConfig, IosDnsProtocol, ParseLineResult, SAFARI_MAX_RULES, SmartChannelRanker,
-    export_ios_mobileconfig, export_safari_content_blocker_json, is_github_subscription_url,
-    normalize_custom_mirror_prefix, normalize_domain, parse_rule_line,
+    ParseLineResult, SAFARI_MAX_RULES, SmartChannelRanker, export_safari_content_blocker_json,
+    is_github_subscription_url, normalize_custom_mirror_prefix, normalize_domain, parse_rule_line,
     resolve_subscription_fetch_urls,
 };
 pub use adshield_filter::{
@@ -40,7 +38,7 @@ use nsh_base::{
     AlertDialog, AlertDialogAction, AlertDialogOptions, AlertDialogPresentation, AlertDialogRole,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
+use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::{
     element::{
         Spawned,
@@ -145,7 +143,7 @@ const STORAGE_KEY: &str = "adshield_state_v1";
 pub enum AppTab {
     /// Shield toggle, KPIs, quick domain checker, and platform tunnel status.
     Protection,
-    /// User HTTPS/local filter list sources, custom rules, and Safari / encrypted DNS exporters.
+    /// User HTTPS subscriptions, local filter lists, and custom rules.
     Filters,
     /// Live in-memory DNS query log with search, filtering, and one-tap allow/block actions.
     Activity,
@@ -173,8 +171,6 @@ pub enum FilterSubTab {
     Subscriptions,
     /// User-defined allow (`@@||...^`) and block (`||...^`) rules.
     CustomRules,
-    /// Exporters for Safari Content Blocker JSON and Apple `.mobileconfig` encrypted DNS profiles.
-    Export,
 }
 
 impl FilterSubTab {
@@ -184,7 +180,6 @@ impl FilterSubTab {
         match self {
             Self::Subscriptions => 0,
             Self::CustomRules => 1,
-            Self::Export => 2,
         }
     }
 }
@@ -294,52 +289,6 @@ pub enum MobileNotifStatusKind {
     Ready,
     Denied,
     Pending,
-}
-
-// Leave room for UTF-16 text and the chooser's other extras in Android's Binder transaction.
-pub(crate) const MOBILE_EXPORT_TEXT_LIMIT: usize = nsh_core::share::MAX_TEXT_BYTES / 4;
-
-/// Export format selectable on the Filters -> Export screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ExportFormat {
-    /// AdGuard-compatible DNS filter list for a user's existing VPN.
-    DnsRules,
-    /// Apple WebKit Safari Content Blocker JSON.
-    SafariJson,
-    /// Apple `.mobileconfig` encrypted DNS profile (`NEDNSSettings`).
-    IosMobileConfig,
-}
-
-impl ExportFormat {
-    /// Display title shown in UI tabs and copy confirmation messages.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::DnsRules => "DNS Rules",
-            Self::SafariJson => "Safari JSON",
-            Self::IosMobileConfig => "iOS Profile",
-        }
-    }
-
-    /// Suggested default filename for native Save File dialogs and Share sheets.
-    #[must_use]
-    pub const fn filename(self) -> &'static str {
-        match self {
-            Self::DnsRules => "adshield-dns-rules.txt",
-            Self::SafariJson => "adshield-safari-blocker.json",
-            Self::IosMobileConfig => "adshield-encrypted-dns.mobileconfig",
-        }
-    }
-
-    /// File extension filter for native Save File dialogs.
-    #[must_use]
-    pub const fn extension(self) -> &'static str {
-        match self {
-            Self::DnsRules => "txt",
-            Self::SafariJson => "json",
-            Self::IosMobileConfig => "mobileconfig",
-        }
-    }
 }
 
 /// Persisted UI color scheme preference.
@@ -537,6 +486,39 @@ impl SubscriptionRow {
     #[must_use]
     pub fn is_local_import(&self) -> bool {
         self.url.starts_with("local://")
+    }
+
+    /// Returns `true` when this source's own switch is on, regardless of whether it contributes
+    /// any rules yet. This is the *switch state* only.
+    #[must_use]
+    pub fn is_switched_on(&self) -> bool {
+        self.enabled
+    }
+
+    /// Returns `true` when this source is switched on *and* actually contributes at least one
+    /// compiled DNS rule.
+    ///
+    /// A switched-on source contributes nothing while it has never synced, after a failed fetch,
+    /// or when the fetched body parses to zero DNS rules. This is why a source can read
+    /// `n/n` switched on in the hero card while the protection overview reports `n-1/n` active:
+    /// the two figures count different things ([`Self::count_switched_on`] vs
+    /// [`Self::count_contributing`]).
+    #[must_use]
+    pub fn contributes_rules(&self) -> bool {
+        self.enabled && self.rule_count > 0
+    }
+
+    /// Hero card numerator: how many sources have their switch on (`"{switched_on}/{total}"`).
+    #[must_use]
+    pub fn count_switched_on(rows: &[Self]) -> usize {
+        rows.iter().filter(|row| row.is_switched_on()).count()
+    }
+
+    /// Protection overview numerator: how many sources are switched on and actually contribute
+    /// rules (`"{active}/{total} active"`).
+    #[must_use]
+    pub fn count_contributing(rows: &[Self]) -> usize {
+        rows.iter().filter(|row| row.contributes_rules()).count()
     }
 }
 
@@ -777,8 +759,6 @@ pub struct AppController {
     pub new_sub_url: Signal<String>,
     pub custom_mirror_input: Signal<String>,
     pub new_bypass_app: Signal<String>,
-    pub export_format: Signal<ExportFormat>,
-    pub export_content: Signal<String>,
     pub refreshing_lists: Signal<bool>,
     pub checking_updates: Signal<bool>,
     pub available_update_version: Signal<Option<String>>,
@@ -786,7 +766,6 @@ pub struct AppController {
     // Progressive-disclosure panel toggles (collapsed by default for a clean out-of-the-box UX)
     pub show_diagnostics: Signal<bool>,
     pub diagnostics_reveal_seq: Signal<u64>,
-    pub show_export_preview: Signal<bool>,
     pub show_advanced_settings: Signal<bool>,
 
     // Toast state
@@ -803,7 +782,6 @@ pub struct AppController {
     pub bypass_input_error: Signal<Option<String>>,
     pub vpn_error: Signal<Option<String>>,
     pub subscriptions_error: Signal<Option<String>>,
-    pub export_error: Signal<Option<String>>,
     pub launch_login_error: Signal<Option<String>>,
     pub proxy_error: Signal<Option<String>>,
     pub system_proxy_error: Signal<Option<String>>,
@@ -824,6 +802,8 @@ pub struct AppController {
     pub onboarding_dismissed: Signal<bool>,
     pub show_privacy_consent_modal: Signal<bool>,
     pub show_open_source_notices_modal: Signal<bool>,
+    /// Modal hosting the "Add Filter List URL" form (URL, optional name, import & sync).
+    pub show_add_list_modal: Signal<bool>,
     pub pending_deep_link: Signal<Option<PendingDeepLink>>,
     pub block_mode: Signal<BlockMode>,
     pub upstream_id: Signal<String>,
@@ -919,7 +899,6 @@ pub struct AppController {
     diagnostics_focus_handled: Rc<Cell<u64>>,
     syncing_count: Rc<Cell<usize>>,
     last_dns_error_notified: Rc<Cell<u64>>,
-    export_dirty: Rc<Cell<bool>>,
     pending_consent_action: Rc<Cell<Option<ConsentPendingAction>>>,
     system_proxy_retry_enable: Rc<Cell<Option<bool>>>,
 }
@@ -1088,22 +1067,18 @@ impl AppController {
             new_sub_url: signal(String::new()),
             custom_mirror_input: signal(persisted.custom_github_mirror.clone()),
             new_bypass_app: signal(String::new()),
-            export_format: signal(ExportFormat::SafariJson),
-            // Built lazily when Export is opened or an export action is triggered.
-            export_content: signal(String::new()),
             refreshing_lists: signal(false),
             checking_updates: signal(false),
             available_update_version: signal(None),
 
             show_diagnostics: signal(false),
             diagnostics_reveal_seq: signal(0),
-            show_export_preview: signal(false),
             show_advanced_settings: signal(false),
 
             active_toast: signal(None),
             toast_hovered: signal(false),
             toast_focused: signal(false),
-            header_bottom_y: signal(56.0),
+            header_bottom_y: signal(0.0),
 
             domain_input_error: signal(None),
             sub_input_error: signal(None),
@@ -1112,7 +1087,6 @@ impl AppController {
             bypass_input_error: signal(None),
             vpn_error: signal(None),
             subscriptions_error: signal(None),
-            export_error: signal(None),
             launch_login_error: signal(None),
             proxy_error: signal(None),
             system_proxy_error: signal(None),
@@ -1132,6 +1106,7 @@ impl AppController {
             onboarding_dismissed: signal(persisted.onboarding_dismissed),
             show_privacy_consent_modal: signal(false),
             show_open_source_notices_modal: signal(false),
+            show_add_list_modal: signal(false),
             pending_deep_link: signal(None),
             block_mode: signal(persisted.block_mode),
             upstream_id: signal(upstream_preset.id.to_owned()),
@@ -1226,7 +1201,6 @@ impl AppController {
             diagnostics_focus_handled: Rc::new(Cell::new(0)),
             syncing_count: Rc::new(Cell::new(0)),
             last_dns_error_notified: Rc::new(Cell::new(0)),
-            export_dirty: Rc::new(Cell::new(true)),
             pending_consent_action: Rc::new(Cell::new(None)),
             system_proxy_retry_enable: Rc::new(Cell::new(None)),
         };
@@ -1706,7 +1680,7 @@ fn detect_platform() -> PlatformSummary {
             os: Os::Ios,
             os_badge: "iOS",
             tunnel_mode: "NEPacketTunnelProvider + Safari Blocker",
-            detail: "Local VPN DNS firewall (<15 MiB budget) + Safari Content Blocker JSON + encrypted .mobileconfig DNS profile.",
+            detail: "Local VPN DNS firewall (<15 MiB budget) + Safari Content Blocker JSON.",
             is_ios: true,
             is_android: false,
             is_desktop: false,
@@ -1726,7 +1700,7 @@ fn detect_platform() -> PlatformSummary {
             os: Os::MacOs,
             os_badge: "macOS",
             tunnel_mode: "Native macOS Shield + System Tray",
-            detail: "AppKit desktop app with Menu Bar tray, global hotkey (Cmd+Shift+A), local UDP DNS proxy, and .mobileconfig/Safari exporter.",
+            detail: "AppKit desktop app with Menu Bar tray, global hotkey (Cmd+Shift+A), and local UDP DNS proxy.",
             is_ios: false,
             is_android: false,
             is_desktop: true,
@@ -1756,7 +1730,7 @@ fn detect_platform() -> PlatformSummary {
             os: Os::Web,
             os_badge: "Web",
             tunnel_mode: "WebAssembly Filter Engine Studio",
-            detail: "In-browser Rust/WASM filter compiler, rule inspector, HTTPS subscription sync, and Safari / Apple .mobileconfig DNS exporter.",
+            detail: "In-browser Rust/WASM filter compiler, rule inspector, and HTTPS subscription sync.",
             is_ios: false,
             is_android: false,
             is_desktop: false,

@@ -1,6 +1,11 @@
 //! Immutable, thread-safe DNS & domain filtering engine built from parsed rules.
 
+mod domain_index;
+
+use std::sync::{Arc, OnceLock};
+
 use adshield_proto::wildcard_star_matches;
+use domain_index::DomainIndex;
 use regex::{Regex, RegexBuilder};
 use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
@@ -10,8 +15,8 @@ use crate::{
     presets::{BUILTIN_PRESETS, FilterPreset, preset_by_id},
     rule::{
         CanonicalRuleKey, CosmeticRule, DnsRecordType, HttpPathRule, MatcherPattern,
-        ParseLineResult, ParsedRule, RuleKind, RuleModifiers, RuleOrigin, domain_matches_suffix,
-        normalize_domain, parse_rule_line, suffix_wildcard_matches,
+        ParseLineResult, ParsedRule, RuleFormat, RuleKind, RuleModifiers, RuleOrigin,
+        domain_matches_suffix, normalize_domain, parse_rule_line, suffix_wildcard_matches,
     },
     trie::DomainTrie,
 };
@@ -27,41 +32,33 @@ pub(crate) fn is_core_preset_origin(origin: &RuleOrigin) -> bool {
 }
 
 #[derive(PartialEq, Eq, Hash)]
-struct DnsRuleDedupKey {
+struct DnsRuleDedupKey<'a> {
     is_user: bool,
     kind: RuleKind,
-    important: bool,
-    pattern: MatcherPattern,
-    dnstypes: Vec<DnsRecordType>,
-    excluded_dnstypes: Vec<DnsRecordType>,
-    denyallow: Vec<String>,
+    pattern: &'a MatcherPattern,
+    modifiers: Arc<RuleModifiers>,
 }
 
-impl DnsRuleDedupKey {
-    fn from_staged(parsed: &ParsedRule, origin: &RuleOrigin) -> Self {
-        let mut dnstypes = parsed.modifiers.dnstypes.clone();
-        if dnstypes.len() > 1 {
-            dnstypes.sort_unstable();
-            dnstypes.dedup();
-        }
-        let mut excluded_dnstypes = parsed.modifiers.excluded_dnstypes.clone();
-        if excluded_dnstypes.len() > 1 {
-            excluded_dnstypes.sort_unstable();
-            excluded_dnstypes.dedup();
-        }
-        let mut denyallow = parsed.modifiers.denyallow.clone();
-        if denyallow.len() > 1 {
-            denyallow.sort_unstable();
-            denyallow.dedup();
+impl<'a> DnsRuleDedupKey<'a> {
+    fn new(rule: &'a StoredRule, origin: &RuleOrigin) -> Self {
+        let mut modifiers = Arc::clone(&rule.modifiers);
+        if modifiers.dnstypes.len() > 1
+            || modifiers.excluded_dnstypes.len() > 1
+            || modifiers.denyallow.len() > 1
+        {
+            let mods = Arc::make_mut(&mut modifiers);
+            mods.dnstypes.sort_unstable();
+            mods.dnstypes.dedup();
+            mods.excluded_dnstypes.sort_unstable();
+            mods.excluded_dnstypes.dedup();
+            mods.denyallow.sort_unstable();
+            mods.denyallow.dedup();
         }
         Self {
             is_user: matches!(origin, RuleOrigin::UserCustom),
-            kind: parsed.kind,
-            important: parsed.modifiers.important,
-            pattern: parsed.pattern.clone(),
-            dnstypes,
-            excluded_dnstypes,
-            denyallow,
+            kind: rule.kind,
+            pattern: &rule.pattern,
+            modifiers,
         }
     }
 }
@@ -199,7 +196,8 @@ pub struct EngineStats {
     pub cosmetic_rules: usize,
     /// Path-scoped HTTP rules preserved for Safari Content Blocker export.
     pub http_path_rules: usize,
-    /// Estimated heap memory footprint of the trie and rule tables in bytes.
+    /// Estimated heap bytes after compilation. Allocator overhead and the optional owned slice
+    /// returned by [`FilterEngine::active_dns_rules`] can add to this footprint.
     pub estimated_memory_bytes: usize,
 }
 
@@ -268,80 +266,93 @@ impl RulePriority {
 }
 
 #[derive(Debug, Clone)]
-struct StoredRule {
-    raw: Box<str>,
-    list_id: Box<str>,
-    origin: RuleOrigin,
-    kind: RuleKind,
-    modifiers: RuleModifiers,
+pub(crate) struct StoredRule {
+    raw: Option<Box<str>>,
+    source: usize,
+    format: RuleFormat,
+    pub(crate) kind: RuleKind,
+    pub(crate) pattern: MatcherPattern,
+    pub(crate) modifiers: Arc<RuleModifiers>,
     priority: RulePriority,
 }
 
 impl StoredRule {
+    // Omit the original text only when these affixes reproduce it byte for byte.
+    fn raw_affixes(format: RuleFormat, kind: RuleKind) -> (&'static str, &'static str) {
+        match (format, kind) {
+            (RuleFormat::DomainAnchor, RuleKind::Block) => ("||", "^"),
+            (RuleFormat::DomainAnchor, RuleKind::Allow) => ("@@||", "^"),
+            _ => ("", ""),
+        }
+    }
+
+    fn raw_text(&self) -> String {
+        self.raw.as_deref().map_or_else(
+            || {
+                let (prefix, suffix) = Self::raw_affixes(self.format, self.kind);
+                [prefix, self.pattern.text_storage().as_str(), suffix].concat()
+            },
+            str::to_owned,
+        )
+    }
+
     fn matches(&self, normalized_domain: &str, record_type: DnsRecordType) -> bool {
-        if !self.modifiers.matches_dnstype(record_type) {
-            return false;
-        }
-        if self.kind == RuleKind::Block && self.modifiers.is_exempt_by_denyallow(normalized_domain)
-        {
-            return false;
-        }
-        true
+        self.modifiers.matches_dnstype(record_type)
+            && !(self.kind == RuleKind::Block
+                && self.modifiers.is_exempt_by_denyallow(normalized_domain))
     }
 
-    fn to_matched_rule(&self) -> MatchedRule {
-        MatchedRule {
-            raw: self.raw.to_string(),
-            list_id: self.list_id.to_string(),
-            origin: self.origin.clone(),
-            is_important: self.modifiers.important,
-            reason: self.priority.to_reason(),
+    fn domain_key(&self) -> Option<(&str, bool)> {
+        match &self.pattern {
+            MatcherPattern::DomainSuffix(domain) => Some((domain, false)),
+            MatcherPattern::ExactDomain(domain) => Some((domain, true)),
+            _ => None,
         }
     }
-}
 
-#[derive(Debug, Clone)]
-enum CompiledPattern {
-    Keyword(Box<str>),
-    Wildcard(Box<str>),
-    SuffixWildcard(Box<str>),
-    Regex(Regex),
+    fn canonical_key(&self) -> CanonicalRuleKey {
+        CanonicalRuleKey::new(self.kind, &self.pattern, &self.modifiers)
+    }
+
+    fn to_parsed(&self) -> ParsedRule {
+        ParsedRule {
+            raw: self.raw_text(),
+            format: self.format,
+            kind: self.kind,
+            pattern: self.pattern.clone(),
+            modifiers: (*self.modifiers).clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 struct PatternRule {
-    pattern: CompiledPattern,
-    rule: StoredRule,
+    rule: usize,
+    regex: Option<Regex>,
+    wildcard_tail: usize,
 }
 
 impl PatternRule {
-    fn matches(&self, normalized_domain: &str, record_type: DnsRecordType) -> bool {
-        if !self.rule.matches(normalized_domain, record_type) {
-            return false;
-        }
-        match &self.pattern {
-            CompiledPattern::Keyword(kw) => normalized_domain.contains(kw.as_ref()),
-            CompiledPattern::Wildcard(glob) => wildcard_star_matches(glob, normalized_domain),
-            CompiledPattern::SuffixWildcard(glob) => {
-                suffix_wildcard_matches(glob, normalized_domain)
+    fn matches(&self, pattern: &MatcherPattern, domain: &str) -> bool {
+        match pattern {
+            MatcherPattern::Keyword(kw) => domain.contains(kw.as_str()),
+            MatcherPattern::Wildcard(glob) => {
+                domain.ends_with(&glob[self.wildcard_tail..]) && wildcard_star_matches(glob, domain)
             }
-            CompiledPattern::Regex(re) => re.is_match(normalized_domain),
+            MatcherPattern::SuffixWildcard(glob) => {
+                domain.ends_with(&glob[self.wildcard_tail..])
+                    && suffix_wildcard_matches(glob, domain)
+            }
+            MatcherPattern::Regex(_) => self.regex.as_ref().is_some_and(|re| re.is_match(domain)),
+            _ => false,
         }
     }
-}
-
-#[derive(Debug, Clone)]
-struct StagedRule {
-    parsed: ParsedRule,
-    list_id: String,
-    origin: RuleOrigin,
 }
 
 #[derive(Debug, Clone)]
 struct StagedHttpPathRule {
     rule: HttpPathRule,
-    list_id: String,
-    origin: RuleOrigin,
+    source: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -366,6 +377,16 @@ enum HttpPathMatcher {
 }
 
 impl HttpPathMatcher {
+    fn text_bytes(&self) -> usize {
+        match self {
+            Self::HostAndPath {
+                host, path_prefix, ..
+            } => host.len() + path_prefix.len(),
+            Self::AnchoredUrl { prefix, .. } => prefix.len(),
+            Self::PathOnly { pattern, .. } => pattern.len(),
+        }
+    }
+
     fn compile(pattern: &str) -> Option<Self> {
         let trimmed = pattern.trim();
         if trimmed.is_empty() {
@@ -486,23 +507,8 @@ impl HttpPathMatcher {
 #[derive(Debug, Clone)]
 struct CompiledHttpPathRule {
     matcher: HttpPathMatcher,
-    raw: Box<str>,
-    list_id: Box<str>,
-    origin: RuleOrigin,
-    important: bool,
+    rule: usize,
     priority: RulePriority,
-}
-
-impl CompiledHttpPathRule {
-    fn to_matched_rule(&self) -> MatchedRule {
-        MatchedRule {
-            raw: self.raw.to_string(),
-            list_id: self.list_id.to_string(),
-            origin: self.origin.clone(),
-            is_important: self.important,
-            reason: self.priority.to_reason(),
-        }
-    }
 }
 
 fn is_url_separator(byte: u8) -> bool {
@@ -611,9 +617,11 @@ fn parse_url_parts(raw_url: &str) -> Option<(String, String, String)> {
 /// Builder that parses filter lists and compiles them into an immutable [`FilterEngine`].
 #[derive(Debug)]
 pub struct FilterEngineBuilder {
-    staged: Vec<StagedRule>,
+    staged: Vec<StoredRule>,
+    origins: Vec<RuleOrigin>,
+    modifiers: FxHashSet<Arc<RuleModifiers>>,
     cosmetic_rules: Vec<CosmeticRule>,
-    cosmetic_rule_origins: Vec<RuleOrigin>,
+    cosmetic_rule_origins: Vec<usize>,
     staged_http_paths: Vec<StagedHttpPathRule>,
     retain_export_metadata: bool,
 }
@@ -630,6 +638,8 @@ impl FilterEngineBuilder {
     pub fn new() -> Self {
         Self {
             staged: Vec::new(),
+            origins: Vec::new(),
+            modifiers: FxHashSet::default(),
             cosmetic_rules: Vec::new(),
             cosmetic_rule_origins: Vec::new(),
             staged_http_paths: Vec::new(),
@@ -652,15 +662,16 @@ impl FilterEngineBuilder {
         let origin = RuleOrigin::Subscription {
             list_id: list_id.to_owned(),
         };
-        self.add_source(list_id, source, &origin)
+        self.add_source(source, origin)
     }
 
     /// Parses and stages user-defined custom rules (higher priority than subscriptions).
     pub fn add_user_rules(&mut self, source: &str) -> ListLoadStats {
-        self.add_source("user", source, &RuleOrigin::UserCustom)
+        self.add_source(source, RuleOrigin::UserCustom)
     }
 
-    fn add_source(&mut self, list_id: &str, source: &str, origin: &RuleOrigin) -> ListLoadStats {
+    fn add_source(&mut self, source: &str, origin: RuleOrigin) -> ListLoadStats {
+        let source_id = self.origins.len();
         let mut stats = ListLoadStats::default();
 
         for line in source.lines() {
@@ -668,10 +679,32 @@ impl FilterEngineBuilder {
                 ParseLineResult::DnsRules(rules) => {
                     stats.dns_rules += rules.len();
                     for parsed in rules {
-                        self.staged.push(StagedRule {
-                            parsed,
-                            list_id: list_id.to_owned(),
-                            origin: origin.clone(),
+                        let modifiers = if let Some(shared) = self.modifiers.get(&parsed.modifiers)
+                        {
+                            Arc::clone(shared)
+                        } else {
+                            let shared = Arc::new(parsed.modifiers);
+                            self.modifiers.insert(Arc::clone(&shared));
+                            shared
+                        };
+                        let (prefix, suffix) = StoredRule::raw_affixes(parsed.format, parsed.kind);
+                        let canonical = parsed
+                            .raw
+                            .strip_prefix(prefix)
+                            .and_then(|s| s.strip_suffix(suffix))
+                            == Some(parsed.pattern.text_storage().as_str());
+                        self.staged.push(StoredRule {
+                            raw: (!canonical).then(|| parsed.raw.into_boxed_str()),
+                            source: source_id,
+                            format: parsed.format,
+                            kind: parsed.kind,
+                            pattern: parsed.pattern,
+                            priority: RulePriority::from_rule(
+                                parsed.kind,
+                                &origin,
+                                modifiers.important,
+                            ),
+                            modifiers,
                         });
                     }
                 }
@@ -679,7 +712,7 @@ impl FilterEngineBuilder {
                     stats.cosmetic_rules += 1;
                     if self.retain_export_metadata {
                         self.cosmetic_rules.push(rule);
-                        self.cosmetic_rule_origins.push(origin.clone());
+                        self.cosmetic_rule_origins.push(source_id);
                     }
                 }
                 ParseLineResult::HttpPath(rule) => {
@@ -687,8 +720,7 @@ impl FilterEngineBuilder {
                     if self.retain_export_metadata {
                         self.staged_http_paths.push(StagedHttpPathRule {
                             rule,
-                            list_id: list_id.to_owned(),
-                            origin: origin.clone(),
+                            source: source_id,
                         });
                     }
                 }
@@ -697,6 +729,11 @@ impl FilterEngineBuilder {
             }
         }
 
+        if stats.dns_rules > 0
+            || (self.retain_export_metadata && stats.cosmetic_rules + stats.http_path_rules > 0)
+        {
+            self.origins.push(origin);
+        }
         stats
     }
 
@@ -708,131 +745,102 @@ impl FilterEngineBuilder {
     ///
     /// Returns [`FilterError::InvalidRegex`] if a user regex rule is invalid (subscription
     /// regexes that fail to compile are skipped safely rather than aborting list compilation).
-    pub fn build(self) -> Result<FilterEngine, FilterError> {
-        let mut badfilter_keys: FxHashSet<CanonicalRuleKey> = FxHashSet::default();
-        for item in &self.staged {
-            if item.parsed.modifiers.badfilter {
-                badfilter_keys.insert(item.parsed.canonical_key());
-            }
-        }
-
-        // Process foundational core presets (`retains_bundled_core()`) ahead of bulk lists so
-        // overlapping rules keep core-preset attribution and stay prioritized in bounded exports.
-        let (core_staged, other_staged): (Vec<_>, Vec<_>) = self
+    pub fn build(mut self) -> Result<FilterEngine, FilterError> {
+        let badfilter_keys: FxHashSet<_> = self
             .staged
-            .into_iter()
-            .partition(|item| is_core_preset_origin(&item.origin));
-
-        let mut trie = DomainTrie::new();
+            .iter()
+            .filter(|rule| rule.modifiers.badfilter)
+            .map(StoredRule::canonical_key)
+            .collect();
+        // A core preset must win attribution even when it was added after a bulk list.
+        let is_core = |rule: &StoredRule| is_core_preset_origin(&self.origins[rule.source]);
+        if self.staged.iter().any(is_core) {
+            self.staged.sort_by_key(|rule| !is_core(rule));
+        }
+        // The staging buffer and the deduplication table coexist until screening finishes.
+        self.staged.shrink_to_fit();
+        let mut seen_dns = FxHashSet::default();
+        let mut keep = vec![false; self.staged.len()];
         let mut pattern_rules = Vec::new();
-        let mut exported_rules = Vec::new();
-        let mut exported_rule_origins = Vec::new();
-        let mut seen_dns: FxHashSet<DnsRuleDedupKey> = FxHashSet::default();
-        let mut block_rules = 0usize;
-        let mut allow_rules = 0usize;
-        let mut badfilter_cancelled = 0usize;
-
-        for item in core_staged.into_iter().chain(other_staged) {
-            if item.parsed.modifiers.badfilter {
+        let mut block_rules = 0;
+        let mut allow_rules = 0;
+        let mut badfilter_cancelled = 0;
+        for (rule, keep) in self.staged.iter().zip(&mut keep) {
+            if rule.modifiers.badfilter {
                 continue;
             }
-            if badfilter_keys.contains(&item.parsed.canonical_key()) {
+            if !badfilter_keys.is_empty() && badfilter_keys.contains(&rule.canonical_key()) {
                 badfilter_cancelled += 1;
                 continue;
             }
-            if !seen_dns.insert(DnsRuleDedupKey::from_staged(&item.parsed, &item.origin)) {
+            let origin = &self.origins[rule.source];
+            if !seen_dns.insert(DnsRuleDedupKey::new(rule, origin)) {
                 continue;
             }
-
-            let priority = RulePriority::from_rule(
-                item.parsed.kind,
-                &item.origin,
-                item.parsed.modifiers.important,
-            );
-            let export_origin = self.retain_export_metadata.then(|| item.origin.clone());
-            let stored = StoredRule {
-                raw: item.parsed.raw.clone().into_boxed_str(),
-                list_id: item.list_id.into_boxed_str(),
-                origin: item.origin,
-                kind: item.parsed.kind,
-                modifiers: item.parsed.modifiers.clone(),
-                priority,
-            };
-
-            match &item.parsed.pattern {
-                MatcherPattern::DomainSuffix(domain) => {
-                    trie.insert_suffix(domain, stored);
-                }
-                MatcherPattern::ExactDomain(domain) => {
-                    trie.insert_exact(domain, stored);
-                }
-                MatcherPattern::Keyword(kw) => {
-                    pattern_rules.push(PatternRule {
-                        pattern: CompiledPattern::Keyword(kw.clone().into_boxed_str()),
-                        rule: stored,
-                    });
-                }
-                MatcherPattern::Wildcard(glob) => {
-                    pattern_rules.push(PatternRule {
-                        pattern: CompiledPattern::Wildcard(glob.clone().into_boxed_str()),
-                        rule: stored,
-                    });
-                }
-                MatcherPattern::SuffixWildcard(glob) => {
-                    pattern_rules.push(PatternRule {
-                        pattern: CompiledPattern::SuffixWildcard(glob.clone().into_boxed_str()),
-                        rule: stored,
-                    });
-                }
-                MatcherPattern::Regex(regex_src) => {
-                    let compiled = RegexBuilder::new(regex_src)
+            if rule.domain_key().is_none() {
+                let regex = if let MatcherPattern::Regex(pattern) = &rule.pattern {
+                    match RegexBuilder::new(pattern)
                         .case_insensitive(true)
                         .size_limit(MAX_REGEX_SIZE_BYTES)
                         .dfa_size_limit(MAX_REGEX_SIZE_BYTES)
-                        .build();
-                    match compiled {
-                        Ok(re) => {
-                            pattern_rules.push(PatternRule {
-                                pattern: CompiledPattern::Regex(re),
-                                rule: stored,
+                        .build()
+                    {
+                        Ok(regex) => Some(regex),
+                        Err(err) if matches!(origin, RuleOrigin::UserCustom) => {
+                            return Err(FilterError::InvalidRegex {
+                                pattern: pattern.clone(),
+                                message: err.to_string(),
                             });
                         }
-                        Err(err) => {
-                            if matches!(stored.origin, RuleOrigin::UserCustom) {
-                                return Err(FilterError::InvalidRegex {
-                                    pattern: regex_src.clone(),
-                                    message: err.to_string(),
-                                });
-                            }
-                            continue;
-                        }
+                        Err(_) => continue,
                     }
-                }
+                } else {
+                    None
+                };
+                // A full name and every suffix of it must end in the literal after the last '*'.
+                let wildcard_tail = match &rule.pattern {
+                    MatcherPattern::Wildcard(glob) | MatcherPattern::SuffixWildcard(glob) => {
+                        glob.rfind('*').map_or(0, |i| i + 1)
+                    }
+                    _ => 0,
+                };
+                pattern_rules.push(PatternRule {
+                    rule: block_rules + allow_rules,
+                    regex,
+                    wildcard_tail,
+                });
             }
-
-            match item.parsed.kind {
+            match rule.kind {
                 RuleKind::Block => block_rules += 1,
                 RuleKind::Allow => allow_rules += 1,
             }
-            if let Some(origin) = export_origin {
-                exported_rules.push(item.parsed);
-                exported_rule_origins.push(origin);
-            }
+            *keep = true;
         }
         drop(seen_dns);
+        drop(badfilter_keys);
+        let mut keep = keep.into_iter();
+        self.staged
+            .retain(|_| keep.next().expect("one decision per staged rule"));
+        drop(keep);
+        self.staged.shrink_to_fit();
+        let rules = self.staged;
+        let domains = DomainIndex::new(&rules, rules.len() - pattern_rules.len());
+        // Stable order keeps the first matching pattern when priorities tie.
+        pattern_rules.sort_by_key(|p| std::cmp::Reverse(rules[p.rule].priority));
 
         let (core_http, other_http): (Vec<_>, Vec<_>) = self
             .staged_http_paths
             .into_iter()
-            .partition(|staged| is_core_preset_origin(&staged.origin));
+            .partition(|staged| is_core_preset_origin(&self.origins[staged.source]));
         let mut http_path_rules = Vec::with_capacity(core_http.len() + other_http.len());
         let mut http_path_origins = Vec::with_capacity(core_http.len() + other_http.len());
         let mut seen_http: FxHashSet<(bool, bool, bool, String)> = FxHashSet::default();
         let mut http_path_trie = DomainTrie::new();
+        let mut http_matcher_bytes = 0;
         let mut fallback_http_paths = Vec::new();
         for staged in core_http.into_iter().chain(other_http) {
             let dedup_key = (
-                matches!(staged.origin, RuleOrigin::UserCustom),
+                matches!(self.origins[staged.source], RuleOrigin::UserCustom),
                 staged.rule.is_allow,
                 staged.rule.important,
                 staged.rule.pattern.trim().to_ascii_lowercase(),
@@ -845,9 +853,10 @@ impl FilterEngineBuilder {
             } else {
                 RuleKind::Block
             };
-            let priority = RulePriority::from_rule(kind, &staged.origin, staged.rule.important);
-            let export_origin = staged.origin.clone();
+            let priority =
+                RulePriority::from_rule(kind, &self.origins[staged.source], staged.rule.important);
             if let Some(matcher) = HttpPathMatcher::compile(&staged.rule.pattern) {
+                http_matcher_bytes += matcher.text_bytes();
                 let exact_host_key = match &matcher {
                     HttpPathMatcher::HostAndPath {
                         host,
@@ -858,10 +867,7 @@ impl FilterEngineBuilder {
                 };
                 let compiled = CompiledHttpPathRule {
                     matcher,
-                    raw: staged.rule.raw.clone().into_boxed_str(),
-                    list_id: staged.list_id.into_boxed_str(),
-                    origin: staged.origin,
-                    important: staged.rule.important,
+                    rule: http_path_rules.len(),
                     priority,
                 };
                 if let Some(host_key) = exact_host_key {
@@ -871,7 +877,7 @@ impl FilterEngineBuilder {
                 }
             }
             http_path_rules.push(staged.rule);
-            http_path_origins.push(export_origin);
+            http_path_origins.push(staged.source);
         }
         drop(seen_http);
 
@@ -879,13 +885,16 @@ impl FilterEngineBuilder {
             .cosmetic_rules
             .into_iter()
             .zip(self.cosmetic_rule_origins)
-            .partition(|(_, origin)| is_core_preset_origin(origin));
+            .partition(|(_, source)| is_core_preset_origin(&self.origins[*source]));
         let mut cosmetic_rules = Vec::with_capacity(core_cosmetics.len() + other_cosmetics.len());
         let mut cosmetic_rule_origins =
             Vec::with_capacity(core_cosmetics.len() + other_cosmetics.len());
         let mut seen_cosmetic: FxHashSet<CosmeticRuleDedupKey> = FxHashSet::default();
         for (rule, origin) in core_cosmetics.into_iter().chain(other_cosmetics) {
-            if !seen_cosmetic.insert(CosmeticRuleDedupKey::from_rule(&rule, &origin)) {
+            if !seen_cosmetic.insert(CosmeticRuleDedupKey::from_rule(
+                &rule,
+                &self.origins[origin],
+            )) {
                 continue;
             }
             cosmetic_rules.push(rule);
@@ -893,10 +902,8 @@ impl FilterEngineBuilder {
         }
         drop(seen_cosmetic);
 
-        trie.shrink_to_fit();
+        self.origins.shrink_to_fit();
         pattern_rules.shrink_to_fit();
-        exported_rules.shrink_to_fit();
-        exported_rule_origins.shrink_to_fit();
         cosmetic_rules.shrink_to_fit();
         cosmetic_rule_origins.shrink_to_fit();
         http_path_rules.shrink_to_fit();
@@ -904,13 +911,42 @@ impl FilterEngineBuilder {
         http_path_trie.shrink_to_fit();
         fallback_http_paths.shrink_to_fit();
 
-        let estimated_memory_bytes = trie.estimated_bytes()
-            + pattern_rules.capacity() * std::mem::size_of::<PatternRule>()
+        let shared_modifier_bytes = self
+            .modifiers
+            .iter()
+            .filter(|mods| Arc::strong_count(mods) > 1)
+            .map(|mods| {
+                2 * size_of::<usize>()
+                    + size_of::<RuleModifiers>()
+                    + (mods.dnstypes.capacity() + mods.excluded_dnstypes.capacity())
+                        * size_of::<DnsRecordType>()
+                    + table_bytes(&mods.denyallow, String::capacity)
+            })
+            .sum::<usize>();
+        let estimated_memory_bytes = shared_modifier_bytes
+            + domains.estimated_bytes()
+            + table_bytes(&rules, |r| {
+                r.raw.as_deref().map_or(0, str::len) + r.pattern.text_storage().capacity()
+            })
+            + table_bytes(&self.origins, |origin| match origin {
+                RuleOrigin::Subscription { list_id } => list_id.capacity(),
+                RuleOrigin::UserCustom => 0,
+            })
+            + size_of_val(pattern_rules.as_slice())
             + http_path_trie.estimated_bytes()
-            + fallback_http_paths.capacity() * std::mem::size_of::<CompiledHttpPathRule>()
-            + exported_rules.len() * 64
-            + cosmetic_rules.len() * 64
-            + http_path_rules.len() * 64;
+            + http_matcher_bytes
+            + size_of_val(fallback_http_paths.as_slice())
+            + size_of_val(cosmetic_rule_origins.as_slice())
+            + table_bytes(&cosmetic_rules, |r| {
+                r.raw.capacity()
+                    + r.selector.capacity()
+                    + table_bytes(&r.domains, String::capacity)
+                    + table_bytes(&r.unless_domains, String::capacity)
+            })
+            + size_of_val(http_path_origins.as_slice())
+            + table_bytes(&http_path_rules, |r| {
+                r.raw.capacity() + r.pattern.capacity()
+            });
 
         let stats = EngineStats {
             block_rules,
@@ -923,10 +959,11 @@ impl FilterEngineBuilder {
         };
 
         Ok(FilterEngine {
-            trie,
+            rules,
+            domains,
+            origins: self.origins,
             pattern_rules,
-            exported_rules,
-            exported_rule_origins,
+            parsed_rules: self.retain_export_metadata.then(OnceLock::new),
             cosmetic_rules,
             cosmetic_rule_origins,
             http_path_rules,
@@ -941,14 +978,15 @@ impl FilterEngineBuilder {
 /// Immutable, thread-safe DNS and URL privacy-filtering engine.
 #[derive(Debug, Clone)]
 pub struct FilterEngine {
-    trie: DomainTrie<StoredRule>,
+    rules: Vec<StoredRule>,
+    domains: DomainIndex,
+    origins: Vec<RuleOrigin>,
     pattern_rules: Vec<PatternRule>,
-    exported_rules: Vec<ParsedRule>,
-    exported_rule_origins: Vec<RuleOrigin>,
+    parsed_rules: Option<OnceLock<Box<[ParsedRule]>>>,
     cosmetic_rules: Vec<CosmeticRule>,
-    cosmetic_rule_origins: Vec<RuleOrigin>,
+    cosmetic_rule_origins: Vec<usize>,
     http_path_rules: Vec<HttpPathRule>,
-    http_path_origins: Vec<RuleOrigin>,
+    http_path_origins: Vec<usize>,
     http_path_trie: DomainTrie<CompiledHttpPathRule>,
     fallback_http_paths: Vec<CompiledHttpPathRule>,
     stats: EngineStats,
@@ -965,10 +1003,11 @@ impl FilterEngine {
     #[must_use]
     pub fn empty() -> Self {
         Self {
-            trie: DomainTrie::new(),
+            rules: Vec::new(),
+            domains: DomainIndex::default(),
+            origins: Vec::new(),
             pattern_rules: Vec::new(),
-            exported_rules: Vec::new(),
-            exported_rule_origins: Vec::new(),
+            parsed_rules: None,
             cosmetic_rules: Vec::new(),
             cosmetic_rule_origins: Vec::new(),
             http_path_rules: Vec::new(),
@@ -1044,8 +1083,8 @@ impl FilterEngine {
 
         let decision = match (best_domain, best_path) {
             (None, None) => Decision::Allowed { matched_rule: None },
-            (Some(dom), None) => decision_from_stored(dom),
-            (None, Some(path)) => decision_from_http_path(path),
+            (Some(dom), None) => self.decision_from_stored(dom),
+            (None, Some(path)) => self.decision_from_http_path(path),
             (Some(dom), Some(path)) => {
                 let both_regular_subscription = matches!(
                     dom.priority,
@@ -1055,9 +1094,9 @@ impl FilterEngine {
                     RulePriority::SubscriptionBlock | RulePriority::SubscriptionAllow
                 );
                 if both_regular_subscription || path.priority >= dom.priority {
-                    decision_from_http_path(path)
+                    self.decision_from_http_path(path)
                 } else {
-                    decision_from_stored(dom)
+                    self.decision_from_stored(dom)
                 }
             }
         };
@@ -1113,10 +1152,13 @@ impl FilterEngine {
         self.stats
     }
 
-    /// Returns all active DNS rules retained for export (Safari Content Blocker).
+    /// Returns all exportable DNS rules, materializing the owned slice on first use.
+    /// Built-in exporters read the compiled rules directly.
     #[must_use]
     pub fn active_dns_rules(&self) -> &[ParsedRule] {
-        &self.exported_rules
+        self.parsed_rules.as_ref().map_or(&[], |cache| {
+            cache.get_or_init(|| self.rules.iter().map(StoredRule::to_parsed).collect())
+        })
     }
 
     /// Returns cosmetic CSS hiding rules preserved for Safari Content Blocker export.
@@ -1133,10 +1175,11 @@ impl FilterEngine {
 
     pub(crate) fn exported_dns_rules_with_origin(
         &self,
-    ) -> impl Iterator<Item = (&ParsedRule, &RuleOrigin)> {
-        self.exported_rules
+    ) -> impl Iterator<Item = (&StoredRule, &RuleOrigin)> {
+        self.parsed_rules
             .iter()
-            .zip(self.exported_rule_origins.iter())
+            .flat_map(|_| &self.rules)
+            .map(|r| (r, &self.origins[r.source]))
     }
 
     pub(crate) fn http_path_rules_with_origin(
@@ -1144,15 +1187,17 @@ impl FilterEngine {
     ) -> impl Iterator<Item = (&HttpPathRule, &RuleOrigin)> {
         self.http_path_rules
             .iter()
-            .zip(self.http_path_origins.iter())
+            .zip(self.http_path_origins.iter().map(|&id| &self.origins[id]))
     }
 
     pub(crate) fn cosmetic_rules_with_origin(
         &self,
     ) -> impl Iterator<Item = (&CosmeticRule, &RuleOrigin)> {
-        self.cosmetic_rules
-            .iter()
-            .zip(self.cosmetic_rule_origins.iter())
+        self.cosmetic_rules.iter().zip(
+            self.cosmetic_rule_origins
+                .iter()
+                .map(|&id| &self.origins[id]),
+        )
     }
 
     fn best_domain_rule(
@@ -1160,57 +1205,68 @@ impl FilterEngine {
         normalized: &str,
         record_type: DnsRecordType,
     ) -> Option<&StoredRule> {
-        let mut best: Option<&StoredRule> = None;
-
-        self.trie.visit_matches(normalized, |candidate| {
-            if candidate.matches(normalized, record_type)
-                && best.is_none_or(|current| candidate.priority > current.priority)
-            {
-                best = Some(candidate);
-            }
-            false
-        });
-
+        let best = self
+            .domains
+            .best_match(&self.rules, normalized, record_type);
         for candidate in &self.pattern_rules {
-            if best.is_some_and(|current| candidate.rule.priority <= current.priority) {
-                continue;
+            let rule = &self.rules[candidate.rule];
+            if best.is_some_and(|current| rule.priority <= current.priority) {
+                break;
             }
-            if candidate.matches(normalized, record_type) {
-                best = Some(&candidate.rule);
+            if rule.matches(normalized, record_type) && candidate.matches(&rule.pattern, normalized)
+            {
+                return Some(rule);
             }
         }
-
         best
     }
 
     fn evaluate_normalized(&self, normalized: &str, record_type: DnsRecordType) -> Decision {
         match self.best_domain_rule(normalized, record_type) {
-            Some(winner) => decision_from_stored(winner),
+            Some(winner) => self.decision_from_stored(winner),
             None => Decision::Allowed { matched_rule: None },
         }
     }
+
+    fn decision_from_stored(&self, rule: &StoredRule) -> Decision {
+        decision(
+            rule.raw_text(),
+            &self.origins[rule.source],
+            rule.modifiers.important,
+            rule.priority,
+        )
+    }
+
+    fn decision_from_http_path(&self, matched: &CompiledHttpPathRule) -> Decision {
+        let rule = &self.http_path_rules[matched.rule];
+        let origin = &self.origins[self.http_path_origins[matched.rule]];
+        decision(rule.raw.clone(), origin, rule.important, matched.priority)
+    }
 }
 
-fn decision_from_stored(winner: &StoredRule) -> Decision {
-    if winner.priority.is_block() {
+fn decision(raw: String, origin: &RuleOrigin, important: bool, priority: RulePriority) -> Decision {
+    let list_id = match origin {
+        RuleOrigin::Subscription { list_id } => list_id.clone(),
+        RuleOrigin::UserCustom => "user".to_owned(),
+    };
+    let matched = MatchedRule {
+        raw,
+        list_id,
+        origin: origin.clone(),
+        is_important: important,
+        reason: priority.to_reason(),
+    };
+    if priority.is_block() {
         Decision::Blocked {
-            matched_rule: winner.to_matched_rule(),
+            matched_rule: matched,
         }
     } else {
         Decision::Allowed {
-            matched_rule: Some(winner.to_matched_rule()),
+            matched_rule: Some(matched),
         }
     }
 }
 
-fn decision_from_http_path(winner: &CompiledHttpPathRule) -> Decision {
-    if winner.priority.is_block() {
-        Decision::Blocked {
-            matched_rule: winner.to_matched_rule(),
-        }
-    } else {
-        Decision::Allowed {
-            matched_rule: Some(winner.to_matched_rule()),
-        }
-    }
+fn table_bytes<T>(table: &Vec<T>, heap_bytes: impl Fn(&T) -> usize) -> usize {
+    table.capacity() * size_of::<T>() + table.iter().map(heap_bytes).sum::<usize>()
 }

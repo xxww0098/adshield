@@ -16,6 +16,7 @@ use nsh_core::{LiveRegion, TouchEvent, TouchPhase, element::ImageSrc, prelude::*
 use crate::{
     state::{AppController, OPEN_SOURCE_NOTICES_TEXT, PendingDeepLink, ToastItem, ToastKind},
     ui::{
+        filters::add_list_modal,
         icons::{
             ICON_CHECK, ICON_CLOSE, ICON_LOCK, ICON_RULE_LIST, ICON_SHIELD, ICON_SPINNER, glyph,
         },
@@ -25,12 +26,12 @@ use crate::{
         },
         theme::{
             FONT_MONO, Leading, Palette, Type, action_button, is_wide_layout, modal_shell,
-            sheen_color, sidebar_width, toast_border, toast_shadows, tone_tile,
+            sheen_color, sidebar_width, toast_border, toast_shadows_themed, tone_tile,
         },
     },
 };
 
-/// Top-center floating Toast overlay mounted inside the main content pane below `top_header`.
+/// Top-center floating Toast overlay mounted at the top of the active content pane.
 pub fn toast_overlay(ctrl: AppController) -> impl IntoElement {
     let header_bottom = ctrl.header_bottom_y;
     let esc_ctrl = ctrl.clone();
@@ -40,6 +41,7 @@ pub fn toast_overlay(ctrl: AppController) -> impl IntoElement {
             && !check_ctrl.show_privacy_consent_modal.get()
             && !check_ctrl.show_https_mitm_wizard_modal.get()
             && !check_ctrl.show_open_source_notices_modal.get()
+            && !check_ctrl.show_add_list_modal.get()
             && check_ctrl.pending_deep_link.get().is_none()
     };
 
@@ -48,9 +50,7 @@ pub fn toast_overlay(ctrl: AppController) -> impl IntoElement {
         .inset_0()
         .z_index(40)
         .pointer_events(PointerEvents::BoxNone)
-        // Top-center Toast slot positioned strictly below `top_header` + top safe area.
-        // Note: `.absolute().inset_0()` anchors to the parent's padding box (`y = 0`), while
-        // `header_bottom` records `top_header`'s height without `safe_area().top`.
+        // Top-center Toast slot positioned cleanly below top safe area (and any optional header offset).
         .child(
             view()
                 .absolute()
@@ -61,7 +61,7 @@ pub fn toast_overlay(ctrl: AppController) -> impl IntoElement {
                 .pointer_events(PointerEvents::BoxNone)
                 .style_with(move |s| {
                     let top_inset = safe_area().top.0;
-                    s.top(px(top_inset + header_bottom.get() + 8.0))
+                    s.top(px(top_inset + header_bottom.get() + 10.0))
                 })
                 .child(toast_host(ctrl)),
         )
@@ -85,11 +85,13 @@ pub fn modal_overlay(ctrl: AppController) -> impl IntoElement {
     let consent_ctrl = ctrl.clone();
     let mitm_wizard_ctrl = ctrl.clone();
     let notices_ctrl = ctrl.clone();
+    let add_list_ctrl = ctrl.clone();
     let deep_link_ctrl = ctrl;
     let has_modal = move || {
         check_ctrl.show_privacy_consent_modal.get()
             || check_ctrl.show_https_mitm_wizard_modal.get()
             || check_ctrl.show_open_source_notices_modal.get()
+            || check_ctrl.show_add_list_modal.get()
             || check_ctrl.pending_deep_link.get().is_some()
     };
 
@@ -104,6 +106,8 @@ pub fn modal_overlay(ctrl: AppController) -> impl IntoElement {
         .child(https_mitm_wizard_modal(mitm_wizard_ctrl))
         // Scrollable in-app Open-Source Licenses & Third-Party Notices viewer.
         .child(open_source_notices_modal(notices_ctrl))
+        // Filters -> Lists "Add Filter List URL" form (URL + optional name + sync).
+        .child(add_list_modal(add_list_ctrl))
         // Explicit confirmation modal for sensitive/mutating `adshield://`, `abp:`, `sdns://` deep links.
         .child(deep_link_confirm_modal(deep_link_ctrl))
         // Escape / Android Back key dismisses the top-most modal without stealing focus.
@@ -114,7 +118,9 @@ pub fn modal_overlay(ctrl: AppController) -> impl IntoElement {
                 .pointer_events(PointerEvents::None)
                 .focusable(false)
                 .on_cancel(move || {
-                    if cancel_ctrl.pending_deep_link.get_untracked().is_some() {
+                    if cancel_ctrl.show_add_list_modal.get_untracked() {
+                        cancel_ctrl.cancel_add_list_modal();
+                    } else if cancel_ctrl.pending_deep_link.get_untracked().is_some() {
                         cancel_ctrl.cancel_pending_deep_link();
                     } else if cancel_ctrl.show_https_mitm_wizard_modal.get_untracked() {
                         cancel_ctrl.cancel_https_mitm_wizard();
@@ -143,35 +149,40 @@ fn privacy_consent_modal(ctrl: AppController) -> impl IntoElement {
             let cancel = cancel_ctrl.clone();
             let close = close_ctrl.clone();
 
-            let body = scroll().flex_shrink(1.0).child(
-                view()
-                    .gap_2()
-                    .child(
-                        text(move || language.get().resolve().privacy_consent_intro())
-                            .text_size(px(Type::BODY))
-                            .line_height(px(Leading::BODY))
-                            .text_pretty()
-                            .text_color(Palette::TEXT_SECONDARY),
-                    )
-                    .child(consent_bullet(move || {
-                        SharedString::from(language.get().resolve().privacy_consent_bullet_local())
-                    }))
-                    .child(consent_bullet(move || {
-                        SharedString::from(
-                            language.get().resolve().privacy_consent_bullet_zero_data(),
-                        )
-                    }))
-                    .child(consent_bullet(move || {
-                        SharedString::from(
-                            language.get().resolve().privacy_consent_bullet_upstream(),
-                        )
-                    }))
-                    .child(consent_bullet(move || {
-                        SharedString::from(
-                            language.get().resolve().privacy_consent_bullet_control(),
-                        )
-                    })),
-            );
+            let body =
+                scroll()
+                    .flex_shrink(1.0)
+                    .child(crate::ui::theme::eager_android_scroll_body(
+                        view()
+                            .gap_2()
+                            .child(
+                                text(move || language.get().resolve().privacy_consent_intro())
+                                    .text_size(px(Type::BODY))
+                                    .line_height(px(Leading::BODY))
+                                    .text_pretty()
+                                    .text_color(Palette::TEXT_SECONDARY),
+                            )
+                            .child(consent_bullet(move || {
+                                SharedString::from(
+                                    language.get().resolve().privacy_consent_bullet_local(),
+                                )
+                            }))
+                            .child(consent_bullet(move || {
+                                SharedString::from(
+                                    language.get().resolve().privacy_consent_bullet_zero_data(),
+                                )
+                            }))
+                            .child(consent_bullet(move || {
+                                SharedString::from(
+                                    language.get().resolve().privacy_consent_bullet_upstream(),
+                                )
+                            }))
+                            .child(consent_bullet(move || {
+                                SharedString::from(
+                                    language.get().resolve().privacy_consent_bullet_control(),
+                                )
+                            })),
+                    ));
 
             let footer = view()
                 .flex_row()
@@ -277,46 +288,49 @@ fn https_mitm_wizard_modal(ctrl: AppController) -> impl IntoElement {
             let confirm = confirm_ctrl.clone();
             let cancel = cancel_ctrl.clone();
 
-            let body = scroll().flex_shrink(1.0).child(
-                view()
-                    .gap_2()
-                    .child(
-                        text(move || language.get().resolve().https_mitm_wizard_intro())
-                            .text_size(px(Type::BODY))
-                            .line_height(px(Leading::BODY))
-                            .text_pretty()
-                            .text_color(Palette::TEXT_SECONDARY),
-                    )
-                    .child(consent_bullet(move || {
-                        SharedString::from(
-                            language.get().resolve().https_mitm_wizard_bullet_local_ca(),
-                        )
-                    }))
-                    .child(consent_bullet(move || {
-                        SharedString::from(
-                            language
-                                .get()
-                                .resolve()
-                                .https_mitm_wizard_bullet_three_layer(),
-                        )
-                    }))
-                    .child(consent_bullet(move || {
-                        SharedString::from(
-                            language
-                                .get()
-                                .resolve()
-                                .https_mitm_wizard_bullet_exclusions(),
-                        )
-                    }))
-                    .child(consent_bullet(move || {
-                        SharedString::from(
-                            language
-                                .get()
-                                .resolve()
-                                .https_mitm_wizard_bullet_revocable(),
-                        )
-                    })),
-            );
+            let body =
+                scroll()
+                    .flex_shrink(1.0)
+                    .child(crate::ui::theme::eager_android_scroll_body(
+                        view()
+                            .gap_2()
+                            .child(
+                                text(move || language.get().resolve().https_mitm_wizard_intro())
+                                    .text_size(px(Type::BODY))
+                                    .line_height(px(Leading::BODY))
+                                    .text_pretty()
+                                    .text_color(Palette::TEXT_SECONDARY),
+                            )
+                            .child(consent_bullet(move || {
+                                SharedString::from(
+                                    language.get().resolve().https_mitm_wizard_bullet_local_ca(),
+                                )
+                            }))
+                            .child(consent_bullet(move || {
+                                SharedString::from(
+                                    language
+                                        .get()
+                                        .resolve()
+                                        .https_mitm_wizard_bullet_three_layer(),
+                                )
+                            }))
+                            .child(consent_bullet(move || {
+                                SharedString::from(
+                                    language
+                                        .get()
+                                        .resolve()
+                                        .https_mitm_wizard_bullet_exclusions(),
+                                )
+                            }))
+                            .child(consent_bullet(move || {
+                                SharedString::from(
+                                    language
+                                        .get()
+                                        .resolve()
+                                        .https_mitm_wizard_bullet_revocable(),
+                                )
+                            })),
+                    ));
 
             let footer = view()
                 .flex_row()
@@ -381,14 +395,14 @@ fn open_source_notices_modal(ctrl: AppController) -> impl IntoElement {
                                 .clamp(120.0, 380.0);
                             s.max_h(px(avail))
                         })
-                        .child(
+                        .child(crate::ui::theme::eager_android_scroll_body(
                             view().min_w(px(0.0)).child(
                                 text(OPEN_SOURCE_NOTICES_TEXT)
                                     .text_size(px(Type::CAPTION))
                                     .line_height(px(Leading::CAPTION))
                                     .text_color(Palette::TEXT_PRIMARY),
                             ),
-                        ),
+                        )),
                 );
             let footer =
                 view()
@@ -935,10 +949,11 @@ fn toast_host(ctrl: AppController) -> impl IntoElement {
                 .border_curve(BorderCurve::Continuous)
                 .border_1()
                 .border_color(toast_border())
+                .border_t_color(Palette::CARD_TOP_EDGE)
                 .bg_linear_to_b()
                 .gradient_from(Palette::TOAST_TOP)
                 .gradient_to(Palette::TOAST_BOTTOM)
-                .shadow(toast_shadows())
+                .style_with(|s| s.shadow(toast_shadows_themed(dark())))
                 .pl(px(8.0))
                 .pr(px(6.0))
                 .flex_row()

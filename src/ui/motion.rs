@@ -90,30 +90,37 @@ pub fn sync_spin_animation() -> KeyframeAnimation {
         .easing([0.0, 0.0, 1.0, 1.0])
 }
 
-/// Authored focal motion controller for the hero 10-lobe scalloped protection seal.
+/// Authored focal motion controller for the hero 10-lobe scalloped protection seal
+/// (Option A — Prism Detent & Kinetic Morph).
 ///
-/// - **Arming (`Paused -> Active`)**: rotates the 10-lobe scallop by one lobe pitch (`36°`)
-///   on [`shield_lock_spring`], settles the inner glyph, and emits a single non-looping
-///   concentric confirmation ring.
-/// - **Pausing (`Active -> Paused`)**: unwinds faster (`220 ms`, `EASE_OUT_EXPO`) back to `0°`
-///   and stops any in-flight confirmation ring cleanly.
-/// - **Press feedback**: compresses the inner seal (`0.92×`) without shifting the outer hit target.
-/// - **Reduce Motion**: zero rotation, zero scale bounce, zero expanding ring; preserves a
-///   legible `120 ms` glyph opacity crossfade alongside the color state change.
+/// - **Press feedback**: compresses the inner scalloped seal (`0.89×`) without shifting the hit target.
+/// - **Arming (`Paused -> Active`)**: rotates the 10-lobe scallop clockwise (`0° -> 36°`),
+///   counter-rotates the inner precision bezel (`-16° -> 0°`), morphs and untwists Play into
+///   Pause (`-22° -> 0°`, `0.78× -> 1.0×`), and lifts bezel contrast cleanly into the accent primary.
+/// - **Pausing (`Active -> Paused`)**: fuses Pause bars back into Play (`185 ms`), unwinds the
+///   scallop (`200 ms`, `EASE_OUT_EXPO`), and settles into calm matte slate.
+/// - **Reduce Motion**: zero rotation, zero scale bounce; snaps geometry and preserves a crisp
+///   `120 ms` color/opacity transition alongside the state swap.
 #[derive(Clone, Copy)]
 pub struct HeroShieldMotion {
     /// Scalloped badge rotation in degrees (`0°` paused, `36°` active).
     pub scallop_rotate: AnimatedValue,
-    /// Scalloped badge uniform scale (`1.0` at rest, `0.92` while pressed).
+    /// Scalloped badge uniform scale (`1.0` at rest, `1.045` hovered, `0.89` pressed).
     pub scallop_scale: AnimatedValue,
+    /// Inner counter-detent precision bezel & compass notches rotation in degrees (`-16° -> 0°`).
+    pub inner_bezel_rotate: AnimatedValue,
+    /// Seal fill & bezel highlight progress (`0.0` paused slate, `1.0` active primary).
+    pub seal_progress: AnimatedValue,
+    /// Center Play <-> Pause vector path morph (`0.0` Play, `1.0` Pause).
+    pub glyph_morph: AnimatedValue,
     /// Center Pause/Play glyph scale for crisp swap settle.
     pub glyph_scale: AnimatedValue,
+    /// Center Pause/Play glyph kinetic twist in degrees (`-22° -> 0°` arm, `+14° -> 0°` disarm).
+    pub glyph_rotate: AnimatedValue,
     /// Center Pause/Play glyph opacity crossfade.
     pub glyph_opacity: AnimatedValue,
-    /// One-shot confirmation ring scale on arming (`0.90 -> 1.36`).
-    pub halo_scale: AnimatedValue,
-    /// One-shot confirmation ring opacity (`0.0` at rest; `0.30 -> 0.0` on arming).
-    pub halo_opacity: AnimatedValue,
+    /// Inner precision bezel opacity (`0.14` paused, `0.30` active).
+    pub rim_opacity: AnimatedValue,
     /// Tracks whether the toggle originated from a direct touch/pointer press so arming
     /// springs smoothly out of the compressed press without a double-dip hitch.
     pressed_down: Signal<bool>,
@@ -129,10 +136,13 @@ impl HeroShieldMotion {
         let motion = Self {
             scallop_rotate: animated_value(if initial { SCALLOP_LOCK_DEGREES } else { 0.0 }),
             scallop_scale: animated_value(1.0),
+            inner_bezel_rotate: animated_value(0.0),
+            seal_progress: animated_value(if initial { 1.0 } else { 0.0 }),
+            glyph_morph: animated_value(if initial { 1.0 } else { 0.0 }),
             glyph_scale: animated_value(1.0),
+            glyph_rotate: animated_value(0.0),
             glyph_opacity: animated_value(1.0),
-            halo_scale: animated_value(0.90),
-            halo_opacity: animated_value(0.0),
+            rim_opacity: animated_value(if initial { 0.30 } else { 0.14 }),
             pressed_down: signal(false),
             hovered: signal(false),
         };
@@ -153,51 +163,92 @@ impl HeroShieldMotion {
             motion.pressed_down.set(false);
 
             if reduced {
-                motion.settle_reduced_static(now);
+                motion.scallop_rotate.stop();
+                motion.scallop_scale.stop();
+                motion.inner_bezel_rotate.stop();
+                motion.glyph_morph.stop();
+                motion.glyph_scale.stop();
+                motion.glyph_rotate.stop();
+                motion
+                    .scallop_rotate
+                    .set(if now { SCALLOP_LOCK_DEGREES } else { 0.0 });
+                motion.scallop_scale.set(1.0);
+                motion.inner_bezel_rotate.set(0.0);
+                motion.glyph_morph.set(if now { 1.0 } else { 0.0 });
+                motion.glyph_scale.set(1.0);
+                motion.glyph_rotate.set(0.0);
+
                 motion.glyph_opacity.set(0.5);
                 let _ = motion
                     .glyph_opacity
                     .timing(1.0, DURATION_REDUCED_MS, Easing::EaseOut);
+                let _ = motion.seal_progress.timing(
+                    if now { 1.0 } else { 0.0 },
+                    DURATION_REDUCED_MS,
+                    Easing::EaseOut,
+                );
+                let _ = motion.rim_opacity.timing(
+                    if now { 0.30 } else { 0.14 },
+                    DURATION_REDUCED_MS,
+                    Easing::EaseOut,
+                );
                 return;
             }
 
-            if now {
-                let _ = motion
-                    .scallop_rotate
-                    .spring(SCALLOP_LOCK_DEGREES, shield_lock_spring());
-                if !from_press {
-                    motion.scallop_scale.set(0.93);
-                }
-                let _ = motion.scallop_scale.spring(1.0, shield_lock_spring());
-                motion.glyph_scale.set(0.78);
-                let _ = motion.glyph_scale.spring(1.0, control_spring());
-                motion.glyph_opacity.set(0.35);
-                let _ = motion.glyph_opacity.timing(1.0, 170.0, EASE_OUT_EXPO);
-
-                motion.halo_scale.set(0.90);
-                motion.halo_opacity.set(0.30);
-                let _ = Animation::parallel([
-                    Animation::timing(&motion.halo_scale, 1.38, Timing::new(400.0, EASE_OUT_EXPO)),
-                    Animation::timing(&motion.halo_opacity, 0.0, Timing::new(400.0, EASE_OUT_EXPO)),
-                ])
-                .start();
+            let rest_scale = if motion.hovered.get_untracked() {
+                1.045
             } else {
+                1.0
+            };
+
+            if now {
+                let _ = motion.seal_progress.timing(1.0, 220.0, EASE_OUT_EXPO);
+                let _ = motion.scallop_rotate.spring(
+                    SCALLOP_LOCK_DEGREES,
+                    Spring::from_stiffness(280.0).damping_ratio(0.60),
+                );
+                if !from_press {
+                    motion.scallop_scale.set(0.90);
+                }
+                let _ = motion.scallop_scale.spring(
+                    rest_scale,
+                    Spring::from_stiffness(310.0).damping_ratio(0.60),
+                );
+                motion.inner_bezel_rotate.set(-16.0);
+                let _ = motion
+                    .inner_bezel_rotate
+                    .spring(0.0, Spring::from_stiffness(260.0).damping_ratio(0.64));
+                let _ = motion.glyph_morph.timing(1.0, 220.0, EASE_OUT_EXPO);
+                motion.glyph_scale.set(0.78);
+                let _ = motion
+                    .glyph_scale
+                    .spring(1.0, Spring::from_stiffness(300.0).damping_ratio(0.60));
+                motion.glyph_rotate.set(-22.0);
+                let _ = motion
+                    .glyph_rotate
+                    .spring(0.0, Spring::from_stiffness(270.0).damping_ratio(0.64));
+                motion.glyph_opacity.set(0.65);
+                let _ = motion.glyph_opacity.timing(1.0, 160.0, EASE_OUT_EXPO);
+                let _ = motion.rim_opacity.timing(0.30, 220.0, EASE_OUT_EXPO);
+            } else {
+                let _ = motion.seal_progress.timing(0.0, 200.0, EASE_OUT_EXPO);
                 let _ = motion.scallop_rotate.timing(0.0, 200.0, EASE_OUT_EXPO);
                 let _ = motion
                     .scallop_scale
-                    .timing(1.0, DURATION_EXIT_MS, EASE_OUT_EXPO);
+                    .timing(rest_scale, 150.0, EASE_OUT_EXPO);
+                let _ = motion.inner_bezel_rotate.timing(0.0, 180.0, EASE_OUT_EXPO);
+                let _ = motion.glyph_morph.timing(0.0, 185.0, EASE_OUT_EXPO);
                 motion.glyph_scale.set(0.84);
-                let _ = motion
-                    .glyph_scale
-                    .timing(1.0, DURATION_EXIT_MS, EASE_OUT_EXPO);
-                motion.glyph_opacity.set(0.45);
+                let _ = motion.glyph_scale.timing(1.0, 160.0, EASE_OUT_EXPO);
+                motion.glyph_rotate.set(14.0);
+                let _ = motion.glyph_rotate.timing(0.0, 185.0, EASE_OUT_EXPO);
+                motion.glyph_opacity.set(0.70);
                 let _ = motion
                     .glyph_opacity
                     .timing(1.0, DURATION_EXIT_MS, EASE_OUT_EXPO);
-                motion.halo_scale.stop();
-                motion.halo_opacity.stop();
-                motion.halo_scale.set(0.90);
-                motion.halo_opacity.set(0.0);
+                let _ = motion
+                    .rim_opacity
+                    .timing(0.14, DURATION_EXIT_MS, EASE_OUT_EXPO);
             }
         });
 
@@ -228,11 +279,12 @@ impl HeroShieldMotion {
         if reduce_motion() {
             return;
         }
-        let _ = self.scallop_scale.timing(0.91, 80.0, Easing::EaseOut);
+        let _ = self.scallop_scale.timing(0.89, 85.0, Easing::EaseOut);
     }
 
     /// Releases the inner scalloped seal smoothly if no toggle replaced it.
     pub fn press_up(&self) {
+        self.pressed_down.set(false);
         if reduce_motion() {
             self.scallop_scale.set(1.0);
             return;
@@ -248,15 +300,21 @@ impl HeroShieldMotion {
     fn settle_reduced_static(&self, active: bool) {
         self.scallop_rotate.stop();
         self.scallop_scale.stop();
+        self.inner_bezel_rotate.stop();
+        self.seal_progress.stop();
+        self.glyph_morph.stop();
         self.glyph_scale.stop();
-        self.halo_scale.stop();
-        self.halo_opacity.stop();
+        self.glyph_rotate.stop();
+        self.rim_opacity.stop();
         self.scallop_rotate
             .set(if active { SCALLOP_LOCK_DEGREES } else { 0.0 });
         self.scallop_scale.set(1.0);
+        self.inner_bezel_rotate.set(0.0);
+        self.seal_progress.set(if active { 1.0 } else { 0.0 });
+        self.glyph_morph.set(if active { 1.0 } else { 0.0 });
         self.glyph_scale.set(1.0);
-        self.halo_scale.set(0.90);
-        self.halo_opacity.set(0.0);
+        self.glyph_rotate.set(0.0);
+        self.rim_opacity.set(if active { 0.30 } else { 0.14 });
     }
 }
 
@@ -332,6 +390,66 @@ pub fn live_dot_opacity(active: Signal<bool>) -> AnimatedValue {
     opacity
 }
 
+/// Foreground-only radar pulse ring `(scale, opacity)` paired behind [`live_dot_opacity`].
+///
+/// Expands cleanly (`1.0 -> 2.15`, `0.48 -> 0.0`) at 24 Hz over 2.6 s only while protection is
+/// active, Reduce Motion is off, and the app is foregrounded. Stays hidden `(1.0, 0.0)` otherwise.
+#[must_use]
+pub fn live_dot_halo(active: Signal<bool>) -> (AnimatedValue, AnimatedValue) {
+    let scale = animated_value(1.0);
+    let opacity = animated_value(0.0);
+
+    let scale_anim = Animation::keyframes(
+        &scale,
+        [
+            Keyframe::at(0.0, 1.0),
+            Keyframe::at(0.65, 2.15),
+            Keyframe::at(1.0, 2.15),
+        ],
+        KeyframeTiming::new(2600.0)
+            .easing(EASE_OUT_EXPO)
+            .infinite()
+            .frame_rate(24.0),
+    );
+    let opacity_anim = Animation::keyframes(
+        &opacity,
+        [
+            Keyframe::at(0.0, 0.48),
+            Keyframe::at(0.65, 0.0),
+            Keyframe::at(1.0, 0.0),
+        ],
+        KeyframeTiming::new(2600.0)
+            .easing(Easing::EaseOut)
+            .infinite()
+            .frame_rate(24.0),
+    );
+
+    let loop_scale = scale_anim.clone();
+    let loop_opacity = opacity_anim.clone();
+    effect(move || {
+        let win_visible =
+            nsh_core::element::desktop::window_state().is_none_or(|s| s.visible && !s.minimized);
+        let should_pulse =
+            active.get() && !reduce_motion() && lifecycle() == Lifecycle::Active && win_visible;
+        if should_pulse {
+            let _ = loop_scale.start();
+            let _ = loop_opacity.start();
+        } else {
+            loop_scale.stop();
+            loop_opacity.stop();
+            scale.set(1.0);
+            opacity.set(0.0);
+        }
+    });
+
+    cleanup(move || {
+        scale_anim.stop();
+        opacity_anim.stop();
+    });
+
+    (scale, opacity)
+}
+
 /// Subtle reveal animation for newly mounted transient UI (status notice, inspection verdict,
 /// modal cards). Drops spatial offset under Reduce Motion while keeping opacity confirmation.
 #[must_use]
@@ -351,6 +469,29 @@ pub fn reveal_on_mount(offset_y: f32, duration_ms: f32) -> (AnimatedValue, Anima
     }
 
     (opacity, translate_y)
+}
+
+/// Crisp scale + vertical settle reveal for centered modal dialogs (`opacity`, `translate_y`, `scale`).
+/// Under Reduce Motion, performs a calm opacity fade with static geometry (`0.0`, `1.0`).
+#[must_use]
+pub fn reveal_modal_on_mount() -> (AnimatedValue, AnimatedValue, AnimatedValue) {
+    let opacity = animated_value(0.0);
+    let reduced = reduce_motion();
+    let translate_y = animated_value(if reduced { 0.0 } else { 10.0 });
+    let scale = animated_value(if reduced { 1.0 } else { 0.96 });
+
+    if reduced {
+        let _ = opacity.timing(1.0, DURATION_REDUCED_MS, Easing::EaseOut);
+    } else {
+        let _ = Animation::parallel([
+            Animation::timing(&opacity, 1.0, Timing::new(180.0, EASE_OUT_EXPO)),
+            Animation::timing(&translate_y, 0.0, Timing::new(200.0, EASE_OUT_EXPO)),
+            Animation::timing(&scale, 1.0, Timing::new(200.0, EASE_OUT_EXPO)),
+        ])
+        .start();
+    }
+
+    (opacity, translate_y, scale)
 }
 
 /// Brief tactile confirmation when an already-mounted surface updates its content
@@ -603,70 +744,112 @@ pub fn animated_ratio(ratio_fn: impl Fn() -> f32 + 'static) -> AnimatedValue {
     ratio
 }
 
-/// Foreground-gated concentric sonar ring + live block-intercept shockwave
-/// rendered behind the 10-lobe scalloped hero toggle seal.
+const SHEEN_EASE: Easing = Easing::Bezier(0.42, 0.0, 0.58, 1.0);
+
+fn is_foreground_visible() -> bool {
+    let win_visible =
+        nsh_core::element::desktop::window_state().is_none_or(|s| s.visible && !s.minimized);
+    lifecycle() == Lifecycle::Active && win_visible
+}
+
+/// Foreground-gated soft bay glow, transient toggle-ON dual shockwave rings, diagonal
+/// light sheen sweep, and live block-intercept feedback for Option A (`Prism Detent`).
+///
+/// Zero continuous idle animation loops: rests completely static when active or paused.
 #[derive(Clone, Copy)]
 pub struct HeroFieldMotion {
-    /// Ambient sonar ring radius (`32 -> 56 pt`) while protection is active.
-    pub ambient_radius: AnimatedValue,
-    /// Ambient sonar ring opacity (`0.0 -> 0.16 -> 0.0`).
-    pub ambient_alpha: AnimatedValue,
-    /// Reactive shockwave ring radius (`34 -> 62 pt`) on new blocked queries.
-    pub intercept_radius: AnimatedValue,
-    /// Reactive shockwave ring opacity (`0.36 -> 0.0`).
-    pub intercept_alpha: AnimatedValue,
+    /// Soft borderless bay ambient glow intensity (`0.0` paused -> `1.0` active).
+    pub ambient_glow: AnimatedValue,
+    /// Primary toggle-ON ring expansion (`0.0 -> 1.0`, resting at `1.0` with `alpha = 0`).
+    pub pulse1_progress: AnimatedValue,
+    /// Staggered secondary toggle-ON ring expansion (`0.0 -> 1.0`, resting at `1.0` with `alpha = 0`).
+    pub pulse2_progress: AnimatedValue,
+    /// Diagonal specular sheen sweep across the clipped 10-lobe seal (`0.0 -> 1.0`, resting at `1.0`).
+    pub sheen_progress: AnimatedValue,
+    /// Live blocked-query intercept shockwave expansion (`0.0 -> 1.0`, resting at `1.0`).
+    pub intercept_progress: AnimatedValue,
+    /// Subtle seal micro-pop scale on live blocked-query intercepts (`1.045 -> 1.0`).
+    pub intercept_scale: AnimatedValue,
 }
 
 impl HeroFieldMotion {
-    /// Wires foreground-only ambient sonar and reactive intercept pulses.
+    /// Wires bay ambient glow, toggle-ON dual pulse + sheen, and foreground intercept feedback.
     #[must_use]
     pub fn new(active: Signal<bool>, blocked_queries: impl Fn() -> u64 + 'static) -> Self {
-        let ambient_radius = animated_value(32.0);
-        let ambient_alpha = animated_value(0.0);
-        let intercept_radius = animated_value(34.0);
-        let intercept_alpha = animated_value(0.0);
+        let initial = active.get_untracked();
+        let ambient_glow = animated_value(if initial { 1.0 } else { 0.0 });
+        let pulse1_progress = animated_value(1.0);
+        let pulse2_progress = animated_value(1.0);
+        let sheen_progress = animated_value(1.0);
+        let intercept_progress = animated_value(1.0);
+        let intercept_scale = animated_value(1.0);
 
-        let r_anim = Animation::keyframes(
-            &ambient_radius,
-            [
-                Keyframe::at(0.0, 32.0),
-                Keyframe::at(0.72, 56.0),
-                Keyframe::at(1.0, 56.0),
-            ],
-            KeyframeTiming::new(2600.0)
-                .easing(EASE_OUT_EXPO)
-                .infinite()
-                .frame_rate(24.0),
-        );
-        let a_anim = Animation::keyframes(
-            &ambient_alpha,
-            [
-                Keyframe::at(0.0, 0.0),
-                Keyframe::at(0.18, 0.16),
-                Keyframe::at(0.72, 0.0),
-                Keyframe::at(1.0, 0.0),
-            ],
-            KeyframeTiming::new(2600.0)
-                .easing(Easing::EaseOut)
-                .infinite()
-                .frame_rate(24.0),
-        );
+        let settle_transients = move || {
+            pulse1_progress.stop();
+            pulse2_progress.stop();
+            sheen_progress.stop();
+            intercept_progress.stop();
+            intercept_scale.stop();
+            pulse1_progress.set(1.0);
+            pulse2_progress.set(1.0);
+            sheen_progress.set(1.0);
+            intercept_progress.set(1.0);
+            intercept_scale.set(1.0);
+        };
 
-        let r_loop = r_anim.clone();
-        let a_loop = a_anim.clone();
+        let prev_active = Cell::new(initial);
         effect(move || {
-            let win_visible = nsh_core::element::desktop::window_state()
-                .is_none_or(|s| s.visible && !s.minimized);
-            let run =
-                active.get() && !reduce_motion() && lifecycle() == Lifecycle::Active && win_visible;
-            if run {
-                let _ = r_loop.start();
-                let _ = a_loop.start();
+            let now = active.get();
+            let prev = prev_active.replace(now);
+
+            if reduce_motion() {
+                ambient_glow.stop();
+                settle_transients();
+                if prev == now {
+                    ambient_glow.set(if now { 1.0 } else { 0.0 });
+                } else {
+                    let _ = ambient_glow.timing(
+                        if now { 1.0 } else { 0.0 },
+                        DURATION_REDUCED_MS,
+                        Easing::EaseOut,
+                    );
+                }
+                return;
+            }
+
+            if prev == now {
+                return;
+            }
+
+            if now {
+                if is_foreground_visible() {
+                    let _ = ambient_glow.timing(1.0, 240.0, EASE_OUT_EXPO);
+                    pulse1_progress.stop();
+                    pulse2_progress.stop();
+                    sheen_progress.stop();
+                    pulse1_progress.set(0.0);
+                    pulse2_progress.set(0.0);
+                    sheen_progress.set(0.0);
+                    let _ = Animation::parallel([
+                        Animation::timing(&pulse1_progress, 1.0, Timing::new(480.0, EASE_OUT_EXPO)),
+                        Animation::timing(
+                            &pulse2_progress,
+                            1.0,
+                            Timing {
+                                delay_ms: 65.0,
+                                ..Timing::new(415.0, EASE_OUT_EXPO)
+                            },
+                        ),
+                        Animation::timing(&sheen_progress, 1.0, Timing::new(380.0, SHEEN_EASE)),
+                    ])
+                    .start();
+                } else {
+                    ambient_glow.set(1.0);
+                    settle_transients();
+                }
             } else {
-                r_loop.stop();
-                a_loop.stop();
-                ambient_radius.set(32.0);
-                ambient_alpha.set(0.0);
+                let _ = ambient_glow.timing(0.0, 200.0, EASE_OUT_EXPO);
+                settle_transients();
             }
         });
 
@@ -674,38 +857,43 @@ impl HeroFieldMotion {
         effect(move || {
             let next = blocked_queries();
             let prev = prev_blocked.replace(next);
-            let win_visible = nsh_core::element::desktop::window_state()
-                .is_none_or(|s| s.visible && !s.minimized);
-            if next > prev
-                && active.get_untracked()
-                && !reduce_motion()
-                && lifecycle() == Lifecycle::Active
-                && win_visible
+            if next > prev && active.get_untracked() && !reduce_motion() && is_foreground_visible()
             {
-                intercept_radius.stop();
-                intercept_alpha.stop();
-                intercept_radius.set(34.0);
-                intercept_alpha.set(0.36);
+                intercept_progress.stop();
+                sheen_progress.stop();
+                intercept_scale.stop();
+                intercept_progress.set(0.0);
+                sheen_progress.set(0.0);
+                intercept_scale.set(1.045);
                 let _ = Animation::parallel([
-                    Animation::timing(&intercept_radius, 62.0, Timing::new(420.0, EASE_OUT_EXPO)),
-                    Animation::timing(&intercept_alpha, 0.0, Timing::new(420.0, EASE_OUT_EXPO)),
+                    Animation::timing(&intercept_progress, 1.0, Timing::new(440.0, EASE_OUT_EXPO)),
+                    Animation::timing(&sheen_progress, 1.0, Timing::new(440.0, SHEEN_EASE)),
+                    Animation::spring(
+                        &intercept_scale,
+                        1.0,
+                        Spring::from_stiffness(320.0).damping_ratio(0.60),
+                    ),
                 ])
                 .start();
             }
         });
 
         cleanup(move || {
-            r_anim.stop();
-            a_anim.stop();
-            intercept_radius.stop();
-            intercept_alpha.stop();
+            ambient_glow.stop();
+            pulse1_progress.stop();
+            pulse2_progress.stop();
+            sheen_progress.stop();
+            intercept_progress.stop();
+            intercept_scale.stop();
         });
 
         Self {
-            ambient_radius,
-            ambient_alpha,
-            intercept_radius,
-            intercept_alpha,
+            ambient_glow,
+            pulse1_progress,
+            pulse2_progress,
+            sheen_progress,
+            intercept_progress,
+            intercept_scale,
         }
     }
 }

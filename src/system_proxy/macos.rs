@@ -176,8 +176,6 @@ fn bypass_with_local(original: &Fields) -> Option<Value> {
     Some(Value::Array(entries))
 }
 
-const EXPORT_HINT: &str = "Use Filters → Export → DNS Rules with your VPN.";
-
 fn has_invalid_proxy_flags(fields: &Fields) -> bool {
     [
         "HTTPEnable",
@@ -207,14 +205,10 @@ fn inspect_proxy_fields(
     dormant: &mut bool,
 ) -> Result<(), String> {
     if has_invalid_proxy_flags(fields) {
-        return Err(format!(
-            "Cannot determine proxy ownership for {label}. {EXPORT_HINT}"
-        ));
+        return Err(format!("Cannot determine proxy ownership for {label}."));
     }
     if has_auto_proxy_enabled(fields) {
-        return Err(format!(
-            "Automatic proxy configuration is active. {EXPORT_HINT}"
-        ));
+        return Err("Automatic proxy configuration is active.".to_owned());
     }
     for proto in ["HTTPS", "HTTP", "SOCKS"] {
         let ep = endpoint(fields, proto);
@@ -227,9 +221,7 @@ fn inspect_proxy_fields(
             } else {
                 ep.as_http_upstream(self_port)
             };
-            endpoints.push(
-                up.ok_or_else(|| format!("Unsupported system proxy endpoint. {EXPORT_HINT}"))?,
-            );
+            endpoints.push(up.ok_or_else(|| "Unsupported system proxy endpoint.".to_owned())?);
         } else if check_dormant
             && proto != "SOCKS"
             && !ep.host.is_empty()
@@ -278,15 +270,11 @@ fn route(
     )?;
     if let Some(scoped) = effective.get("__SCOPED__") {
         let Some(map) = scoped.as_object() else {
-            return Err(format!(
-                "Cannot determine proxy ownership for system proxy. {EXPORT_HINT}"
-            ));
+            return Err("Cannot determine proxy ownership for system proxy.".to_owned());
         };
         for (iface, raw) in map {
             let Some(fields) = raw.as_object() else {
-                return Err(format!(
-                    "Cannot determine proxy ownership for {iface}. {EXPORT_HINT}"
-                ));
+                return Err(format!("Cannot determine proxy ownership for {iface}."));
             };
             inspect_proxy_fields(
                 fields,
@@ -306,9 +294,7 @@ fn route(
             !up.display_addr()
                 .eq_ignore_ascii_case(&first.display_addr())
         }) {
-            return Err(format!(
-                "Multiple system proxy endpoints are active. {EXPORT_HINT}"
-            ));
+            return Err("Multiple system proxy endpoints are active.".to_owned());
         }
     }
     let os_configured = upstream.is_none() && !dormant;

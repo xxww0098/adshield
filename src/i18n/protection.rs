@@ -58,22 +58,13 @@ impl Lang {
     }
 
     #[must_use]
-    pub const fn manual_proxy_status(self) -> (&'static str, &'static str) {
+    pub const fn manual_proxy_status(self) -> &'static str {
         match self {
-            Self::En => (
-                "Local Proxy Ready",
-                "Filters apps that use the AdShield proxy.",
-            ),
-            Self::ZhHans => ("本地代理已就绪", "仅过滤使用 AdShield 代理的应用。"),
-            Self::ZhHant => ("本機代理已就緒", "僅過濾使用 AdShield 代理的應用程式。"),
-            Self::Ja => (
-                "ローカルプロキシ準備完了",
-                "AdShield のプロキシを使うアプリを保護します。",
-            ),
-            Self::Ko => (
-                "로컬 프록시 준비됨",
-                "AdShield 프록시를 사용하는 앱을 필터링합니다.",
-            ),
+            Self::En => "Local Proxy Ready",
+            Self::ZhHans => "本地代理已就绪",
+            Self::ZhHant => "本機代理已就緒",
+            Self::Ja => "ローカルプロキシ準備完了",
+            Self::Ko => "로컬 프록시 준비됨",
         }
     }
 
@@ -163,64 +154,57 @@ impl Lang {
         }
     }
 
+    /// Single-line desktop proxy summary rendered under the protection overview header.
+    ///
+    /// Every arm must stay within one `Leading::LABEL` line (`PROSE_MAX_WIDTH` is wider than the
+    /// bento column): the overview card shares a stretched row with the recent-queries card, so a
+    /// wrapping sentence grows both cards. When an existing proxy owns the system proxy, the
+    /// actionable browser address is rendered next to this summary as an `inline_copy_chip`
+    /// instead of being repeated inside it.
     #[must_use]
     pub fn fmt_desktop_proxy_route(self, addr: &str, chained_upstream: Option<&str>) -> String {
         match (self, chained_upstream) {
-            (Self::En, Some(up)) => format!(
-                "Your system proxy is {up}. Set your browser proxy to {addr} to filter before forwarding to {up}."
-            ),
-            (Self::En, None) => {
-                format!("System proxy active ({addr}) — filtering trackers and telemetry locally.")
-            }
-            (Self::ZhHans, Some(up)) => format!(
-                "系统代理由 {up} 管理。将浏览器代理设为 {addr}，过滤后的流量会转发至 {up}。"
-            ),
-            (Self::ZhHans, None) => {
-                format!("已自动接管系统代理（{addr}），本地隐私与追踪过滤正在实时运行。")
-            }
-            (Self::ZhHant, Some(up)) => format!(
-                "系統代理由 {up} 管理。將瀏覽器代理設為 {addr}，過濾後的流量會轉送至 {up}。"
-            ),
-            (Self::ZhHant, None) => {
-                format!("已自動接管系統代理（{addr}），本機隱私與追蹤過濾正在即時執行。")
-            }
-            (Self::Ja, Some(up)) => format!(
-                "システムプロキシは {up} です。ブラウザのプロキシを {addr} に設定すると、フィルタ後に {up} へ転送します。"
-            ),
-            (Self::Ja, None) => {
-                format!(
-                    "システムプロキシ有効（{addr}）— トラッカーとテレメトリをローカルで保護中。"
-                )
-            }
-            (Self::Ko, Some(up)) => format!(
-                "시스템 프록시는 {up}입니다. 브라우저 프록시를 {addr}로 설정하면 필터링 후 {up}로 전달합니다."
-            ),
-            (Self::Ko, None) => {
-                format!(
-                    "시스템 프록시 활성({addr}) — 추적기 및 텔레메트리를 로컬에서 실시간 필터링 중입니다."
-                )
-            }
+            (Self::En, Some(up)) => format!("System proxy {up}"),
+            (Self::En, None) => format!("System proxy {addr} · filtering live"),
+
+            (Self::ZhHans, Some(up)) => format!("系统代理 {up}"),
+            (Self::ZhHans, None) => format!("已自动接管系统代理 {addr} · 过滤运行中"),
+
+            (Self::ZhHant, Some(up)) => format!("系統代理 {up}"),
+            (Self::ZhHant, None) => format!("已自動接管系統代理 {addr} · 過濾執行中"),
+
+            (Self::Ja, Some(up)) => format!("プロキシ {up}"),
+            (Self::Ja, None) => format!("プロキシ引き継ぎ済み {addr} · フィルタ稼働中"),
+
+            (Self::Ko, Some(up)) => format!("프록시 {up}"),
+            (Self::Ko, None) => format!("시스템 프록시 인계됨 {addr} · 필터링 실행 중"),
         }
     }
 
+    /// Label prefix of the compact browser-proxy copy chip shown beside
+    /// [`Self::fmt_desktop_proxy_route`] when an existing proxy owns the system proxy.
     #[must_use]
-    pub fn fmt_desktop_proxy_manual(self, addr: &str) -> String {
+    pub const fn browser_proxy_chip_label(self) -> &'static str {
         match self {
-            Self::En => format!(
-                "Local filter proxy running on {addr} — point system or browser proxy here to filter traffic."
-            ),
-            Self::ZhHans => {
-                format!("本地过滤代理已运行（{addr}），将系统或浏览器代理指向该地址即可开始拦截。")
-            }
-            Self::ZhHant => {
-                format!("本機過濾代理已執行（{addr}），將系統或瀏覽器代理指向此位址即可開始封鎖。")
-            }
-            Self::Ja => format!(
-                "ローカルフィルタプロキシ稼働中（{addr}）。システムまたはブラウザのプロキシに設定してください。"
-            ),
-            Self::Ko => format!(
-                "로컬 필터 프록시 실행 중({addr}) — 시스템 또는 브라우저 프록시로 설정해 차단하세요."
-            ),
+            Self::En => "Browser",
+            Self::ZhHans => "浏览器",
+            Self::ZhHant => "瀏覽器",
+            Self::Ja => "ブラウザ",
+            Self::Ko => "브라우저",
+        }
+    }
+
+    /// Single-line note for manual proxy mode (Windows/Linux, or a system proxy AdShield left
+    /// alone). The actionable address is rendered beside it as an `inline_copy_chip`, so this
+    /// stays short enough not to grow the shared bento row.
+    #[must_use]
+    pub const fn desktop_proxy_manual_note(self) -> &'static str {
+        match self {
+            Self::En => "System proxy unchanged",
+            Self::ZhHans => "未接管系统代理",
+            Self::ZhHant => "未接管系統代理",
+            Self::Ja => "システムプロキシ未接管",
+            Self::Ko => "시스템 프록시 미인계",
         }
     }
 
@@ -287,9 +271,7 @@ impl Lang {
             (Self::En, Os::MacOs | Os::Linux | Os::Windows) => {
                 "On-device encrypted DNS & tracker firewall ready with quiet system tray controls."
             }
-            (Self::En, Os::Web) => {
-                "In-browser filter engine ready to inspect domains and export Safari / DNS profiles."
-            }
+            (Self::En, Os::Web) => "Inspect domains with the in-browser filter engine.",
 
             (Self::ZhHans, Os::Ios | Os::Android) => {
                 "使用 Mihomo 客户端时，可选择「与现有 VPN 共用」在本机过滤域名。"
@@ -297,9 +279,7 @@ impl Lang {
             (Self::ZhHans, Os::MacOs | Os::Linux | Os::Windows) => {
                 "本机隐私过滤引擎已就绪，支持菜单栏 / 系统托盘一键开关。"
             }
-            (Self::ZhHans, Os::Web) => {
-                "本地过滤引擎已就绪，可随时检测域名或导出 Safari / DNS 配置文件。"
-            }
+            (Self::ZhHans, Os::Web) => "在浏览器中使用规则检测器检查域名。",
 
             (Self::ZhHant, Os::Ios | Os::Android) => {
                 "使用 Mihomo 用戶端時，可選擇「與現有 VPN 共用」在本機過濾網域。"
@@ -307,9 +287,7 @@ impl Lang {
             (Self::ZhHant, Os::MacOs | Os::Linux | Os::Windows) => {
                 "本機隱私過濾引擎已就緒，支援選單列 / 系統匣一鍵開關。"
             }
-            (Self::ZhHant, Os::Web) => {
-                "本機過濾引擎已就緒，可隨時檢測網域或匯出 Safari / DNS 設定檔。"
-            }
+            (Self::ZhHant, Os::Web) => "在瀏覽器中使用規則檢測器檢查網域。",
 
             (Self::Ja, Os::Ios | Os::Android) => {
                 "Mihomo をお使いの場合、「利用中の VPN と併用」で端末内のドメインフィルタを利用できます。"
@@ -317,9 +295,7 @@ impl Lang {
             (Self::Ja, Os::MacOs | Os::Linux | Os::Windows) => {
                 "ローカルプライバシー保護エンジン準備完了。トレイからワンクリックで切替可能。"
             }
-            (Self::Ja, Os::Web) => {
-                "ブラウザ上でルール検査と Safari / DNS プロファイル出力を利用できます。"
-            }
+            (Self::Ja, Os::Web) => "ブラウザのルール検査でドメインを確認できます。",
 
             (Self::Ko, Os::Ios | Os::Android) => {
                 "Mihomo 사용자는 ‘기존 VPN과 함께 사용’을 선택해 기기에서 도메인을 필터링할 수 있습니다."
@@ -327,9 +303,7 @@ impl Lang {
             (Self::Ko, Os::MacOs | Os::Linux | Os::Windows) => {
                 "로컬 개인정보 보호 엔진이 준비되었으며 시스템 트레이에서 간편하게 제어할 수 있습니다."
             }
-            (Self::Ko, Os::Web) => {
-                "브라우저 내 필터 엔진으로 도메인 검사 및 Safari / DNS 프로필 내보내기가 가능합니다."
-            }
+            (Self::Ko, Os::Web) => "브라우저의 규칙 검사기로 도메인을 확인할 수 있습니다.",
         }
     }
 
@@ -366,6 +340,11 @@ impl Lang {
         }
     }
 
+    /// Protection-overview badge for the "Filter Lists & Local Files" pillar.
+    ///
+    /// `synced` must count sources that are *enabled and actually contribute rules*
+    /// (`enabled && rule_count > 0`), which is stricter than the hero card's switch count.
+    /// Callers must not feed the hero numerator here.
     #[must_use]
     pub fn fmt_pillar_sources_badge(self, synced: usize, total: usize) -> String {
         if total == 0 {
@@ -381,8 +360,8 @@ impl Lang {
             Self::En => format!("{synced}/{total} active"),
             Self::ZhHans => format!("{synced}/{total} 生效"),
             Self::ZhHant => format!("{synced}/{total} 生效"),
-            Self::Ja => format!("{synced}/{total} 有効"),
-            Self::Ko => format!("{synced}/{total} 활성"),
+            Self::Ja => format!("{synced}/{total} 反映"),
+            Self::Ko => format!("{synced}/{total} 적용"),
         }
     }
 
@@ -435,17 +414,6 @@ impl Lang {
             Self::Ko => {
                 "암호화 DNS가 준비되었습니다(내장 목록 없음). 필터 URL 추가, 파일 가져오기 또는 사용자 규칙으로 필터링을 시작하세요."
             }
-        }
-    }
-
-    #[must_use]
-    pub const fn btn_add_rule_source(self) -> &'static str {
-        match self {
-            Self::En => "Add Filter List",
-            Self::ZhHans => "添加规则列表",
-            Self::ZhHant => "新增規則清單",
-            Self::Ja => "フィルタを追加",
-            Self::Ko => "필터 추가",
         }
     }
 
@@ -775,21 +743,11 @@ impl Lang {
     #[must_use]
     pub const fn recent_queries_empty(self) -> &'static str {
         match self {
-            Self::En => {
-                "No queries yet — test a domain in Rule Inspector or start the local DNS proxy in Settings."
-            }
-            Self::ZhHans => {
-                "暂无查询记录 — 可在规则检测器中测试域名，或在设置中启动本地 DNS 代理。"
-            }
-            Self::ZhHant => {
-                "尚無查詢記錄 — 可在規則檢測器中測試網域，或在設定中啟動本機 DNS 代理。"
-            }
-            Self::Ja => {
-                "クエリはまだありません — ルールチェッカーで検査するか、設定でローカル DNS プロキシを起動してください。"
-            }
-            Self::Ko => {
-                "아직 쿼리가 없습니다 — 규칙 검사기에서 도메인을 테스트하거나 설정에서 로컬 DNS 프록시를 시작하세요."
-            }
+            Self::En => "No queries yet",
+            Self::ZhHans => "暂无查询记录",
+            Self::ZhHant => "尚無查詢記錄",
+            Self::Ja => "クエリ記録はまだありません",
+            Self::Ko => "쿼리 기록이 없습니다",
         }
     }
 
@@ -1083,6 +1041,44 @@ impl Lang {
             Self::ZhHant => format!("封鎖 {blocked} · 放行 {allowed}"),
             Self::Ja => format!("遮断 {blocked} · 許可 {allowed}"),
             Self::Ko => format!("차단 {blocked} · 허용 {allowed}"),
+        }
+    }
+
+    /// Hero summary label for the "{enabled}/{total}" *switch state* of subscription sources.
+    ///
+    /// This deliberately says "enabled", not "active/生效": the numerator only counts rows whose
+    /// toggle is on. Whether those rows actually contribute rules is the stricter
+    /// [`Self::fmt_pillar_sources_badge`] figure shown in the protection overview.
+    #[must_use]
+    pub const fn hero_stat_lists(self) -> &'static str {
+        match self {
+            Self::En => "Enabled lists",
+            Self::ZhHans => "启用列表",
+            Self::ZhHant => "啟用清單",
+            Self::Ja => "有効リスト",
+            Self::Ko => "활성 목록",
+        }
+    }
+
+    #[must_use]
+    pub const fn hero_stat_cache(self) -> &'static str {
+        match self {
+            Self::En => "DNS cache",
+            Self::ZhHans => "DNS 缓存",
+            Self::ZhHant => "DNS 快取",
+            Self::Ja => "DNS キャッシュ",
+            Self::Ko => "DNS 캐시",
+        }
+    }
+
+    #[must_use]
+    pub const fn hero_stat_memory(self) -> &'static str {
+        match self {
+            Self::En => "Memory",
+            Self::ZhHans => "引擎内存",
+            Self::ZhHant => "引擎記憶體",
+            Self::Ja => "メモリ",
+            Self::Ko => "메모리",
         }
     }
 }

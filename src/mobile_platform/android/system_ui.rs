@@ -481,7 +481,7 @@ type ActivityResultFuture = Pin<
     >,
 >;
 
-fn build_settings_intent<'local>(
+fn build_intent<'local>(
     env: &mut JNIEnv<'local>,
     action: &str,
     data_uri: Option<&str>,
@@ -548,17 +548,67 @@ fn launch_settings_for_result(
     with_android_context(|env, _context| {
         // Never set FLAG_ACTIVITY_NEW_TASK with startActivityForResult, or Android cancels
         // the result immediately before the user finishes in the settings activity.
-        let intent = build_settings_intent(env, action, data_uri, false)?;
+        let intent = build_intent(env, action, data_uri, false)?;
         Ok(Box::pin(nsh_android::activity::start_for_result(env, &intent)) as ActivityResultFuture)
     })
 }
 
 fn launch_settings_detached(action: &str, data_uri: Option<&str>) -> bool {
     with_android_context(|env, context| {
-        let intent = build_settings_intent(env, action, data_uri, true)?;
+        let intent = build_intent(env, action, data_uri, true)?;
         Ok(start_activity_detached(env, context, &intent))
     })
     .unwrap_or(false)
+}
+
+/// Asks Android to show launcher apps and return the selected package without opening it.
+pub(crate) async fn pick_bypass_app(
+    title: &str,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    use nsh_android::activity::{RESULT_CANCELED, RESULT_OK, start_for_result};
+
+    let pending = nsh_android::with_env(|env| {
+        let launcher = build_intent(env, "android.intent.action.MAIN", None, false)?;
+        let category = env.new_string("android.intent.category.LAUNCHER")?;
+        env.call_method(
+            &launcher,
+            "addCategory",
+            "(Ljava/lang/String;)Landroid/content/Intent;",
+            &[JValue::Object(&category)],
+        )?;
+        let picker = build_intent(env, "android.intent.action.PICK_ACTIVITY", None, false)?;
+        let key = env.new_string("android.intent.extra.INTENT")?;
+        env.call_method(
+            &picker,
+            "putExtra",
+            "(Ljava/lang/String;Landroid/os/Parcelable;)Landroid/content/Intent;",
+            &[JValue::Object(&key), JValue::Object(&launcher)],
+        )?;
+        put_string_extra(env, &picker, "android.intent.extra.TITLE", title)?;
+        Ok(Box::pin(start_for_result(env, &picker)) as ActivityResultFuture)
+    })?;
+    let result = pending.await?;
+    match (result.code, result.data) {
+        (RESULT_CANCELED, _) => Ok(None),
+        (RESULT_OK, Some(intent)) => {
+            let package = nsh_android::with_env(|env| {
+                let component = env
+                    .call_method(
+                        intent.as_obj(),
+                        "getComponent",
+                        "()Landroid/content/ComponentName;",
+                        &[],
+                    )?
+                    .l()?;
+                let package = env
+                    .call_method(component, "getPackageName", "()Ljava/lang/String;", &[])?
+                    .l()?;
+                Ok(String::from(env.get_string((&package).into())?))
+            })?;
+            Ok(Some(package))
+        }
+        _ => Err("Android returned no selected app".into()),
+    }
 }
 
 pub(in crate::mobile_platform) async fn request_ignore_battery_optimizations() -> bool {
@@ -607,7 +657,7 @@ pub(in crate::mobile_platform) fn open_notification_settings() -> bool {
             let pkg_jstr: &jni::objects::JString<'_> = (&pkg_obj).into();
             String::from(env.get_string(pkg_jstr)?)
         };
-        let intent = build_settings_intent(
+        let intent = build_intent(
             env,
             "android.settings.APP_NOTIFICATION_SETTINGS",
             None,

@@ -4,9 +4,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 use crate::{
-    engine::{FilterEngine, RulePriority, is_core_preset_origin},
+    engine::{FilterEngine, RulePriority, StoredRule, is_core_preset_origin},
     error::FilterError,
-    rule::{DnsRecordType, MatcherPattern, ParsedRule, RuleKind, RuleOrigin},
+    rule::{DnsRecordType, MatcherPattern, RuleKind, RuleOrigin},
 };
 
 /// Apple Safari Content Blocker maximum rule limit per extension (iOS 15+).
@@ -44,7 +44,7 @@ fn dns_type_name(qtype: DnsRecordType) -> Option<String> {
 }
 
 // None means the rule cannot match. Err means its scope cannot be expressed safely.
-fn dns_scope(rule: &ParsedRule) -> Result<Option<String>, ()> {
+fn dns_scope(rule: &StoredRule) -> Result<Option<String>, ()> {
     let mods = &rule.modifiers;
     let mut types = Vec::new();
     if mods.dnstypes.is_empty() {
@@ -662,7 +662,7 @@ pub fn export_ios_mobileconfig(config: &IosDnsProfileConfig) -> String {
     )
 }
 
-fn has_dnstype_constraint(rule: &crate::rule::ParsedRule) -> bool {
+fn has_dnstype_constraint(rule: &StoredRule) -> bool {
     !rule.modifiers.dnstypes.is_empty() || !rule.modifiers.excluded_dnstypes.is_empty()
 }
 

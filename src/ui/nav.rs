@@ -1,27 +1,26 @@
 //! Adaptive cross-platform navigation:
 //! - Wide surfaces (macOS, Windows, Linux, iPad, Android tablets, Web desktop): Left vertical
-//!   sidebar rail with leading accent indicator bar and live shield status.
+//!   sidebar rail with spring-gliding active row card and live shield status.
 //! - Compact surfaces (iPhone, Android phones, narrow windows): Minimalist canvas header and
 //!   floating pill NavigationDock.
 
-use nsh_base::{button, tab, tabs};
+use nsh_base::{tab, tabs};
 use nsh_core::{geometry::Axis, prelude::*};
 
 use crate::{
-    state::{AppAppearance, AppController, AppTab},
+    state::{AppController, AppTab},
     ui::{
         icons::{
-            BRAND_SHIELD, ICON_MOON, ICON_SUN, NAV_ACTIVITY, NAV_ACTIVITY_FILLED, NAV_DASHBOARD,
-            NAV_DASHBOARD_FILLED, NAV_FILTERS, NAV_FILTERS_FILLED, NAV_SETTINGS,
-            NAV_SETTINGS_FILLED, SCALLOP_8_BG, glyph, glyph_reactive, svg_inline,
+            BRAND_SHIELD, NAV_ACTIVITY, NAV_ACTIVITY_FILLED, NAV_DASHBOARD, NAV_DASHBOARD_FILLED,
+            NAV_FILTERS, NAV_FILTERS_FILLED, NAV_SETTINGS, NAV_SETTINGS_FILLED, SCALLOP_8_BG,
+            glyph, glyph_reactive, svg_inline,
         },
         motion::{
-            DURATION_FEEDBACK_MS, DURATION_STATE_MS, active_icon_pop, directional_tab_motion,
-            icon_flip_on_change, live_dot_opacity, scallop_medallion_rotate,
+            DURATION_FEEDBACK_MS, DURATION_STATE_MS, active_icon_pop, scallop_medallion_rotate,
         },
         theme::{
-            Leading, PAGE_MAX_WIDTH, Palette, Radius, Tracking, Type, format_count, gutter_px,
-            is_compact_height, is_ultra_narrow, is_wide_layout, sidebar_width,
+            Leading, Palette, Radius, Tracking, Type, control_shadows, dock_shadows,
+            is_compact_height, is_ultra_narrow, sidebar_width,
         },
     },
 };
@@ -48,19 +47,13 @@ const NAV_ITEMS: [(AppTab, &str, &str, &str); 4] = [
     ),
 ];
 
-/// Desktop / Tablet left navigation sidebar (`w(px(208.0))`) with vertical accent
-/// selection indicator, filled active glyphs, scrollable nav rail, and bottom shield status summary.
+/// Desktop / Tablet left navigation sidebar (`w(px(208.0))`) with spring-gliding active
+/// row card, filled active glyphs, and a scrollable nav rail.
 pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
     let active = ctrl.active_tab;
     let enabled = ctrl.protection_enabled;
     let accent = ctrl.accent;
     let language = ctrl.language;
-    let is_macos = ctrl.platform.os == nsh_core::platform::Os::MacOs;
-    let is_desktop = ctrl.platform.is_desktop;
-    let engine_stats = ctrl.engine_stats;
-    let status_ctrl = ctrl.clone();
-
-    let live_dot_op = live_dot_opacity(enabled);
     let medallion_rot = scallop_medallion_rotate(enabled);
 
     view()
@@ -83,10 +76,11 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                 view()
                     .gap(move || px(if is_compact_height() { 10.0 } else { 16.0 }))
                     .child(
-                        // Brand header with scalloped medallion.
+                        // Brand header with scalloped medallion, optically centered in the rail.
                         view()
                             .flex_row()
                             .items_center()
+                            .justify_center()
                             .gap_2()
                             .px_2()
                             .py_1()
@@ -140,7 +134,10 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                                     .rounded(px(Radius::ROW))
                                     .border_curve(BorderCurve::Continuous)
                                     .bg(Palette::CARD)
-                                    .shadow_xs()
+                                    .border_1()
+                                    .border_color(Palette::CARD_RING)
+                                    .border_t_color(Palette::CARD_TOP_EDGE)
+                                    .style_with(|s| s.shadow(control_shadows(dark())))
                             })
                             .relative()
                             .gap_1()
@@ -187,21 +184,6 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                                                 .ring_offset(px(1.5))
                                         })
                                         .child(
-                                            // Vertical accent selection indicator pill.
-                                            view()
-                                                .w(px(3.5))
-                                                .h(px(18.0))
-                                                .rounded_full()
-                                                .bg(move || accent.get().tokens().primary)
-                                                .transition()
-                                                .duration(DURATION_STATE_MS)
-                                                .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                                                .style_when(
-                                                    move || active.get() != kind,
-                                                    |s| s.opacity(0.0).scale_y(0.25),
-                                                ),
-                                        )
-                                        .child(
                                             glyph_reactive(
                                                 move || {
                                                     if active.get() == kind {
@@ -246,212 +228,6 @@ pub fn desktop_sidebar(ctrl: AppController) -> impl IntoElement {
                     ),
             ),
         )
-        .child(
-            // Bottom compact clickable sidebar status summary linking straight to Protection.
-            button()
-                .accessibility_label(Some("Open Protection Status".into()))
-                .on_press(move || {
-                    status_ctrl.active_tab.set(AppTab::Protection);
-                    status_ctrl.refresh_telemetry();
-                    haptic(Haptic::Selection);
-                })
-                .cursor_pointer()
-                .rounded(px(Radius::TILE))
-                .border_curve(BorderCurve::Continuous)
-                .bg(Palette::CARD)
-                .p_3()
-                .gap_1()
-                .transition()
-                .duration(DURATION_FEEDBACK_MS)
-                .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                .hover(|s| s.bg(Palette::CARD_HOVER))
-                .active(|s| s.scale(0.97).opacity(0.86))
-                .focus_visible(move |s| {
-                    s.ring(px(2.0))
-                        .ring_color(move || accent.get().tokens().primary)
-                })
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            view()
-                                .w(px(7.0))
-                                .h(px(7.0))
-                                .rounded_full()
-                                .bg(move || {
-                                    if enabled.get() {
-                                        Palette::RUNNING_DOT
-                                    } else {
-                                        Palette::SHIELD_PAUSED
-                                    }
-                                })
-                                .transition_colors()
-                                .duration(DURATION_STATE_MS)
-                                .bind_opacity(&live_dot_op),
-                        )
-                        .child(
-                            text(move || language.get().resolve().sidebar_status(enabled.get()))
-                                .text_size(px(Type::LABEL))
-                                .line_height(px(Leading::LABEL))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(Palette::TEXT_PRIMARY),
-                        ),
-                )
-                .child(
-                    text(move || {
-                        let lang = language.get().resolve();
-                        if is_desktop {
-                            lang.sidebar_hotkey(is_macos).to_owned()
-                        } else {
-                            format!(
-                                "{} {}",
-                                format_count(engine_stats.get().total_dns_rules()),
-                                lang.active_rules_label()
-                            )
-                        }
-                    })
-                    .truncate()
-                    .text_size(px(Type::CAPTION))
-                    .line_height(px(Leading::CAPTION))
-                    .tabular_nums()
-                    .text_color(Palette::TEXT_MUTED),
-                ),
-        )
-}
-
-/// Clean top header sitting directly on the page canvas (no boxy navbar divider).
-pub fn top_header(ctrl: AppController) -> impl IntoElement {
-    let active_tab = ctrl.active_tab;
-    let accent = ctrl.accent;
-    let language = ctrl.language;
-    let theme_ctrl = ctrl.clone();
-    let layout_ctrl = ctrl.clone();
-
-    let (theme_rot, theme_scale, theme_op) = icon_flip_on_change(dark);
-    let (title_op, title_tx) = directional_tab_motion(active_tab, AppTab::index, 8.0);
-
-    view()
-        .w_full()
-        .items_center()
-        .px(move || px(gutter_px()))
-        .pt(move || {
-            if is_compact_height() {
-                px(6.0)
-            } else {
-                px(12.0)
-            }
-        })
-        .pb(move || {
-            if is_compact_height() {
-                px(4.0)
-            } else {
-                px(8.0)
-            }
-        })
-        .on_layout(move |frame: &Bounds<Points>| {
-            layout_ctrl.header_bottom_y.set(frame.size.height.0);
-        })
-        .child(
-            view()
-                .w_full()
-                .max_w(px(PAGE_MAX_WIDTH))
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .bind_opacity(&title_op)
-                        .bind_translate_x(&title_tx)
-                        .child(
-                            text(move || {
-                                language
-                                    .get()
-                                    .resolve()
-                                    .page_title(active_tab.get(), is_wide_layout())
-                            })
-                            .truncate()
-                            .text_size(move || {
-                                px(if is_compact_height() {
-                                    20.0
-                                } else {
-                                    Type::PAGE_TITLE
-                                })
-                            })
-                            .line_height(move || {
-                                px(if is_compact_height() {
-                                    26.0
-                                } else {
-                                    Leading::PAGE_TITLE
-                                })
-                            })
-                            .letter_spacing(px(Tracking::PAGE_TITLE))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(Palette::TEXT_PRIMARY),
-                        ),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .flex_shrink_0()
-                        // Circular quick appearance toggle button (48pt hit area).
-                        .child(
-                            button()
-                                .accessibility_label(Some("Quick toggle appearance".into()))
-                                .on_press(move || {
-                                    let next = if dark() {
-                                        AppAppearance::Light
-                                    } else {
-                                        AppAppearance::Dark
-                                    };
-                                    theme_ctrl.select_appearance(next);
-                                })
-                                .cursor_pointer()
-                                .w(move || px(if is_compact_height() { 36.0 } else { 40.0 }))
-                                .h(move || px(if is_compact_height() { 36.0 } else { 40.0 }))
-                                .hit_slop(EdgeInsets::all(px(6.0)))
-                                .rounded_full()
-                                .bg(Palette::CARD)
-                                .border_1()
-                                .border_color(Palette::CARD_RING)
-                                .shadow_xs()
-                                .items_center()
-                                .justify_center()
-                                .transition()
-                                .duration(DURATION_FEEDBACK_MS)
-                                .ease_bezier(0.16, 1.0, 0.3, 1.0)
-                                .hover(|s| s.bg(Palette::CARD_HOVER))
-                                .active(|s| s.scale(0.92).opacity(0.8))
-                                .focus_visible(move |s| {
-                                    s.ring(px(2.0))
-                                        .ring_color(move || accent.get().tokens().primary)
-                                        .ring_offset(px(2.0))
-                                })
-                                .child(
-                                    view()
-                                        .items_center()
-                                        .justify_center()
-                                        .bind_rotate(&theme_rot)
-                                        .bind_scale(&theme_scale)
-                                        .bind_opacity(&theme_op)
-                                        .child(glyph_reactive(
-                                            move || {
-                                                if dark() { ICON_SUN } else { ICON_MOON }
-                                            },
-                                            16.0,
-                                            Palette::TEXT_PRIMARY,
-                                        )),
-                                ),
-                        ),
-                ),
-        )
 }
 
 /// Floating capsule bottom NavigationDock for compact mobile & narrow viewports.
@@ -472,7 +248,8 @@ pub fn bottom_nav(ctrl: AppController) -> impl IntoElement {
                 .bg(Palette::DOCK)
                 .border_1()
                 .border_color(Palette::CARD_RING)
-                .shadow_md()
+                .border_t_color(Palette::CARD_TOP_EDGE)
+                .style_with(|s| s.shadow(dock_shadows(dark())))
                 .px_2()
                 .py(move || {
                     if is_compact_height() {
@@ -492,6 +269,8 @@ pub fn bottom_nav(ctrl: AppController) -> impl IntoElement {
                                 .rounded(px(Radius::DOCK_HALO))
                                 .border_curve(BorderCurve::Continuous)
                                 .bg(move || accent.get().tokens().soft)
+                                .border_1()
+                                .border_color(move || accent.get().tokens().soft_border)
                         })
                         .relative()
                         .flex_row()

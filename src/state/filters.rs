@@ -1,4 +1,4 @@
-//! BYOL filter list subscriptions, Smart GitHub mirror sync, custom rules, exports, and engine recompilation.
+//! BYOL filter list subscriptions, Smart GitHub mirror sync, custom rules, and engine recompilation.
 
 use super::*;
 
@@ -20,7 +20,7 @@ pub(super) fn share_cache_dir() -> std::io::Result<std::path::PathBuf> {
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub(super) fn clean_shared_exports(cache: &std::path::Path, all: bool) {
+pub(super) fn clean_share_attachments(cache: &std::path::Path, all: bool) {
     let Ok(entries) = std::fs::read_dir(cache) else {
         return;
     };
@@ -445,58 +445,6 @@ async fn fetch_subscription_for_url(
     .await
 }
 
-fn collect_bootstrap_ips(preset: &adshield_dns::UpstreamPreset) -> Vec<String> {
-    let mut ips = vec![preset.bootstrap_ipv4.to_string()];
-    if let Some(v6) = preset.bootstrap_ipv6 {
-        ips.push(v6.to_string());
-    }
-    ips
-}
-
-fn build_export_text(format: ExportFormat, engine: &FilterEngine, upstream_id: &str) -> String {
-    match format {
-        ExportFormat::DnsRules => adshield_filter::export_dns_filter_list(engine),
-        ExportFormat::SafariJson => export_safari_content_blocker_json(engine, SAFARI_MAX_RULES)
-            .unwrap_or_else(|err| format!("Export error: {err}")),
-        ExportFormat::IosMobileConfig => {
-            let preset = upstream_preset_by_id(upstream_id).unwrap_or(&UPSTREAM_PRESETS[0]);
-            let (effective_preset, protocol) = match preset.kind {
-                adshield_dns::UpstreamPresetKind::Dot { host } => (
-                    preset,
-                    IosDnsProtocol::Dot {
-                        server_name: host.to_owned(),
-                        bootstrap_ips: collect_bootstrap_ips(preset),
-                    },
-                ),
-                adshield_dns::UpstreamPresetKind::Doh { .. } => (
-                    preset,
-                    IosDnsProtocol::Doh {
-                        server_url: preset.endpoint.to_owned(),
-                        bootstrap_ips: collect_bootstrap_ips(preset),
-                    },
-                ),
-                adshield_dns::UpstreamPresetKind::Udp
-                | adshield_dns::UpstreamPresetKind::Doq { .. } => {
-                    // Apple `com.apple.dnsSettings.managed` supports DoH and DoT profiles only.
-                    let fallback = &UPSTREAM_PRESETS[0];
-                    (
-                        fallback,
-                        IosDnsProtocol::Doh {
-                            server_url: fallback.endpoint.to_owned(),
-                            bootstrap_ips: collect_bootstrap_ips(fallback),
-                        },
-                    )
-                }
-            };
-            export_ios_mobileconfig(&IosDnsProfileConfig {
-                display_name: format!("AdShield ({})", effective_preset.name),
-                identifier: format!("com.adshield.app.dns.{}", effective_preset.id),
-                protocol,
-            })
-        }
-    }
-}
-
 fn take_conflicting_user_rules(
     rules: &mut Vec<String>,
     normalized_domain: &str,
@@ -615,10 +563,27 @@ impl AppController {
         }
     }
 
+    /// Opens the modal that hosts the "Add Filter List URL" form and clears any stale
+    /// validation error from a previous attempt.
+    pub fn open_add_list_modal(&self) {
+        self.sub_input_error.set(None);
+        self.show_add_list_modal.set(true);
+    }
+
+    /// Dismisses the "Add Filter List URL" modal, keeping any half-typed URL/name for later.
+    pub fn cancel_add_list_modal(&self) {
+        self.show_add_list_modal.set(false);
+        self.sub_input_error.set(None);
+    }
+
     /// Adds a user-provided remote HTTPS filter list URL subscription (optional display name
     /// auto-derived from the URL when blank) and immediately triggers an asynchronous fetch,
     /// payload validation, and live filter engine recompile.
-    pub fn add_custom_subscription(&self) {
+    ///
+    /// Returns `true` when the subscription row was committed (and the form was reset so the
+    /// hosting modal can close), `false` when validation rejected the input and the inline
+    /// error was raised instead.
+    pub fn add_custom_subscription(&self) -> bool {
         let raw_name = self.new_sub_name.get_untracked();
         let raw_url = self.new_sub_url.get_untracked();
         let lang = self.lang_untracked();
@@ -626,7 +591,7 @@ impl AppController {
         let Some(url) = validate_custom_subscription_url(&raw_url) else {
             self.sub_input_error
                 .set(Some(lang.notice_invalid_sub_input().to_owned()));
-            return;
+            return false;
         };
 
         let trimmed_name = raw_name.trim();
@@ -634,7 +599,7 @@ impl AppController {
         if rows.iter().any(|r| r.url == url) {
             self.sub_input_error
                 .set(Some(lang.notice_duplicate_sub().to_owned()));
-            return;
+            return false;
         }
 
         let name = if trimmed_name.is_empty() {
@@ -651,7 +616,7 @@ impl AppController {
             if rows.iter().any(|r| r.name == trimmed_name) {
                 self.sub_input_error
                     .set(Some(lang.notice_duplicate_sub().to_owned()));
-                return;
+                return false;
             }
             trimmed_name.to_owned()
         };
@@ -664,7 +629,7 @@ impl AppController {
         if rows.iter().any(|row| row.id == id) {
             self.sub_input_error
                 .set(Some(lang.notice_duplicate_sub().to_owned()));
-            return;
+            return false;
         }
 
         rows.push(SubscriptionRow {
@@ -680,14 +645,16 @@ impl AppController {
             synced_via: None,
         });
         if !self.edit_rules(|edit| edit.rows = rows) {
-            return;
+            return false;
         }
         self.new_sub_name.set(String::new());
         self.new_sub_url.set(String::new());
         self.sub_input_error.set(None);
+        self.show_add_list_modal.set(false);
         haptic(Haptic::Selection);
 
         self.sync_single_subscription(id, name, url);
+        true
     }
 
     /// Subscribes to one curated open-source list from [`adshield_filter::RECOMMENDED_LIST_CATALOG`]
@@ -699,20 +666,21 @@ impl AppController {
         }
         self.new_sub_name.set(entry.name.to_owned());
         self.new_sub_url.set(entry.url.to_owned());
-        self.add_custom_subscription();
+        let _added = self.add_custom_subscription();
     }
 
     /// Subscribes to the recommended low-breakage starter pack for the current platform and locale
     /// (zero built-in rules in binary; fetches live over HTTPS + Smart GitHub Mirror on click).
     pub fn subscribe_recommended_starter_pack(&self) {
+        const STARTER_LISTS: &[&str] = &[
+            "rec-hagezi-light",
+            "rec-hagezi-tif-mini",
+            "rec-adguard-url-tracking",
+            "rec-easyprivacy",
+        ];
         let is_zh = matches!(self.lang_untracked(), Lang::ZhHans | Lang::ZhHant);
-        let ids: &[&str] = if is_zh {
-            &["rec-hagezi-light", "rec-hagezi-tif-mini", "rec-anti-ad-cn"]
-        } else {
-            &["rec-hagezi-light", "rec-hagezi-tif-mini"]
-        };
-        for entry in adshield_filter::RECOMMENDED_LIST_CATALOG {
-            if ids.contains(&entry.id) {
+        for entry in self.recommended_catalog_entries() {
+            if STARTER_LISTS.contains(&entry.id) || (is_zh && entry.id == "rec-anti-ad-cn") {
                 self.subscribe_recommended_list(entry);
             }
         }
@@ -1267,7 +1235,7 @@ impl AppController {
         if normalize_domain(&prev.domain).as_deref() != Some(normalized_domain) {
             return;
         }
-        let decision = if self.protection_enabled.get_untracked() {
+        let decision = if self.is_rule_filtering_active_untracked() {
             self.resolver
                 .engine()
                 .evaluate(normalized_domain, prev.record_type)
@@ -1304,62 +1272,6 @@ impl AppController {
         );
     }
 
-    /// Ensures `export_content` reflects the latest filter engine & selected export format.
-    pub fn ensure_export_ready(&self) {
-        if self.export_dirty.get() || self.export_content.get_untracked().is_empty() {
-            self.refresh_export();
-        }
-    }
-
-    /// Selects an export format and regenerates the export preview immediately.
-    pub fn select_export_format(&self, format: ExportFormat) {
-        self.export_format.set(format);
-        self.export_error.set(None);
-        self.refresh_export();
-    }
-
-    /// Copies the selected rules or encrypted DNS profile to the clipboard.
-    pub fn copy_export_to_clipboard(&self) {
-        self.ensure_export_ready();
-        let content = self.export_content.get_untracked();
-        let fmt = self.export_format.get_untracked();
-        let write = set_clipboard(content);
-        let ctrl = self.clone();
-        drop(self.spawn_root(async move {
-            let lang = ctrl.lang_untracked();
-            match write.await {
-                ClipboardWrite::Written => {
-                    ctrl.export_error.set(None);
-                    haptic(Haptic::Notification(HapticNotification::Success));
-                    ctrl.show_status_toast(lang.notice_copied_export(fmt));
-                }
-                ClipboardWrite::Requested => {
-                    ctrl.export_error.set(None);
-                    ctrl.show_status_toast(lang.notice_copy_requested());
-                }
-                ClipboardWrite::Failed => ctrl
-                    .export_error
-                    .set(Some(lang.notice_copy_failed().into())),
-            }
-        }));
-    }
-
-    /// Shares the active export artifact via the platform's native Share Sheet
-    /// (iOS `UIActivityViewController`, Android share chooser, macOS share picker, Web `navigator.share`).
-    pub fn share_export(&self) {
-        self.ensure_export_ready();
-        let content = self.export_content.get_untracked();
-        let fmt = self.export_format.get_untracked();
-        let file =
-            (self.is_mobile() && content.len() > MOBILE_EXPORT_TEXT_LIMIT).then(|| fmt.filename());
-        self.share_content(
-            self.lang_untracked().export_format_label(fmt),
-            content,
-            file,
-            self.export_error,
-        );
-    }
-
     pub(super) fn share_content(
         &self,
         label: &'static str,
@@ -1375,7 +1287,7 @@ impl AppController {
                 let result = tokio::task::spawn_blocking(move || {
                     let cache = share_cache_dir()?;
                     #[cfg(any(target_os = "android", target_os = "ios"))]
-                    clean_shared_exports(&cache, false);
+                    clean_share_attachments(&cache, false);
                     write_share_attachment(&cache, filename, &content)
                 })
                 .await
@@ -1426,62 +1338,6 @@ impl AppController {
                 }
             }
         }));
-    }
-
-    /// Saves the active export artifact using the platform's native Save File dialog
-    /// (macOS `NSSavePanel`, Windows `IFileSaveDialog`, Linux `GtkFileDialog`).
-    pub fn save_export_to_file(&self) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.export_error
-                .set(Some(self.lang_untracked().notice_share_failed().to_owned()));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.ensure_export_ready();
-            let content = self.export_content.get_untracked();
-            let fmt = self.export_format.get_untracked();
-            let dialog_title = self.lang_untracked().dialog_save_title(fmt.label());
-            let ctrl = self.clone();
-            drop(self.spawn_root(async move {
-                let dialog = SaveDialog::new()
-                    .title(dialog_title)
-                    .file_name(fmt.filename())
-                    .filter(FileFilter::new(fmt.label(), [fmt.extension()]));
-                match pick_save_path(dialog).await {
-                    Ok(Some(path)) => match std::fs::write(&path, content.as_bytes()) {
-                        Ok(()) => {
-                            tracing::info!(
-                                ?fmt,
-                                bytes = content.len(),
-                                "Exported rules saved to file"
-                            );
-                            ctrl.export_error.set(None);
-                            haptic(Haptic::Notification(HapticNotification::Success));
-                            let display_name = path
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or(fmt.filename());
-                            ctrl.show_status_toast(
-                                ctrl.lang_untracked().notice_saved_file(display_name),
-                            );
-                        }
-                        Err(err) => {
-                            tracing::warn!(?fmt, error = %err, "Failed saving exported rules");
-                            ctrl.export_error.set(Some(
-                                ctrl.lang_untracked()
-                                    .notice_file_write_failed(&err.to_string()),
-                            ));
-                        }
-                    },
-                    Ok(None) => {}
-                    Err(_) => {
-                        ctrl.export_error
-                            .set(Some(ctrl.lang_untracked().notice_share_failed().to_owned()));
-                    }
-                }
-            }));
-        }
     }
 
     /// Imports a local `.txt`, `.hosts`, or `.conf` rule file via the OS native Open File dialog
@@ -1586,32 +1442,6 @@ impl AppController {
         }
         haptic(Haptic::Notification(HapticNotification::Success));
         self.show_status_toast(self.lang_untracked().notice_imported_file(&basename));
-    }
-
-    fn is_export_visible(&self) -> bool {
-        self.active_tab.get_untracked() == AppTab::Filters
-            && self.filter_subtab.get_untracked() == FilterSubTab::Export
-    }
-
-    pub(super) fn mark_export_dirty(&self) {
-        if self.is_export_visible() {
-            self.refresh_export();
-        } else {
-            self.export_dirty.set(true);
-            // Release any previously materialized export payload while the user is away from Export.
-            if !self.export_content.get_untracked().is_empty() {
-                self.export_content.set(String::new());
-            }
-        }
-    }
-
-    fn refresh_export(&self) {
-        let format = self.export_format.get_untracked();
-        let upstream_id = self.upstream_id.get_untracked();
-        let text = build_export_text(format, &self.resolver.engine(), &upstream_id);
-        tracing::debug!(?format, bytes = text.len(), "Generated export artifact");
-        self.export_content.set(text);
-        self.export_dirty.set(false);
     }
 
     pub(super) fn push_safari_rules_sync(&self, engine: &FilterEngine) {
@@ -1730,7 +1560,7 @@ impl AppController {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod export_tests {
+mod tests {
     use super::*;
 
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -1921,7 +1751,7 @@ mod export_tests {
             .collect();
         assert_eq!(text.len(), 1_468_890);
         let cache = std::env::temp_dir();
-        let name = ExportFormat::DnsRules.filename();
+        let name = "adshield.js";
         let first = write_share_attachment(&cache, name, &text).unwrap();
         let second = write_share_attachment(&cache, name, "例外\n").unwrap();
         assert_ne!(first, second);
@@ -1929,7 +1759,7 @@ mod export_tests {
         assert_eq!(std::fs::read(&second).unwrap(), "例外\n".as_bytes());
         assert!(write_share_attachment(&first, name, "").is_err());
         for path in [first, second] {
-            assert_eq!(path.file_name().unwrap(), "adshield-dns-rules.txt");
+            assert_eq!(path.file_name().unwrap(), name);
             std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
         }
     }

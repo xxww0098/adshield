@@ -22,6 +22,208 @@ impl Lang {
         }
     }
 
+    pub(crate) const fn compat_mode_local_short(self) -> &'static str {
+        match self {
+            Self::En => "Local VPN",
+            Self::ZhHans => "本机 VPN",
+            Self::ZhHant => "本機 VPN",
+            Self::Ja => "ローカル VPN",
+            Self::Ko => "로컬 VPN",
+        }
+    }
+
+    pub(crate) const fn compat_pause_local_first(self) -> &'static str {
+        match self {
+            Self::En => "Pause local VPN first to switch to VPN compatibility mode",
+            Self::ZhHans => "请先暂停本机 VPN，再切换到兼容模式",
+            Self::ZhHant => "請先暫停本機 VPN，再切換至相容模式",
+            Self::Ja => "VPN 互換モードに切り替えるにはローカル VPN を一時停止してください",
+            Self::Ko => "VPN 호환 모드로 전환하려면 먼저 로컬 VPN을 일시 중지하세요",
+        }
+    }
+
+    pub(crate) const fn compat_feed_label(self) -> &'static str {
+        match self {
+            Self::En => "Local feed",
+            Self::ZhHans => "本机规则源",
+            Self::ZhHant => "本機規則來源",
+            Self::Ja => "ローカル配信",
+            Self::Ko => "로컬 피드",
+        }
+    }
+
+    pub(crate) const fn compat_zero_rules_title(self) -> &'static str {
+        match self {
+            Self::En => "No filter rules loaded yet",
+            Self::ZhHans => "尚未加载过滤规则",
+            Self::ZhHant => "尚未載入過濾規則",
+            Self::Ja => "フィルタールールが未読込です",
+            Self::Ko => "불러온 필터 규칙이 없습니다",
+        }
+    }
+
+    pub(crate) const fn compat_zero_rules_desc(self) -> &'static str {
+        match self {
+            Self::En => "Add a filter list or custom rule so your VPN has domains to block.",
+            Self::ZhHans => "当前规则数为 0，添加规则列表或自定义规则后 VPN 才会开始拦截。",
+            Self::ZhHant => "目前規則數為 0，新增規則清單或自訂規則後 VPN 才會開始封鎖。",
+            Self::Ja => {
+                "ルール数が 0 件のため、リストまたはカスタムルールを追加すると遮断が始まります。"
+            }
+            Self::Ko => {
+                "규칙이 0개입니다. 필터 목록이나 사용자 지정 규칙을 추가하면 차단이 시작됩니다."
+            }
+        }
+    }
+
+    pub(crate) const fn compat_setup_heading(self) -> &'static str {
+        match self {
+            Self::En => "Quick setup",
+            Self::ZhHans => "3 步完成配置",
+            Self::ZhHant => "3 步完成設定",
+            Self::Ja => "3 ステップ設定",
+            Self::Ko => "3단계 설정",
+        }
+    }
+
+    pub(crate) const fn compat_setup_toggle(self, expanded: bool) -> &'static str {
+        match (self, expanded) {
+            (Self::En, true) => "Hide",
+            (Self::En, false) => "Show steps",
+            (Self::ZhHans, true) => "收起",
+            (Self::ZhHans, false) => "展开步骤",
+            (Self::ZhHant, true) => "收合",
+            (Self::ZhHant, false) => "展開步驟",
+            (Self::Ja, true) => "閉じる",
+            (Self::Ja, false) => "手順を見る",
+            (Self::Ko, true) => "접기",
+            (Self::Ko, false) => "단계 보기",
+        }
+    }
+
+    pub(crate) const fn compat_step1(self, ios: bool) -> &'static str {
+        if ios {
+            return match self {
+                Self::En => {
+                    "Share adshield.js to Files and import it as a JS override in Clash Mi."
+                }
+                Self::ZhHans => "将 adshield.js 存入「文件」，并在 Clash Mi 作为 JS 覆写导入配置。",
+                Self::ZhHant => "將 adshield.js 存入「檔案」，並在 Clash Mi 作為 JS 覆寫匯入設定。",
+                Self::Ja => {
+                    "adshield.js を「ファイル」に保存し、Clash Mi に JS 上書きとして取り込みます。"
+                }
+                Self::Ko => {
+                    "adshield.js를 파일 앱에 저장한 뒤 Clash Mi에서 JS 오버라이드로 가져오세요."
+                }
+            };
+        }
+        match self {
+            Self::En => "Tap Copy FlClash script above and add it to your active FlClash profile.",
+            Self::ZhHans => "点击上方「复制 FlClash 脚本」，将其添加并应用到当前配置。",
+            Self::ZhHant => "點擊上方「複製 FlClash 腳本」，將其加入並套用至目前設定。",
+            Self::Ja => {
+                "上の「FlClash スクリプトをコピー」を押し、使用中のプロファイルに追加します。"
+            }
+            Self::Ko => "위 'FlClash 스크립트 복사'를 눌러 사용 중인 프로필에 추가하세요.",
+        }
+    }
+
+    pub(crate) const fn compat_step2(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Using another Mihomo app? Copy Mihomo YAML instead and keep the AdShield rule first."
+            }
+            Self::ZhHans => {
+                "其他 Mihomo 客户端请改用「复制 Mihomo YAML」，并把 AdShield 规则置顶。"
+            }
+            Self::ZhHant => {
+                "其他 Mihomo 用戶端請改用「複製 Mihomo YAML」，並將 AdShield 規則置頂。"
+            }
+            Self::Ja => {
+                "他の Mihomo アプリでは「Mihomo YAML をコピー」を使い、AdShield 規則を先頭に置きます。"
+            }
+            Self::Ko => {
+                "다른 Mihomo 앱은 'Mihomo YAML 복사'를 사용해 AdShield 규칙을 맨 앞에 두세요."
+            }
+        }
+    }
+
+    pub(crate) const fn compat_step3(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Keep Rule mode active in your VPN — it refreshes locally and keeps cached rules when asleep."
+            }
+            Self::ZhHans => "在 VPN 中保持「规则模式（Rule）」，规则会自动同步且在休眠时保留缓存。",
+            Self::ZhHant => "在 VPN 中保持「規則模式（Rule）」，規則會自動同步且於休眠時保留快取。",
+            Self::Ja => {
+                "VPN 側を「ルール（Rule）」モードに保つと端末から自動同期され、休止中もキャッシュで動作します。"
+            }
+            Self::Ko => {
+                "VPN에서 '규칙(Rule)' 모드를 유지하면 기기에서 자동 동기화되며 휴면 중에도 캐시를 유지합니다."
+            }
+        }
+    }
+
+    pub(crate) const fn compat_preview_toggle(self, expanded: bool) -> &'static str {
+        match (self, expanded) {
+            (Self::En, true) => "Hide preview",
+            (Self::En, false) => "Preview config",
+            (Self::ZhHans, true) => "收起预览",
+            (Self::ZhHans, false) => "预览配置代码",
+            (Self::ZhHant, true) => "收合預覽",
+            (Self::ZhHant, false) => "預覽設定代碼",
+            (Self::Ja, true) => "プレビューを閉じる",
+            (Self::Ja, false) => "設定コードを見る",
+            (Self::Ko, true) => "미리보기 닫기",
+            (Self::Ko, false) => "설정 코드 미리보기",
+        }
+    }
+
+    pub(crate) const fn compat_preview_script_tab(self, ios: bool) -> &'static str {
+        if ios { "Clash Mi JS" } else { "FlClash JS" }
+    }
+
+    pub(crate) const fn compat_preview_yaml_tab(self) -> &'static str {
+        "Mihomo YAML"
+    }
+
+    pub(crate) const fn compat_overview_note(self) -> &'static str {
+        match self {
+            Self::En => "Serving active rules locally to your Mihomo VPN for on-device filtering.",
+            Self::ZhHans => "正在通过本机规则源向现有 Mihomo / FlClash 客户端实时推送拦截规则。",
+            Self::ZhHant => "正透過本機規則來源向現有 Mihomo / FlClash 用戶端即時推送封鎖規則。",
+            Self::Ja => {
+                "端末内のローカル配信経由で Mihomo / FlClash にフィルタールールを同期しています。"
+            }
+            Self::Ko => {
+                "기기 내 로컬 피드를 통해 Mihomo / FlClash VPN으로 차단 규칙을 실시간 전달하고 있습니다."
+            }
+        }
+    }
+
+    pub(crate) const fn compat_dns_via_vpn_badge(self) -> &'static str {
+        match self {
+            Self::En => "Via your VPN",
+            Self::ZhHans => "由 VPN 接管",
+            Self::ZhHant => "由 VPN 接管",
+            Self::Ja => "VPN 側で管理",
+            Self::Ko => "VPN에서 관리",
+        }
+    }
+
+    pub(crate) const fn compat_activity_hint(self) -> &'static str {
+        match self {
+            Self::En => "Traffic is filtered and counted inside your active VPN client",
+            Self::ZhHans => "VPN 兼容模式下由现有 VPN 客户端直接拦截并统计流量",
+            Self::ZhHant => "VPN 相容模式下由現有 VPN 用戶端直接封鎖並統計流量",
+            Self::Ja => "VPN 互換モードでは利用中の VPN アプリ側で通信の遮断と集計を行います",
+            Self::Ko => {
+                "VPN 호환 모드에서는 사용 중인 VPN 앱에서 트래픽을 직접 차단하고 집계합니다"
+            }
+        }
+    }
+
+    #[allow(dead_code)]
     pub(crate) const fn compat_setup(self, ios: bool) -> &'static str {
         if ios {
             return match self {
@@ -90,6 +292,7 @@ impl Lang {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) const fn compat_local(self) -> &'static str {
         match self {
             Self::En => "Use local VPN mode",
@@ -157,6 +360,46 @@ impl Lang {
             (Self::ZhHant, Fetched, true) => "已暫停，空規則已讀取",
             (Self::Ja, Fetched, true) => "一時停止中 · 空のルールは取得済み",
             (Self::Ko, Fetched, true) => "일시 중지됨 · 빈 규칙 가져오기 완료",
+        }
+    }
+
+    pub(crate) const fn compat_settings_title(self) -> &'static str {
+        match self {
+            Self::En => "VPN Mode",
+            Self::ZhHans => "VPN 运行模式",
+            Self::ZhHant => "VPN 運作模式",
+            Self::Ja => "VPN 動作モード",
+            Self::Ko => "VPN 작동 모드",
+        }
+    }
+
+    pub(crate) const fn compat_settings_desc(self) -> &'static str {
+        match self {
+            Self::En => {
+                "Use AdShield's encrypted DNS VPN, or share rules with an existing Mihomo / FlClash VPN."
+            }
+            Self::ZhHans => {
+                "选择使用 AdShield 本机加密 DNS VPN，或向现有 Mihomo / FlClash VPN 实时推送规则。"
+            }
+            Self::ZhHant => {
+                "選擇使用 AdShield 本機加密 DNS VPN，或向現有 Mihomo / FlClash VPN 即時推送規則。"
+            }
+            Self::Ja => {
+                "AdShield の暗号化 DNS VPN を使うか、既存の Mihomo / FlClash VPN へルールを配信するかを選びます。"
+            }
+            Self::Ko => {
+                "AdShield 암호화 DNS VPN을 사용하거나 기존 Mihomo / FlClash VPN에 규칙을 실시간 배포할지 선택합니다."
+            }
+        }
+    }
+
+    pub(crate) const fn compat_open_setup_cta(self) -> &'static str {
+        match self {
+            Self::En => "Open Protection",
+            Self::ZhHans => "前往防护页",
+            Self::ZhHant => "前往防護頁",
+            Self::Ja => "保護画面へ",
+            Self::Ko => "보호 탭으로",
         }
     }
 

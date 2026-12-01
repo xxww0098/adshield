@@ -28,8 +28,21 @@ pub fn glyph_reactive(
         .text_color(tint)
 }
 
+macro_rules! scallop_10_path_d {
+    () => {
+        "M78.30 40.00 L77.36 42.94 L75.06 45.55 L72.59 47.83 L71.10 50.10 L70.97 52.83 L71.63 56.12 L71.96 59.58 L70.99 62.51 L68.50 64.34 L65.10 65.10 L61.77 65.49 L59.22 66.45 L57.51 68.58 L56.12 71.63 L54.34 74.63 L51.84 76.43 L48.75 76.44 L45.55 75.06 L42.63 73.42 L40.00 72.70 L37.37 73.42 L34.45 75.06 L31.25 76.44 L28.16 76.43 L25.66 74.63 L23.88 71.63 L22.49 68.58 L20.78 66.45 L18.23 65.49 L14.90 65.10 L11.50 64.34 L9.01 62.51 L8.04 59.58 L8.37 56.12 L9.03 52.83 L8.90 50.10 L7.41 47.83 L4.94 45.55 L2.64 42.94 L1.70 40.00 L2.64 37.06 L4.94 34.45 L7.41 32.17 L8.90 29.90 L9.03 27.17 L8.37 23.88 L8.04 20.42 L9.01 17.49 L11.50 15.66 L14.90 14.90 L18.23 14.51 L20.78 13.55 L22.49 11.42 L23.88 8.37 L25.66 5.37 L28.16 3.57 L31.25 3.56 L34.45 4.94 L37.37 6.58 L40.00 7.30 L42.63 6.58 L45.55 4.94 L48.75 3.56 L51.84 3.57 L54.34 5.37 L56.12 8.37 L57.51 11.42 L59.22 13.55 L61.77 14.51 L65.10 14.90 L68.50 15.66 L70.99 17.49 L71.96 20.42 L71.63 23.88 L70.97 27.17 L71.10 29.90 L72.59 32.17 L75.06 34.45 L77.36 37.06 Z"
+    };
+}
+
+/// SVG path data for the 10-lobe scalloped hero toggle silhouette (`viewBox="0 0 80 80"`).
+pub const SCALLOP_10_PATH: &str = scallop_10_path_d!();
+
 /// 10-lobe scalloped badge (`viewBox="0 0 80 80"`).
-pub const SCALLOP_10_BG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><path fill="currentColor" d="M78.30 40.00 L77.36 42.94 L75.06 45.55 L72.59 47.83 L71.10 50.10 L70.97 52.83 L71.63 56.12 L71.96 59.58 L70.99 62.51 L68.50 64.34 L65.10 65.10 L61.77 65.49 L59.22 66.45 L57.51 68.58 L56.12 71.63 L54.34 74.63 L51.84 76.43 L48.75 76.44 L45.55 75.06 L42.63 73.42 L40.00 72.70 L37.37 73.42 L34.45 75.06 L31.25 76.44 L28.16 76.43 L25.66 74.63 L23.88 71.63 L22.49 68.58 L20.78 66.45 L18.23 65.49 L14.90 65.10 L11.50 64.34 L9.01 62.51 L8.04 59.58 L8.37 56.12 L9.03 52.83 L8.90 50.10 L7.41 47.83 L4.94 45.55 L2.64 42.94 L1.70 40.00 L2.64 37.06 L4.94 34.45 L7.41 32.17 L8.90 29.90 L9.03 27.17 L8.37 23.88 L8.04 20.42 L9.01 17.49 L11.50 15.66 L14.90 14.90 L18.23 14.51 L20.78 13.55 L22.49 11.42 L23.88 8.37 L25.66 5.37 L28.16 3.57 L31.25 3.56 L34.45 4.94 L37.37 6.58 L40.00 7.30 L42.63 6.58 L45.55 4.94 L48.75 3.56 L51.84 3.57 L54.34 5.37 L56.12 8.37 L57.51 11.42 L59.22 13.55 L61.77 14.51 L65.10 14.90 L68.50 15.66 L70.99 17.49 L71.96 20.42 L71.63 23.88 L70.97 27.17 L71.10 29.90 L72.59 32.17 L75.06 34.45 L77.36 37.06 Z"/></svg>"##;
+pub const SCALLOP_10_BG: &str = concat!(
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><path fill="currentColor" d=""##,
+    scallop_10_path_d!(),
+    r##""/></svg>"##
+);
 
 /// Smaller 8-lobe scalloped medallion (`viewBox="0 0 48 48"`) for VPN / OS emblems.
 pub const SCALLOP_8_BG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="currentColor" d="M46.30 24.00 L45.67 26.13 L44.11 28.00 L42.40 29.58 L41.28 31.16 L40.96 33.06 L41.05 35.39 L40.83 37.81 L39.77 39.77 L37.81 40.83 L35.39 41.05 L33.06 40.96 L31.16 41.28 L29.58 42.40 L28.00 44.11 L26.13 45.67 L24.00 46.30 L21.87 45.67 L20.00 44.11 L18.42 42.40 L16.84 41.28 L14.94 40.96 L12.61 41.05 L10.19 40.83 L8.23 39.77 L7.17 37.81 L6.95 35.39 L7.04 33.06 L6.72 31.16 L5.60 29.58 L3.89 28.00 L2.33 26.13 L1.70 24.00 L2.33 21.87 L3.89 20.00 L5.60 18.42 L6.72 16.84 L7.04 14.94 L6.95 12.61 L7.17 10.19 L8.23 8.23 L10.19 7.17 L12.61 6.95 L14.94 7.04 L16.84 6.72 L18.42 5.60 L20.00 3.89 L21.87 2.33 L24.00 1.70 L26.13 2.33 L28.00 3.89 L29.58 5.60 L31.16 6.72 L33.06 7.04 L35.39 6.95 L37.81 7.17 L39.77 8.23 L40.83 10.19 L41.05 12.61 L40.96 14.94 L41.28 16.84 L42.40 18.42 L44.11 20.00 L45.67 21.87 Z"/></svg>"##;
@@ -133,6 +146,9 @@ pub const ICON_APPS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox=
 /// Close / dismiss cross icon.
 pub const ICON_CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5l11 11"/><path d="M17.5 6.5l-11 11"/></svg>"##;
 
+/// Trash can icon for clearing a whole log / statistics panel.
+pub const ICON_TRASH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.6 7V5.3A1.3 1.3 0 0 1 10.9 4h2.2a1.3 1.3 0 0 1 1.3 1.3V7"/><path d="M6.6 7l.75 11.3A2 2 0 0 0 9.35 20.3h5.3a2 2 0 0 0 2-1.94L17.4 7"/><path d="M10.4 11v5.2"/><path d="M13.6 11v5.2"/></svg>"##;
+
 /// Notification bell icon.
 pub const ICON_BELL: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 1 0-12 0c0 6.5-2.5 8-2.5 8h17s-2.5-1.5-2.5-8"/><path d="M13.8 20a2 2 0 0 1-3.6 0"/></svg>"##;
 
@@ -141,3 +157,18 @@ pub const ICON_SPINNER: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewB
 
 /// Downward chevron for collapsed disclosure drawers.
 pub const ICON_CHEVRON_DOWN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 9.5L12 15l5.5-5.5"/></svg>"##;
+
+/// Rightward chevron for clickable rows and forward pagination.
+pub const ICON_CHEVRON_RIGHT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6.5L15 12l-5.5 5.5"/></svg>"##;
+
+/// Leftward chevron for backward pagination.
+pub const ICON_CHEVRON_LEFT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg>"##;
+
+/// Import / upload file tray icon.
+pub const ICON_IMPORT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10"/><path d="M8.5 10.5L12 14l3.5-3.5"/><path d="M4.5 15.5v2.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2.5"/></svg>"##;
+
+/// Share / export outward arrow icon.
+pub const ICON_SHARE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4.5"/><path d="M8.5 8L12 4.5 15.5 8"/><path d="M5 13.5v4.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4.5"/></svg>"##;
+
+/// Save / download file icon.
+pub const ICON_SAVE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h10.5l3.5 3.5V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11.5a2 2 0 0 1 2-2Z"/><path d="M8 4.5v4.5h7V4.5"/><path d="M8 14.5h8"/></svg>"##;
