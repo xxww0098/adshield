@@ -60,10 +60,23 @@ jobs:
           targets: ${{ matrix.rust_target }}
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
 
       - name: Install NSH CLI
         run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
+          retry() {
+            local n=1
+            until "$@"; do
+              if [ "$n" -ge 5 ]; then
+                return 1
+              fi
+              echo "Attempt $n failed; retrying in $((n * 5))s..." >&2
+              sleep $((n * 5))
+              n=$((n + 1))
+            done
+          }
+          retry bash -e -o pipefail -c 'curl -fsSL https://nsh.dev/install.sh | sh'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
 
@@ -125,7 +138,16 @@ jobs:
       - name: Install NSH CLI
         shell: pwsh
         run: |
-          irm https://nsh.dev/install.ps1 | iex
+          for ($i = 1; $i -le 5; $i++) {
+            try {
+              irm https://nsh.dev/install.ps1 | iex
+              break
+            } catch {
+              if ($i -eq 5) { throw }
+              Write-Warning "Attempt $i failed: $_. Retrying in $($i * 5)s..."
+              Start-Sleep -Seconds ($i * 5)
+            }
+          }
           "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "$env:USERPROFILE\.nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
@@ -176,7 +198,18 @@ jobs:
 
       - name: Install NSH CLI
         run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
+          retry() {
+            local n=1
+            until "$@"; do
+              if [ "$n" -ge 5 ]; then
+                return 1
+              fi
+              echo "Attempt $n failed; retrying in $((n * 5))s..." >&2
+              sleep $((n * 5))
+              n=$((n + 1))
+            done
+          }
+          retry bash -e -o pipefail -c 'curl -fsSL https://nsh.dev/install.sh | sh'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
 
@@ -221,10 +254,21 @@ jobs:
 
       - name: Install NSH CLI & Web runtime
         run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
+          retry() {
+            local n=1
+            until "$@"; do
+              if [ "$n" -ge 5 ]; then
+                return 1
+              fi
+              echo "Attempt $n failed; retrying in $((n * 5))s..." >&2
+              sleep $((n * 5))
+              n=$((n + 1))
+            done
+          }
+          retry bash -e -o pipefail -c 'curl -fsSL https://nsh.dev/install.sh | sh'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-          "$HOME/.nsh/bin/nsh" component add web
+          retry "$HOME/.nsh/bin/nsh" component add web
 
       - name: Package Web (WASM)
         env:
@@ -281,10 +325,21 @@ jobs:
 
       - name: Install NSH CLI & Android runtime
         run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
+          retry() {
+            local n=1
+            until "$@"; do
+              if [ "$n" -ge 5 ]; then
+                return 1
+              fi
+              echo "Attempt $n failed; retrying in $((n * 5))s..." >&2
+              sleep $((n * 5))
+              n=$((n + 1))
+            done
+          }
+          retry bash -e -o pipefail -c 'curl -fsSL https://nsh.dev/install.sh | sh'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-          "$HOME/.nsh/bin/nsh" component add android
+          retry "$HOME/.nsh/bin/nsh" component add android
 
       - name: Build Android VPN Service library & Package Android APK (${{ matrix.abi }})
         run: |
@@ -346,13 +401,26 @@ jobs:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
 
       - name: Install NSH CLI & iOS runtime
         run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
+          retry() {
+            local n=1
+            until "$@"; do
+              if [ "$n" -ge 5 ]; then
+                return 1
+              fi
+              echo "Attempt $n failed; retrying in $((n * 5))s..." >&2
+              sleep $((n * 5))
+              n=$((n + 1))
+            done
+          }
+          retry bash -e -o pipefail -c 'curl -fsSL https://nsh.dev/install.sh | sh'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-          "$HOME/.nsh/bin/nsh" component add ios
+          retry "$HOME/.nsh/bin/nsh" component add ios
 
       - name: Package iOS (unsigned device .app + simulator .app)
         run: |
@@ -397,7 +465,18 @@ jobs:
 
       - name: Install NSH CLI
         run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
+          retry() {
+            local n=1
+            until "$@"; do
+              if [ "$n" -ge 5 ]; then
+                return 1
+              fi
+              echo "Attempt $n failed; retrying in $((n * 5))s..." >&2
+              sleep $((n * 5))
+              n=$((n + 1))
+            done
+          }
+          retry bash -e -o pipefail -c 'curl -fsSL https://nsh.dev/install.sh | sh'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
 

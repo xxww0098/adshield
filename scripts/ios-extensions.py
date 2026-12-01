@@ -62,11 +62,18 @@ def binary_platform(binary):
     return found
 
 
+def binary_archs(binary):
+    archs = set(subprocess.check_output(["xcrun", "lipo", "-archs", str(binary)], text=True).split())
+    if not archs:
+        raise ValueError(f"Expected at least one Mach-O architecture at {binary}")
+    return archs
+
+
 def verify(app):
     parent = plistlib.loads((app / "Info.plist").read_bytes())
     executable = app / parent["CFBundleExecutable"]
     app_platform = binary_platform(executable)
-    architectures = subprocess.check_output(["xcrun", "lipo", "-archs", str(executable)], text=True).split()
+    architectures = binary_archs(executable)
     for module, principal, suffix, point in EXTENSIONS:
         bundle = app / "PlugIns" / f"{module}.appex"
         info = plistlib.loads((bundle / "Info.plist").read_bytes())
@@ -80,7 +87,12 @@ def verify(app):
             raise ValueError(f"Invalid extension metadata in {bundle}")
         if binary_platform(bundle / module) != app_platform:
             raise ValueError(f"Extension platform differs from its containing app in {bundle}")
-        subprocess.run(["xcrun", "lipo", "-verify_arch", *architectures, str(bundle / module)], check=True)
+        ext_archs = binary_archs(bundle / module)
+        if not architectures <= ext_archs:
+            raise ValueError(
+                f"Extension architectures {sorted(ext_archs)} do not cover app architectures "
+                f"{sorted(architectures)} in {bundle}"
+            )
 
 
 if __name__ == "__main__":
