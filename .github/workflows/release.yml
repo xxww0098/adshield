@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.0.7)"
+        description: "Release tag (e.g. v0.0.8)"
         required: true
-        default: "v0.0.7"
+        default: "v0.0.8"
 
 permissions:
   contents: write
@@ -404,7 +404,8 @@ jobs:
           mkdir -p artifacts
           "$apksigner" sign --ks "$keystore" --ks-key-alias adshield --ks-pass env:KEYSTORE_PASSWORD \
             --v4-signing-enabled false --out "$RELEASE_APK" "$INPUT_APK"
-          fingerprint=$("$apksigner" verify --print-certs "$RELEASE_APK" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: //p')
+          # apksigner labels APK signers by number or by Android SDK range.
+          fingerprint=$("$apksigner" verify --print-certs "$RELEASE_APK" | sed -n 's/^Signer .* certificate SHA-256 digest: //p' | sort -u)
           if [[ "$fingerprint" != "$CERT_SHA256" ]]; then
             echo "::error::Unexpected Android APK signing certificate: $fingerprint"
             exit 1

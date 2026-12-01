@@ -2,6 +2,20 @@
 
 All notable changes to **AdShield** are documented in this file.
 
+## [v0.0.8] - 2026-12-01
+
+### Changed
+
+- The Protection dashboard now shows recent queries alongside the filtering overview on wide screens. Its animations follow the Reduce Motion setting.
+- The Filters tab groups subscriptions and custom rules. Android users can browse recommended lists on demand, page through large collections, and pick installed apps to bypass. The manual DNS rules, Safari JSON, and iOS DNS profile export controls have been removed. Safari content blocker rules still sync automatically on iOS.
+- Large DNS lists use a more compact domain index that preserves rule priority and source order for equally ranked rules.
+- On iOS and Android, **Use with my VPN** serves rule updates to a local Mihomo client and lets users preview the setup script and YAML. The Rule Inspector reflects filtering in this mode while the local VPN tunnel is paused.
+- On macOS, the network extension now applies valid proxy rules when another VPN manages DNS.
+
+### Android upgrade
+
+- Both Android APKs now use the same persistent release signing key. If you installed v0.0.6 or earlier, save your custom rules and subscription URLs before uninstalling the old app and installing v0.0.8. Future releases signed with this key can update in place.
+
 ## [v0.0.7] - 2026-12-01
 
 ### Added
