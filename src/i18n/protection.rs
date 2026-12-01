@@ -258,6 +258,27 @@ impl Lang {
     }
 
     #[must_use]
+    pub fn notice_system_proxy_restore_failed(self, addr: &str, err: &str) -> String {
+        match self {
+            Self::En => format!(
+                "Could not restore system proxy settings. {err} Keeping {addr} active so apps stay online."
+            ),
+            Self::ZhHans => {
+                format!("无法恢复系统代理设置。{err} 已保留 {addr} 运行以避免应用断网。")
+            }
+            Self::ZhHant => {
+                format!("無法還原系統代理設定。{err} 已保留 {addr} 運作以避免應用程式斷線。")
+            }
+            Self::Ja => format!(
+                "システムプロキシ設定を復元できませんでした。{err} 接続を維持するため {addr} を稼働したままにします。"
+            ),
+            Self::Ko => format!(
+                "시스템 프록시 설정을 복원할 수 없습니다. {err} 앱 연결 유지를 위해 {addr}를 계속 실행합니다."
+            ),
+        }
+    }
+
+    #[must_use]
     pub const fn simple_platform_note(self, os: Os) -> &'static str {
         match (self, os) {
             (Self::En, Os::Ios | Os::Android) => {

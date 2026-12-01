@@ -871,31 +871,50 @@ impl AppController {
         }
     }
 
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub(crate) async fn refresh_proxy_ownership_once(&self) {
+        let read =
+            if self.platform.os == Os::MacOs && self.system_proxy_addr.get_untracked().is_some() {
+                self.control_plane.borrow().observe_proxy_ownership()
+            } else {
+                None
+            };
+        if let Some(read) = read
+            && let Some(status) = read.await
+        {
+            if self.system_proxy_active.get_untracked() != status.running {
+                self.system_proxy_active.set(status.running);
+            }
+            if self.chained_upstream_proxy.get_untracked() != status.chained_upstream_proxy {
+                self.chained_upstream_proxy
+                    .set(status.chained_upstream_proxy);
+            }
+        }
+    }
+
     pub(crate) fn refresh_proxy_ownership(&self) {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        if self.platform.os == Os::MacOs
-            && self.system_proxy_addr.get_untracked().is_some()
-            && let Some(read) = self.control_plane.borrow().observe_proxy_ownership()
-        {
-            let active = self.system_proxy_active;
+        if self.platform.os == Os::MacOs && self.system_proxy_addr.get_untracked().is_some() {
+            let ctrl = self.clone();
             drop(self.spawn_root(async move {
-                if let Some(owned) = read.await
-                    && active.get_untracked() != owned
-                {
-                    active.set(owned);
-                }
+                ctrl.refresh_proxy_ownership_once().await;
             }));
         }
     }
 
-    /// Retries desktop proxy activation from the Home error banner.
+    /// Retries desktop proxy activation or pause/restore from the Home error banner.
     pub fn retry_desktop_system_proxy(&self) {
         if self.platform.is_desktop && self.system_proxy_error.get_untracked().is_some() {
             self.system_proxy_error.set(None);
-            if self.protection_enabled.get_untracked() {
-                self.sync_desktop_system_proxy(true);
-            } else {
-                self.toggle_protection();
+            match self.system_proxy_retry_enable.get() {
+                Some(false) => self.sync_desktop_system_proxy(false),
+                Some(true) | None => {
+                    if self.protection_enabled.get_untracked() {
+                        self.sync_desktop_system_proxy(true);
+                    } else {
+                        self.toggle_protection();
+                    }
+                }
             }
         }
     }
@@ -914,9 +933,6 @@ impl AppController {
                 return;
             }
             if !enable {
-                self.system_proxy_addr.set(None);
-                self.system_proxy_active.set(false);
-                self.chained_upstream_proxy.set(None);
                 self.system_proxy_error.set(None);
             }
             let sync_fut = self.control_plane.borrow_mut().prepare_proxy_sync(
@@ -931,26 +947,64 @@ impl AppController {
                 drop(self.spawn_root(async move {
                     match fut.await {
                         Some(Ok(status)) => {
+                            let has_local_proxy = status.local_proxy_addr.is_some();
                             ctrl.system_proxy_addr.set(status.local_proxy_addr);
                             ctrl.system_proxy_active.set(status.running);
                             ctrl.chained_upstream_proxy
                                 .set(status.chained_upstream_proxy);
                             ctrl.system_proxy_error.set(None);
-                            if status.running {
+                            ctrl.system_proxy_retry_enable.set(None);
+                            if !enable && ctrl.protection_enabled.get_untracked() {
+                                ctrl.protection_enabled.set(false);
+                                ctrl.resolver
+                                    .update_config(|cfg| cfg.protection_enabled = false);
+                                ctrl.persist();
+                                ctrl.push_vpn_config_sync();
+                                ctrl.sync_mobile_status_notification(false);
+                            }
+                            if enable && has_local_proxy {
                                 ctrl.refresh_proxy_ownership();
                             }
                         }
                         Some(Err((addr_str, err))) => {
-                            ctrl.system_proxy_addr.set(None);
-                            ctrl.system_proxy_active.set(false);
-                            ctrl.chained_upstream_proxy.set(None);
-                            ctrl.protection_enabled.set(false);
-                            ctrl.resolver
-                                .update_config(|cfg| cfg.protection_enabled = false);
-                            ctrl.persist();
-                            let lang = ctrl.lang_untracked();
-                            ctrl.system_proxy_error
-                                .set(Some(lang.notice_system_proxy_failed(&addr_str, &err)));
+                            if enable {
+                                ctrl.system_proxy_addr.set(None);
+                                ctrl.system_proxy_active.set(false);
+                                ctrl.chained_upstream_proxy.set(None);
+                                ctrl.protection_enabled.set(false);
+                                ctrl.resolver
+                                    .update_config(|cfg| cfg.protection_enabled = false);
+                                ctrl.persist();
+                                ctrl.system_proxy_retry_enable.set(Some(true));
+                                let lang = ctrl.lang_untracked();
+                                ctrl.system_proxy_error
+                                    .set(Some(lang.notice_system_proxy_failed(&addr_str, &err)));
+                            } else {
+                                let status = ctrl.control_plane.borrow().status();
+                                ctrl.system_proxy_addr.set(status.local_proxy_addr.clone());
+                                ctrl.system_proxy_active.set(status.running);
+                                ctrl.chained_upstream_proxy
+                                    .set(status.chained_upstream_proxy);
+                                if ctrl.privacy_consent_accepted.get_untracked()
+                                    && status.local_proxy_addr.is_some()
+                                {
+                                    ctrl.protection_enabled.set(true);
+                                    ctrl.resolver
+                                        .update_config(|cfg| cfg.protection_enabled = true);
+                                    ctrl.persist();
+                                    ctrl.push_vpn_config_sync();
+                                    ctrl.sync_mobile_status_notification(false);
+                                }
+                                ctrl.push_desktop_service_config();
+                                if status.local_proxy_addr.is_some() {
+                                    ctrl.refresh_proxy_ownership();
+                                }
+                                ctrl.system_proxy_retry_enable.set(Some(false));
+                                let lang = ctrl.lang_untracked();
+                                ctrl.system_proxy_error.set(Some(
+                                    lang.notice_system_proxy_restore_failed(&addr_str, &err),
+                                ));
+                            }
                         }
                         None => {}
                     }

@@ -106,7 +106,6 @@ impl ControlPlaneBackend for DesktopProxyBackend {
         let mut inner = self.inner.borrow_mut();
         inner.status.running &= cfg.protection_enabled;
         inner.status.https_mitm_active = cfg.protection_enabled && cfg.https.enabled;
-        inner.status.last_error = None;
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         if let Some(proxy) = inner.http_proxy_server.as_ref() {
             proxy.set_config(cfg.clone());
@@ -135,7 +134,11 @@ impl ControlPlaneBackend for DesktopProxyBackend {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             inner.system_proxy_seq = inner.system_proxy_seq.wrapping_add(1);
-            crate::system_proxy::restore_system_proxy();
+            if let Err(err) = crate::system_proxy::restore_system_proxy() {
+                tracing::warn!(error = %err, "Failed to restore OS system proxy on stop");
+                inner.status.last_error = Some(err.clone());
+                return Err(ControlError::OperationFailed(err));
+            }
             inner.http_proxy_server.take();
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -145,6 +148,7 @@ impl ControlPlaneBackend for DesktopProxyBackend {
         inner.status.local_proxy_addr = None;
         inner.status.local_dns_addr = None;
         inner.status.chained_upstream_proxy = None;
+        inner.status.last_error = None;
         Ok(())
     }
 
@@ -183,19 +187,29 @@ impl ControlPlaneBackend for DesktopProxyBackend {
             if state.borrow().system_proxy_seq != seq {
                 return None;
             }
-            let owned = if crate::system_proxy::is_headless_fake() {
-                crate::system_proxy::owns_system_proxy(port)
+            let obs = if crate::system_proxy::is_headless_fake() {
+                crate::system_proxy::observe_system_proxy(port)
             } else {
-                tokio::task::spawn_blocking(move || crate::system_proxy::owns_system_proxy(port))
+                tokio::task::spawn_blocking(move || crate::system_proxy::observe_system_proxy(port))
                     .await
-                    .unwrap_or(false)
+                    .unwrap_or(crate::system_proxy::ProxyObservation {
+                        owned: false,
+                        chained_upstream: None,
+                    })
             };
             let mut inner = state.borrow_mut();
             if inner.system_proxy_seq != seq {
                 return None;
             }
-            inner.status.running = owned;
-            Some(owned)
+            if let Some(srv) = inner.http_proxy_server.as_ref() {
+                srv.set_upstream_proxy(obs.chained_upstream.clone());
+            }
+            inner.status.running = obs.owned;
+            inner.status.chained_upstream_proxy = obs
+                .chained_upstream
+                .as_ref()
+                .map(adshield_proto::UpstreamProxy::display_addr);
+            Some(inner.status.clone())
         }))
     }
 
@@ -215,27 +229,50 @@ impl ControlPlaneBackend for DesktopProxyBackend {
         let state_handle = Rc::clone(&self.inner);
 
         if !enable {
-            let server = inner.http_proxy_server.take();
-            inner.status.running = false;
-            inner.status.https_mitm_active = false;
-            inner.status.local_proxy_addr = None;
-            inner.status.chained_upstream_proxy = None;
-            inner.status.last_error = None;
             return Some(Box::pin(async move {
                 let _sync = sync_lock.lock().await;
-                if state_handle.borrow().system_proxy_seq == seq {
-                    if crate::system_proxy::is_headless_fake() {
-                        crate::system_proxy::restore_system_proxy();
-                    } else {
-                        let _ =
-                            tokio::task::spawn_blocking(crate::system_proxy::restore_system_proxy)
-                                .await;
-                    }
+                if state_handle.borrow().system_proxy_seq != seq {
+                    return None;
                 }
+                let restore_res = if crate::system_proxy::is_headless_fake() {
+                    crate::system_proxy::restore_system_proxy()
+                } else {
+                    tokio::task::spawn_blocking(crate::system_proxy::restore_system_proxy)
+                        .await
+                        .unwrap_or_else(|_| Err("system proxy worker aborted".to_owned()))
+                };
+                let (server, result) = {
+                    let mut inner = state_handle.borrow_mut();
+                    if inner.system_proxy_seq != seq {
+                        return None;
+                    }
+                    match restore_res {
+                        Ok(()) => {
+                            let server = inner.http_proxy_server.take();
+                            inner.status.running = false;
+                            inner.status.https_mitm_active = false;
+                            inner.status.local_proxy_addr = None;
+                            inner.status.chained_upstream_proxy = None;
+                            inner.status.last_error = None;
+                            (server, Some(Ok(inner.status.clone())))
+                        }
+                        Err(err) => {
+                            tracing::warn!(error = %err, "Failed to restore desktop OS system proxy");
+                            let addr_str = inner
+                                .http_proxy_server
+                                .as_ref()
+                                .map(|s| s.local_addr().to_string())
+                                .or_else(|| inner.status.local_proxy_addr.clone())
+                                .unwrap_or_else(|| "127.0.0.1".to_owned());
+                            inner.status.last_error = Some(err.clone());
+                            (None, Some(Err((addr_str, err))))
+                        }
+                    }
+                };
                 if let Some(srv) = server {
                     srv.stop().await;
                 }
-                None
+                result
             }));
         }
 
@@ -370,16 +407,26 @@ impl ControlPlaneBackend for DesktopProxyBackend {
 
             if state_handle.borrow().system_proxy_seq != seq {
                 if activation_res.is_ok_and(|activation| activation.os_configured) {
-                    if crate::system_proxy::is_headless_fake() {
-                        crate::system_proxy::restore_system_proxy();
+                    let rollback_res = if crate::system_proxy::is_headless_fake() {
+                        crate::system_proxy::restore_system_proxy()
                     } else {
-                        let _ =
-                            tokio::task::spawn_blocking(crate::system_proxy::restore_system_proxy)
-                                .await;
+                        tokio::task::spawn_blocking(crate::system_proxy::restore_system_proxy)
+                            .await
+                            .unwrap_or_else(|_| Err("system proxy worker aborted".to_owned()))
+                    };
+                    if let Err(err) = rollback_res {
+                        tracing::warn!(error = %err, "Failed to roll back superseded system proxy takeover");
+                        if let Some(ready) = ready {
+                            let _ = ready.send(());
+                        }
+                        return None;
                     }
                 }
                 if ready.is_some() {
-                    state_handle.borrow_mut().http_proxy_server.take();
+                    let server = state_handle.borrow_mut().http_proxy_server.take();
+                    if let Some(srv) = server {
+                        srv.stop().await;
+                    }
                 }
                 return None;
             }
@@ -532,6 +579,271 @@ mod tests {
             if let Some(srv) = srv {
                 srv.stop().await;
             }
+        });
+    }
+
+    #[test]
+    fn restore_failure_keeps_listener_alive_until_retry_succeeds() {
+        let _guard = crate::system_proxy::TEST_FAKE_LOCK
+            .lock()
+            .expect("fake lock");
+        let _reset = crate::system_proxy::FakeProxyReset::new();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+
+        rt.block_on(async {
+            let resolver = Arc::new(DnsResolver::new(
+                Arc::new(FilterEngine::empty()),
+                Arc::new(NetworkUpstream::new(UPSTREAM_PRESETS[0].to_protocol())),
+                ResolverConfig::default(),
+            ));
+            let tls = Arc::new(TlsMitmEngine::new());
+            let cfg = ServiceConfig {
+                protection_enabled: true,
+                ..ServiceConfig::default()
+            };
+            let rules = Arc::new(HttpRuleIndex::empty());
+            let mut backend = DesktopProxyBackend::new();
+
+            let started = backend
+                .prepare_proxy_sync(
+                    true,
+                    Arc::clone(&resolver),
+                    Arc::clone(&tls),
+                    cfg.clone(),
+                    Arc::clone(&rules),
+                )
+                .expect("start future")
+                .await
+                .expect("start outcome")
+                .expect("start ok");
+            let addr_str = started.local_proxy_addr.expect("local proxy addr");
+            let addr: SocketAddr = addr_str.parse().expect("socket addr");
+            assert!(started.running);
+
+            crate::system_proxy::set_fake_fail_next_restore_for_test(Some(
+                "Cannot commit and apply macOS proxy settings",
+            ));
+            let stop_err = backend
+                .stop()
+                .expect_err("stop must propagate restore error");
+            assert!(stop_err.to_string().contains("Cannot commit"));
+            assert!(backend.status().running);
+            assert_eq!(backend.status().local_proxy_addr, Some(addr_str.clone()));
+            assert!(backend.status().last_error.is_some());
+            assert!(tokio::net::TcpStream::connect(addr).await.is_ok());
+
+            crate::system_proxy::set_fake_fail_next_restore_for_test(Some(
+                "Cannot commit and apply macOS proxy settings",
+            ));
+            let (err_addr, err_msg) = backend
+                .prepare_proxy_sync(
+                    false,
+                    Arc::clone(&resolver),
+                    Arc::clone(&tls),
+                    cfg.clone(),
+                    Arc::clone(&rules),
+                )
+                .expect("pause future")
+                .await
+                .expect("pause outcome")
+                .expect_err("pause must report restore failure");
+            assert_eq!(err_addr, addr_str);
+            assert!(err_msg.contains("Cannot commit"));
+            assert!(backend.status().running);
+            assert_eq!(backend.status().local_proxy_addr, Some(addr_str.clone()));
+            assert_eq!(backend.status().last_error, Some(err_msg));
+            assert!(tokio::net::TcpStream::connect(addr).await.is_ok());
+
+            let paused = backend
+                .prepare_proxy_sync(false, resolver, tls, cfg, rules)
+                .expect("retry pause future")
+                .await
+                .expect("retry outcome")
+                .expect("retry pause ok");
+            assert!(!paused.running);
+            assert!(paused.local_proxy_addr.is_none());
+            assert!(paused.last_error.is_none());
+            assert!(backend.status().local_proxy_addr.is_none());
+            assert!(backend.status().last_error.is_none());
+            assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+        });
+    }
+
+    async fn spawn_mock_connect_proxy() -> (
+        u16,
+        Arc<std::sync::Mutex<Vec<String>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock proxy");
+        let port = listener.local_addr().expect("mock proxy addr").port();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_loop = Arc::clone(&seen);
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let seen_conn = Arc::clone(&seen_loop);
+                tokio::spawn(async move {
+                    let mut buf = Vec::with_capacity(512);
+                    let mut chunk = [0u8; 256];
+                    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        let Ok(n) = stream.read(&mut chunk).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.len() > 8192 {
+                            return;
+                        }
+                    }
+                    let req = String::from_utf8_lossy(&buf);
+                    let first_line = req.lines().next().unwrap_or_default().to_owned();
+                    seen_conn.lock().expect("seen lock").push(first_line);
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                        .await;
+                    let _ = stream.flush().await;
+                    let mut drain = [0u8; 64];
+                    let _ = stream.read(&mut drain).await;
+                });
+            }
+        });
+        (port, seen, handle)
+    }
+
+    async fn send_connect(proxy_addr: SocketAddr, target: &str) -> String {
+        let mut stream = tokio::net::TcpStream::connect(proxy_addr)
+            .await
+            .expect("connect to desktop proxy");
+        let req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
+        stream
+            .write_all(req.as_bytes())
+            .await
+            .expect("write CONNECT");
+        let mut buf = [0u8; 256];
+        let n = stream.read(&mut buf).await.expect("read response");
+        String::from_utf8_lossy(&buf[..n]).into_owned()
+    }
+
+    #[test]
+    fn upstream_port_change_updates_live_forwarding_and_status() {
+        let _guard = crate::system_proxy::TEST_FAKE_LOCK
+            .lock()
+            .expect("fake lock");
+        let _reset = crate::system_proxy::FakeProxyReset::new();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+
+        rt.block_on(async {
+            let (port_a, seen_a, task_a) = spawn_mock_connect_proxy().await;
+            let (port_b, seen_b, task_b) = spawn_mock_connect_proxy().await;
+
+            crate::system_proxy::set_fake_initial_upstream_for_test(Some(
+                adshield_proto::UpstreamProxy::Http {
+                    host: "127.0.0.1".into(),
+                    port: port_a,
+                },
+            ));
+
+            let resolver = Arc::new(DnsResolver::new(
+                Arc::new(FilterEngine::empty()),
+                Arc::new(NetworkUpstream::new(UPSTREAM_PRESETS[0].to_protocol())),
+                ResolverConfig::default(),
+            ));
+            let tls = Arc::new(TlsMitmEngine::new());
+            let cfg = ServiceConfig {
+                protection_enabled: true,
+                ..ServiceConfig::default()
+            };
+            let rules = Arc::new(HttpRuleIndex::empty());
+            let mut backend = DesktopProxyBackend::new();
+
+            let started = backend
+                .prepare_proxy_sync(
+                    true,
+                    Arc::clone(&resolver),
+                    Arc::clone(&tls),
+                    cfg.clone(),
+                    Arc::clone(&rules),
+                )
+                .expect("start future")
+                .await
+                .expect("start outcome")
+                .expect("start ok");
+            let proxy_addr: SocketAddr = started
+                .local_proxy_addr
+                .as_deref()
+                .expect("local proxy addr")
+                .parse()
+                .expect("socket addr");
+            assert_eq!(
+                started.chained_upstream_proxy.as_deref(),
+                Some(format!("127.0.0.1:{port_a}").as_str())
+            );
+
+            let resp1 = send_connect(proxy_addr, "example.com:443").await;
+            assert!(resp1.starts_with("HTTP/1.1 200"), "{resp1}");
+            assert_eq!(
+                seen_a.lock().expect("seen_a").as_slice(),
+                ["CONNECT example.com:443 HTTP/1.1"]
+            );
+            assert!(seen_b.lock().expect("seen_b").is_empty());
+
+            // VPN moves from port_a to port_b; observation must rewire live forwarding.
+            crate::system_proxy::set_fake_initial_upstream_for_test(Some(
+                adshield_proto::UpstreamProxy::Http {
+                    host: "127.0.0.1".into(),
+                    port: port_b,
+                },
+            ));
+            let observed = backend
+                .observe_proxy_ownership()
+                .expect("observe future")
+                .await
+                .expect("observed status");
+            assert!(!observed.running);
+            assert_eq!(
+                observed.chained_upstream_proxy.as_deref(),
+                Some(format!("127.0.0.1:{port_b}").as_str())
+            );
+
+            let resp2 = send_connect(proxy_addr, "example.com:443").await;
+            assert!(resp2.starts_with("HTTP/1.1 200"), "{resp2}");
+            assert_eq!(seen_a.lock().expect("seen_a").len(), 1);
+            assert_eq!(
+                seen_b.lock().expect("seen_b").as_slice(),
+                ["CONNECT example.com:443 HTTP/1.1"]
+            );
+
+            // Clearing upstream removes stale chained proxy so loopback target fails closed locally.
+            crate::system_proxy::set_fake_initial_upstream_for_test(None);
+            let cleared = backend
+                .observe_proxy_ownership()
+                .expect("observe cleared")
+                .await
+                .expect("cleared status");
+            assert!(cleared.chained_upstream_proxy.is_none());
+            let resp3 = send_connect(proxy_addr, "127.0.0.1:443").await;
+            assert!(resp3.starts_with("HTTP/1.1 502"), "{resp3}");
+            assert_eq!(seen_a.lock().expect("seen_a").len(), 1);
+            assert_eq!(seen_b.lock().expect("seen_b").len(), 1);
+
+            let _ = backend
+                .prepare_proxy_sync(false, resolver, tls, cfg, rules)
+                .expect("stop future")
+                .await;
+            task_a.abort();
+            task_b.abort();
         });
     }
 }

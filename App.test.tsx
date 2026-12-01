@@ -949,6 +949,43 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     expect(state.restoreCount).toBe(0);
   });
 
+  test("macOS restore failure keeps the local proxy online and lets the user retry pausing", async () => {
+    const mac = await open(".", { platform: "macos", width: 1040, height: 720 });
+    await acceptConsentAndEnable(mac);
+    await mac.waitUntil(() => mac.texts().some((t) => t.includes("System proxy active")));
+    await addCustomRule(mac, "||tracker-test.example.invalid^");
+    const before = (await mac.fake("system_proxy", "state")) as {
+      activePort: number | null;
+      restoreCount: number;
+    };
+    expect(before.activePort).not.toBeNull();
+
+    await mac.fake("system_proxy", "failNextRestore", [
+      "Cannot commit and apply macOS proxy settings",
+    ]);
+    await mac.press("id:hero-shield-toggle");
+    await mac.waitUntil(() =>
+      mac.texts().some((t) => t.includes("Cannot commit and apply macOS proxy settings"))
+    );
+    expect(mac.texts()).toContain("Protection Active");
+    const responseText = (await mac.fake("system_proxy", "probeConnect", [
+      "tracker-test.example.invalid:443",
+    ])) as string;
+    expect(responseText).toContain("403 Forbidden");
+
+    await mac.press("label:Retry");
+    await mac.waitUntil(() =>
+      mac.texts().some((t) => t.includes("Proxy filtering is paused."))
+    );
+    expect(mac.texts()).toContain("Protection Paused");
+    const after = (await mac.fake("system_proxy", "state")) as {
+      activePort: number | null;
+      restoreCount: number;
+    };
+    expect(after.activePort).toBeNull();
+    expect(after.restoreCount).toBeGreaterThanOrEqual(1);
+  });
+
   test("macOS updates the dashboard when another VPN takes over a running system proxy", async () => {
     for (const trigger of ["network", "foreground", "home"]) {
       const app = await open(".", { platform: "macos", width: 1040, height: 720 });
@@ -970,6 +1007,47 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
       expect(state.activePort).toBeNull();
       expect(state.externalUpstream).toBe("127.0.0.1:7892");
       expect(state.restoreCount).toBe(0);
+    }
+  });
+
+  test("macOS updates upstream forwarding and dashboard when an existing VPN changes port or disconnects", async () => {
+    for (const backgrounded of [false, true]) {
+      const mac = await open(".", { platform: "macos", width: 1040, height: 720 });
+      await mac.fake("system_proxy", "setInitialUpstream", [
+        { host: "127.0.0.1", port: 7891, kind: "http" },
+        false,
+      ]);
+      await acceptConsentAndEnable(mac);
+      await mac.waitUntil(() =>
+        mac.texts().some((t) => t.includes("Your system proxy is 127.0.0.1:7891"))
+      );
+      expect(mac.texts()).toContain("Local Proxy Ready");
+
+      if (backgrounded) {
+        await mac.setLifecycle("background");
+      }
+      await mac.fake("system_proxy", "setInitialUpstream", [
+        { host: "127.0.0.1", port: 7892, kind: "http" },
+        true,
+      ]);
+      await mac.waitUntil(async () => {
+        const state = (await mac.fake("system_proxy", "state")) as {
+          chainedUpstream: string | null;
+        };
+        return state.chainedUpstream === "127.0.0.1:7892";
+      });
+      if (backgrounded) {
+        await mac.setLifecycle("active");
+      }
+      await mac.waitUntil(() =>
+        mac.texts().some((t) => t.includes("Your system proxy is 127.0.0.1:7892"))
+      );
+
+      await mac.fake("system_proxy", "setInitialUpstream", [null, true]);
+      await mac.waitUntil(() =>
+        mac.texts().some((t) => t.includes("Local filter proxy running on"))
+      );
+      expect(mac.texts().some((t) => t.includes("127.0.0.1:7892"))).toBe(false);
     }
   });
 

@@ -118,16 +118,52 @@ struct FakeProxyState {
     chained_upstream: Option<UpstreamProxy>,
     restore_count: u64,
     fail_next_enable: Option<String>,
+    fail_next_restore: Option<String>,
 }
 
 static HEADLESS_FAKE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static FAKE_STATE: OnceLock<Mutex<FakeProxyState>> = OnceLock::new();
+#[cfg(test)]
+pub(crate) static TEST_FAKE_LOCK: Mutex<()> = Mutex::new(());
 #[cfg(target_os = "macos")]
 mod macos;
 static SIGNAL_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 fn fake_state() -> &'static Mutex<FakeProxyState> {
     FAKE_STATE.get_or_init(|| Mutex::new(FakeProxyState::default()))
+}
+
+#[cfg(test)]
+pub(crate) struct FakeProxyReset;
+
+#[cfg(test)]
+impl FakeProxyReset {
+    pub(crate) fn new() -> Self {
+        *fake_state().lock().expect("fake state lock") = FakeProxyState::default();
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for FakeProxyReset {
+    fn drop(&mut self) {
+        *fake_state().lock().expect("fake state lock") = FakeProxyState::default();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_fake_initial_upstream_for_test(upstream: Option<UpstreamProxy>) {
+    let mut guard = fake_state().lock().expect("fake state lock");
+    guard.initial_upstream = upstream;
+    guard.active_port = None;
+}
+
+#[cfg(test)]
+pub(crate) fn set_fake_fail_next_restore_for_test(err: Option<&str>) {
+    fake_state()
+        .lock()
+        .expect("fake state lock")
+        .fail_next_restore = err.map(str::to_owned);
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -160,16 +196,46 @@ pub(crate) fn observe_changes() -> ProxyChanges {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-pub(crate) fn owns_system_proxy(port: u16) -> bool {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProxyObservation {
+    pub owned: bool,
+    pub chained_upstream: Option<UpstreamProxy>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn observe_system_proxy(port: u16) -> ProxyObservation {
     if cfg!(test) || is_headless_fake() {
-        return fake_state()
-            .lock()
-            .is_ok_and(|state| state.active_port == Some(port));
+        if let Ok(mut guard) = fake_state().lock() {
+            let owned = guard.active_port == Some(port);
+            let chained_upstream = if owned {
+                None
+            } else {
+                guard
+                    .initial_upstream
+                    .clone()
+                    .filter(|u| !u.matches_local_port(port))
+            };
+            guard.chained_upstream = chained_upstream.clone();
+            return ProxyObservation {
+                owned,
+                chained_upstream,
+            };
+        }
+        return ProxyObservation {
+            owned: false,
+            chained_upstream: None,
+        };
     }
     #[cfg(target_os = "macos")]
-    return macos::owns_system_proxy(port);
+    return macos::observe_system_proxy(port);
     #[cfg(not(target_os = "macos"))]
-    false
+    {
+        let _ = port;
+        ProxyObservation {
+            owned: false,
+            chained_upstream: None,
+        }
+    }
 }
 
 /// Returns `true` when running inside headless `nsh test`.
@@ -228,6 +294,11 @@ impl Fake for HeadlessSystemProxyFake {
             }
             "failNextEnable" => {
                 guard.fail_next_enable =
+                    args.first().and_then(JsonValue::as_str).map(str::to_owned);
+                Ok(JsonValue::Null)
+            }
+            "failNextRestore" => {
+                guard.fail_next_restore =
                     args.first().and_then(JsonValue::as_str).map(str::to_owned);
                 Ok(JsonValue::Null)
             }
@@ -320,21 +391,32 @@ pub fn enable_system_proxy(
 
 /// Restores the OS system proxy to the exact snapshot saved before AdShield activation
 /// (preserving any manual change the user made in another app or System Settings).
-pub fn restore_system_proxy() {
+///
+/// # Errors
+///
+/// Returns a human-readable error message if the OS rejected restoring system proxy settings.
+pub fn restore_system_proxy() -> Result<(), String> {
     if cfg!(test) || is_headless_fake() {
-        if let Ok(mut guard) = fake_state().lock() {
-            guard.chained_upstream = None;
-            if guard.active_port.take().is_some() {
-                guard.restore_count += 1;
-            }
+        let mut guard = fake_state()
+            .lock()
+            .map_err(|_| "fake state lock error".to_owned())?;
+        if let Some(err) = guard.fail_next_restore.take() {
+            return Err(err);
         }
-    } else {
-        #[cfg(target_os = "macos")]
-        {
-            if let Err(err) = macos::restore() {
-                tracing::warn!(error = %err, "macOS proxy restore pending");
-            }
+        guard.chained_upstream = None;
+        if guard.active_port.take().is_some() {
+            guard.restore_count += 1;
         }
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        macos::restore()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(())
     }
 }
 
@@ -370,7 +452,9 @@ pub fn install_exit_restore_handler() {
                 signal = sig_name,
                 "Termination signal received; restoring OS system proxy"
             );
-            restore_system_proxy();
+            if let Err(err) = restore_system_proxy() {
+                tracing::warn!(error = %err, "Failed to restore OS system proxy before exit");
+            }
             std::process::exit(0);
         };
 

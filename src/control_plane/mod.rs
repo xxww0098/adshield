@@ -18,7 +18,7 @@ pub type ProxySyncFuture =
     Pin<Box<dyn Future<Output = Option<Result<RuntimeStatus, (String, String)>>>>>;
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-pub type ProxyOwnershipFuture = Pin<Box<dyn Future<Output = Option<bool>>>>;
+pub type ProxyOwnershipFuture = Pin<Box<dyn Future<Output = Option<RuntimeStatus>>>>;
 
 /// Deferred async work produced by toggling the standalone in-process local UDP DNS server.
 #[cfg(not(target_arch = "wasm32"))]

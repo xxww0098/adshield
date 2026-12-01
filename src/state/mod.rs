@@ -898,6 +898,7 @@ pub struct AppController {
     last_dns_error_notified: Rc<Cell<u64>>,
     export_dirty: Rc<Cell<bool>>,
     pending_consent_action: Rc<Cell<Option<ConsentPendingAction>>>,
+    system_proxy_retry_enable: Rc<Cell<Option<bool>>>,
 }
 
 impl AppController {
@@ -1191,6 +1192,7 @@ impl AppController {
             last_dns_error_notified: Rc::new(Cell::new(0)),
             export_dirty: Rc::new(Cell::new(true)),
             pending_consent_action: Rc::new(Cell::new(None)),
+            system_proxy_retry_enable: Rc::new(Cell::new(None)),
         };
 
         // Clear inline field validation errors as soon as the user edits the field.
@@ -1249,7 +1251,10 @@ impl AppController {
                             _ = stop.changed() => break,
                             changed = changes.events.changed() => {
                                 if changed.is_err() { break; }
-                                if ctrl.ui_visible.get_untracked() { ctrl.refresh_proxy_ownership(); }
+                                tokio::select! {
+                                    _ = stop.changed() => break,
+                                    _ = ctrl.refresh_proxy_ownership_once() => {}
+                                }
                             }
                         }
                     }

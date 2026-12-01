@@ -10,6 +10,7 @@ extern bool adshield_proxy_commit(void *session, const char *json);
 
 extern void *adshield_proxy_watch(void (*changed)(void));
 extern void adshield_proxy_unwatch(void *store);
+extern char *adshield_effective_proxies(void);
 static void observed(void) {}
 
 int main(void) {
@@ -17,6 +18,13 @@ int main(void) {
         void *observer = adshield_proxy_watch(observed);
         assert(observer);
         adshield_proxy_unwatch(observer);
+        char *effective = adshield_effective_proxies();
+        if (effective) {
+            NSData *effectiveData = [NSData dataWithBytes:effective length:strlen(effective)];
+            id parsed = [NSJSONSerialization JSONObjectWithData:effectiveData options:0 error:NULL];
+            assert([parsed isKindOfClass:NSDictionary.class]);
+            free(effective);
+        }
         NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         assert([NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL]);
         NSString *file = [dir stringByAppendingPathComponent:@"preferences.plist"];

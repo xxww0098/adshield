@@ -627,6 +627,7 @@ impl AppController {
         self.launch_login_error.set(None);
         self.proxy_error.set(None);
         self.system_proxy_error.set(None);
+        self.system_proxy_retry_enable.set(None);
         self.protection_enabled.set(defaults.protection_enabled);
         self.privacy_consent_accepted
             .set(defaults.privacy_consent_accepted);

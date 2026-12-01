@@ -151,6 +151,19 @@ char *adshield_effective_proxies(void) {
     @autoreleasepool {
         NSDictionary *fields = CFBridgingRelease(SCDynamicStoreCopyProxies(NULL));
         if (!fields) return NULL;
-        return copyJSON(proxyFields(fields));
+        NSMutableDictionary *result = [proxyFields(fields) mutableCopy];
+        id scoped = fields[@"__SCOPED__"];
+        if ([scoped isKindOfClass:NSDictionary.class]) {
+            NSMutableDictionary *scopedOut = [NSMutableDictionary dictionary];
+            for (id key in scoped) {
+                if (![key isKindOfClass:NSString.class]) continue;
+                id value = scoped[key];
+                if ([value isKindOfClass:NSDictionary.class]) {
+                    scopedOut[key] = proxyFields(value);
+                }
+            }
+            if (scopedOut.count) result[@"__SCOPED__"] = scopedOut;
+        }
+        return copyJSON(result);
     }
 }

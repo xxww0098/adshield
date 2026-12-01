@@ -370,7 +370,7 @@ class AdShieldVpnService : VpnService() {
         packetExecutor = executor
 
         readerThread = Thread(
-            { runPacketLoop(pfd, handle, executor, sessionActive) },
+            { runPacketLoop(pfd, handle, executor, sessionActive, generation) },
             "AdShield-TUN-Reader"
         ).apply {
             isDaemon = true
@@ -399,63 +399,85 @@ class AdShieldVpnService : VpnService() {
         pfd: ParcelFileDescriptor,
         handle: Long,
         executor: ExecutorService,
-        sessionActive: AtomicBoolean
+        sessionActive: AtomicBoolean,
+        generation: Int
     ) {
-        val input = FileInputStream(pfd.fileDescriptor)
-        val output = FileOutputStream(pfd.fileDescriptor)
-        val sessionWriteLock = Any()
-        val buffer = ByteArray(4096)
+        try {
+            val input = FileInputStream(pfd.fileDescriptor)
+            val output = FileOutputStream(pfd.fileDescriptor)
+            val sessionWriteLock = Any()
+            val buffer = ByteArray(4096)
 
-        while (sessionActive.get() && running.get()) {
-            val read = try {
-                input.read(buffer)
-            } catch (e: IOException) {
-                if (sessionActive.get()) {
-                    Log.w(TAG, "TUN read closed: ${e.message}")
+            while (sessionActive.get() && running.get()) {
+                val read = try {
+                    input.read(buffer)
+                } catch (e: IOException) {
+                    if (sessionActive.get()) {
+                        Log.w(TAG, "TUN read closed: ${e.message}")
+                    }
+                    break
                 }
-                break
-            }
 
-            if (read < 0) {
-                // End-of-stream on TUN descriptor; exit loop instead of spinning.
-                break
-            }
-            if (read == 0) {
-                continue
-            }
+                if (read < 0) {
+                    // End-of-stream on TUN descriptor; exit loop instead of spinning.
+                    break
+                }
+                if (read == 0) {
+                    continue
+                }
 
-            val packet = buffer.copyOf(read)
-            try {
-                executor.execute {
-                    if (!sessionActive.get()) return@execute
-                    try {
-                        val reply = AdShieldNative.nativeProcessTunPacket(handle, packet)
-                        if (reply != null && reply.isNotEmpty() && sessionActive.get()) {
-                            synchronized(sessionWriteLock) {
-                                if (sessionActive.get()) {
-                                    output.write(reply)
-                                    output.flush()
+                val packet = buffer.copyOf(read)
+                try {
+                    executor.execute {
+                        if (!sessionActive.get()) return@execute
+                        try {
+                            val reply = AdShieldNative.nativeProcessTunPacket(handle, packet)
+                            if (reply != null && reply.isNotEmpty() && sessionActive.get()) {
+                                synchronized(sessionWriteLock) {
+                                    if (sessionActive.get()) {
+                                        output.write(reply)
+                                        output.flush()
+                                    }
                                 }
+                                maybeRefreshStatsNotification(handle, sessionActive)
                             }
-                            maybeRefreshStatsNotification(handle, sessionActive)
-                        }
-                    } catch (_: Exception) {
-                        if (sessionActive.get()) {
-                            Log.w(TAG, "Dropped DNS packet due to processing error")
+                        } catch (_: Exception) {
+                            if (sessionActive.get()) {
+                                Log.w(TAG, "Dropped DNS packet due to processing error")
+                            }
                         }
                     }
+                } catch (e: Exception) {
+                    if (sessionActive.get()) {
+                        Log.w(TAG, "Packet dispatch skipped: ${e.message}")
+                    }
                 }
-            } catch (e: Exception) {
-                if (sessionActive.get()) {
-                    Log.w(TAG, "Packet dispatch skipped: ${e.message}")
+            }
+        } catch (t: Throwable) {
+            if (sessionActive.get()) {
+                Log.w(TAG, "TUN packet loop exited unexpectedly: ${t.javaClass.simpleName}")
+            }
+        } finally {
+            if (sessionActive.compareAndSet(true, false)) {
+                enqueueLifecycle {
+                    handleUnexpectedTunnelExit(generation, sessionActive)
                 }
             }
         }
     }
 
+    private fun handleUnexpectedTunnelExit(generation: Int, sessionActive: AtomicBoolean) {
+        if (activeSessionFlag !== sessionActive) {
+            return
+        }
+        stopTunnelOnLifecycleThread()
+        finishIfCurrent(generation, 0)
+    }
+
     private fun stopTunnelOnLifecycleThread() {
         activeSessionFlag?.set(false)
         activeSessionFlag = null
+        appliedBypass = emptySet()
         running.set(false)
 
         val handle = engineHandle

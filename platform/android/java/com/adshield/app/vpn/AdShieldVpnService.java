@@ -516,10 +516,11 @@ public final class AdShieldVpnService extends VpnService {
         packetExecutor = executor;
 
         final ParcelFileDescriptor tunPfd = pfd;
+        final int sessionGen = generation;
         Thread reader = new Thread(new Runnable() {
             @Override
             public void run() {
-                runPacketLoop(tunPfd, executor, sessionActive);
+                runPacketLoop(tunPfd, executor, sessionActive, sessionGen);
             }
         }, "AdShield-TUN-Reader");
         reader.setDaemon(true);
@@ -530,60 +531,84 @@ public final class AdShieldVpnService extends VpnService {
     private void runPacketLoop(
             ParcelFileDescriptor pfd,
             ExecutorService executor,
-            final AtomicBoolean sessionActive
+            final AtomicBoolean sessionActive,
+            final int generation
     ) {
-        FileInputStream input = new FileInputStream(pfd.getFileDescriptor());
-        final FileOutputStream output = new FileOutputStream(pfd.getFileDescriptor());
-        final Object writeLock = new Object();
-        byte[] buffer = new byte[4096];
+        try {
+            FileInputStream input = new FileInputStream(pfd.getFileDescriptor());
+            final FileOutputStream output = new FileOutputStream(pfd.getFileDescriptor());
+            final Object writeLock = new Object();
+            byte[] buffer = new byte[4096];
 
-        while (sessionActive.get() && running.get()) {
-            int read;
-            try {
-                read = input.read(buffer);
-            } catch (IOException e) {
-                if (sessionActive.get()) {
-                    Log.w(TAG, "TUN read closed: " + e.getMessage());
+            while (sessionActive.get() && running.get()) {
+                int read;
+                try {
+                    read = input.read(buffer);
+                } catch (IOException e) {
+                    if (sessionActive.get()) {
+                        Log.w(TAG, "TUN read closed: " + e.getMessage());
+                    }
+                    break;
                 }
-                break;
-            }
 
-            if (read < 0) {
-                break;
-            }
-            if (read == 0) {
-                continue;
-            }
+                if (read < 0) {
+                    break;
+                }
+                if (read == 0) {
+                    continue;
+                }
 
-            final byte[] packet = Arrays.copyOf(buffer, read);
-            try {
-                executor.execute(new Runnable() {
+                final byte[] packet = Arrays.copyOf(buffer, read);
+                try {
+                    executor.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!sessionActive.get()) {
+                                return;
+                            }
+                            try {
+                                byte[] reply = nativeProcessTunPacket(packet);
+                                if (reply != null && reply.length > 0 && sessionActive.get()) {
+                                    synchronized (writeLock) {
+                                        if (sessionActive.get()) {
+                                            output.write(reply);
+                                            output.flush();
+                                        }
+                                    }
+                                    maybeRefreshStatsNotification(sessionActive);
+                                }
+                            } catch (Throwable t) {
+                                if (sessionActive.get()) {
+                                    Log.w(TAG, "DNS packet processing failed");
+                                }
+                            }
+                        }
+                    });
+                } catch (RejectedExecutionException ignored) {
+                }
+            }
+        } catch (Throwable t) {
+            if (sessionActive.get()) {
+                Log.w(TAG, "TUN packet loop exited unexpectedly: " + t.getClass().getSimpleName());
+            }
+        } finally {
+            if (sessionActive.compareAndSet(true, false)) {
+                enqueueLifecycle(new Runnable() {
                     @Override
                     public void run() {
-                        if (!sessionActive.get()) {
-                            return;
-                        }
-                        try {
-                            byte[] reply = nativeProcessTunPacket(packet);
-                            if (reply != null && reply.length > 0 && sessionActive.get()) {
-                                synchronized (writeLock) {
-                                    if (sessionActive.get()) {
-                                        output.write(reply);
-                                        output.flush();
-                                    }
-                                }
-                                maybeRefreshStatsNotification(sessionActive);
-                            }
-                        } catch (Throwable t) {
-                            if (sessionActive.get()) {
-                                Log.w(TAG, "DNS packet processing failed");
-                            }
-                        }
+                        handleUnexpectedTunnelExit(generation, sessionActive);
                     }
                 });
-            } catch (RejectedExecutionException ignored) {
             }
         }
+    }
+
+    private void handleUnexpectedTunnelExit(int generation, AtomicBoolean sessionActive) {
+        if (activeSessionFlag != sessionActive) {
+            return;
+        }
+        stopTunnelOnLifecycleThread();
+        finishIfCurrent(generation, 0, true);
     }
 
     private void maybeRefreshStatsNotification(AtomicBoolean sessionActive) {
@@ -631,6 +656,7 @@ public final class AdShieldVpnService extends VpnService {
             activeSessionFlag.set(false);
             activeSessionFlag = null;
         }
+        appliedBypass = Collections.emptySet();
         running.set(false);
 
         if (vpnInterface != null) {
