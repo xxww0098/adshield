@@ -2,6 +2,26 @@
 
 All notable changes to **AdShield** are documented in this file.
 
+## [v0.0.6] - 2026-12-01
+
+### Added
+- **VPN Coexistence & DNS Rules Export**:
+  - Added AdGuard-compatible **Filters -> Export -> DNS Rules** export (`crates/adshield-filter/src/export.rs`) with fidelity warnings and large-ruleset file sharing so mobile and desktop users can keep an existing VPN active while applying AdShield rules.
+- **iOS Extensions Packaging & Native Host Bridge**:
+  - Added `scripts/ios-extensions.py` and `build.rs` Swift compilation/embedding for `PacketTunnelExtension.appex` and `SafariContentBlocker.appex`, wired serialized `TunnelCommands` and live `NEVPNStatusDidChange` status reporting in `AdShieldHostBridge.swift`, and promoted `package-ios` to a required release gate.
+- **Enforceable Architecture & Native CI Gates**:
+  - Derived workspace dependency and product-isolation guards in `tests/architecture_guards.rs` directly from Cargo metadata across 7 mobile and WebAssembly targets, enforced `cargo fmt --check` and `-D rustdoc::broken_intra_doc_links` in CI, and added native fixture tests for macOS proxy preference transactions, iOS VPN command ordering, and Android VPN lifecycle races.
+
+### Fixed & Improved
+- **macOS System Proxy Atomicity, Upstream Chaining & Restore Safety**:
+  - Migrated macOS system proxy management to transactional `SystemConfiguration` (`SCPreferences` / `SCDynamicStore`) APIs (`ProxyPreferences.m`, `src/system_proxy/macos.rs`) so dynamic/scoped VPN proxies are preserved, live upstream proxy port/protocol changes and disconnects update forwarding and UI status (including while backgrounded), failed restores keep the local proxy online with an in-app **Retry** action, and crash/partial-restore recovery never overwrites VPN-owned fields.
+- **Android VPN Lifecycle & Tunnel Exit Hardening**:
+  - Added session-generation tracking to `AdShieldVpnService` (Java and Kotlin) TUN packet loops so unexpected TUN EOF/`IOException` exits tear down cleanly and report disconnected state, stale readers are ignored after bypass rebuilds, and stop/revoke/destroy races during `establish()` close descriptors cleanly.
+- **Rule Persistence, Snapshot Publication & macOS Snapshot Handoff**:
+  - Consolidated rule compilation and installation into `src/state/rules.rs`, published committed rule edits with interrupted preference-save recovery, serialized `adshield-flm` snapshot generations with failed-staging rollback, and required verified stable-file delivery for macOS Network Extension snapshot reloads.
+- **DNS Engine, Control Plane & Test Reliability**:
+  - Made `LocalDnsSlot` own cancellable DNS listener starts, aligned DNS response and ECH cache eviction ordering, unified blocked/rewritten DNS wire encoding and filter verdict attribution, unified native and `abp:` subscription link validation/consent, and isolated test storage and log I/O until host mount.
+
 ## [v0.0.5] - 2026-11-29
 
 ### Added

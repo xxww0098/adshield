@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>XPC!</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.0.5</string>
+	<string>0.0.6</string>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>6</string>
 	<key>AdShieldAppGroupIdentifier</key>
 	<string>$(TeamIdentifierPrefix)com.adshield.app</string>
 	<key>NSExtension</key>
