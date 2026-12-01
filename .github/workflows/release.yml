@@ -294,7 +294,6 @@ jobs:
 
   package-android:
     needs: prepare
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -305,6 +304,7 @@ jobs:
             rust_target: armv7-linux-androideabi
     runs-on: ubuntu-24.04
     env:
+      RELEASE_APK: artifacts/AdShield-${{ needs.prepare.outputs.version }}-android-${{ matrix.abi }}.apk
       # Android stores `.so` uncompressed (`STORED`) inside the APK; optimize aggressively
       # for binary size and cross-crate dead-code elimination without breaking `catch_unwind`.
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "z"
@@ -342,8 +342,10 @@ jobs:
           retry "$HOME/.nsh/bin/nsh" component add android
 
       - name: Build Android VPN Service library & Package Android APK (${{ matrix.abi }})
+        id: build_apk
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
           if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${ANDROID_HOME:-}" ]; then
             NDK_DIR="$(ls -d "${ANDROID_HOME}"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
             if [ -n "$NDK_DIR" ]; then
@@ -355,7 +357,6 @@ jobs:
           python3 -c 'import json; p="nsh.json"; d=json.load(open(p)); d.pop("updater", None); json.dump(d, open(p,"w"), indent=2)'
           nsh package --target android --abi "${{ matrix.abi }}" --app-version "$VERSION" --out "dist/android-${{ matrix.abi }}"
           ls -lh "dist/android-${{ matrix.abi }}"
-          mkdir -p artifacts
           APK_FILE="$(find "dist/android-${{ matrix.abi }}" -maxdepth 2 -name '*.apk' | head -n 1)"
           # Verify AdShieldVpnService is present in both AndroidManifest.xml and classes*.dex
           if [ -n "${ANDROID_HOME:-}" ]; then
@@ -382,13 +383,38 @@ jobs:
             echo "ERROR: AdShieldVpnService missing from APK DEX files ($(unzip -Z1 "$APK_FILE" 'classes*.dex' | tr '\n' ' '))" >&2
             exit 1
           fi
-          cp "$APK_FILE" "artifacts/AdShield-${VERSION}-android-${{ matrix.abi }}.apk"
-          ls -lh artifacts/
+          echo "apk=$APK_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Sign Android release APK and verify its certificate
+        shell: bash
+        env:
+          INPUT_APK: ${{ steps.build_apk.outputs.apk }}
+          KEYSTORE_BASE64: ${{ secrets.ADSHIELD_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ADSHIELD_ANDROID_KEYSTORE_PASSWORD }}
+          CERT_SHA256: d41e9a68a7ccfc3f7cb72de1e677f5b2a6108c981092ec9cb4b472e9aab8ee1d
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_PASSWORD:?Missing Android release keystore password}"
+          keystore=$(mktemp "$RUNNER_TEMP/adshield-release.XXXXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "${KEYSTORE_BASE64:?Missing Android release keystore}" | base64 --decode > "$keystore"
+          unset KEYSTORE_BASE64
+
+          apksigner=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          mkdir -p artifacts
+          "$apksigner" sign --ks "$keystore" --ks-key-alias adshield --ks-pass env:KEYSTORE_PASSWORD \
+            --v4-signing-enabled false --out "$RELEASE_APK" "$INPUT_APK"
+          fingerprint=$("$apksigner" verify --print-certs "$RELEASE_APK" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: //p')
+          if [[ "$fingerprint" != "$CERT_SHA256" ]]; then
+            echo "::error::Unexpected Android APK signing certificate: $fingerprint"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: android-${{ matrix.abi }}
-          path: artifacts/*
+          path: ${{ env.RELEASE_APK }}
+          if-no-files-found: error
 
   package-ios:
     needs: prepare
@@ -453,7 +479,7 @@ jobs:
       - package-web
       - package-android
       - package-ios
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.package-ios.result == 'success' }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.package-android.result == 'success' && needs.package-ios.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

@@ -2,6 +2,12 @@
 
 All notable changes to **AdShield** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Both Android APKs now use the same release signing key for in-place updates. If you installed v0.0.6 or earlier, save your custom rules and subscription URLs before uninstalling once to switch to the new signature.
+
 ## [v0.0.6] - 2026-12-01
 
 ### Added
