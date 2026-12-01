@@ -16,6 +16,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  RELEASE_REF: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
   # Route both root Cargo and NSH's `.nsh/rust` workspace into the same target dir
   # so Swatinem/rust-cache preserves compiled NSH runner deps across releases.
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -54,6 +55,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_REF }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -119,6 +122,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_REF }}
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -185,12 +190,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_REF }}
 
       - name: Install Linux GTK 4 & packaging dependencies
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list || true
-          sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libpango1.0-dev libcairo2-dev libgdk-pixbuf-2.0-dev libglib2.0-dev pkg-config fuse libfuse2
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y libgtk-4-dev libpango1.0-dev libcairo2-dev libgdk-pixbuf-2.0-dev libglib2.0-dev pkg-config fuse libfuse2
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -239,6 +246,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_REF }}
 
       - name: Install LLVM toolchain for WASM C-sys crates
         run: |
@@ -313,6 +322,8 @@ jobs:
       CARGO_PROFILE_RELEASE_STRIP: "symbols"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_REF }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -404,12 +415,13 @@ jobs:
           mkdir -p artifacts
           "$apksigner" sign --ks "$keystore" --ks-key-alias adshield --ks-pass env:KEYSTORE_PASSWORD \
             --v4-signing-enabled false --out "$RELEASE_APK" "$INPUT_APK"
-          # apksigner labels APK signers by number or by Android SDK range.
-          fingerprint=$("$apksigner" verify --print-certs "$RELEASE_APK" | sed -n 's/^Signer .* certificate SHA-256 digest: //p' | sort -u)
-          if [[ "$fingerprint" != "$CERT_SHA256" ]]; then
-            echo "::error::Unexpected Android APK signing certificate: $fingerprint"
-            exit 1
-          fi
+          "$apksigner" verify --print-certs-pem "$RELEASE_APK" | python3 -c '
+          import hashlib, os, re, ssl, sys
+          certs = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", sys.stdin.read(), re.S)
+          digests = {hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest() for cert in certs}
+          if digests != {os.environ["CERT_SHA256"]}:
+              sys.exit(f"Unexpected Android APK signing certificate(s): {sorted(digests)}")
+          '
 
       - uses: actions/upload-artifact@v4
         with:
@@ -422,6 +434,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_REF }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -484,6 +498,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_REF }}
 
       - uses: actions/download-artifact@v4
         with:
