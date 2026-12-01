@@ -181,7 +181,7 @@ impl FlowGate {
         }
 
         let cfg = Arc::clone(&self.config.read());
-        if !cfg.protection_enabled {
+        if !filters_port(&cfg, dst_port) {
             return FlowGateDecision::BypassNative;
         }
 
@@ -244,7 +244,7 @@ impl FlowGate {
         app: &FlowAppMeta,
     ) -> FlowGateDecision {
         let cfg = Arc::clone(&self.config.read());
-        if !cfg.protection_enabled {
+        if !filters_port(&cfg, dst_port) {
             return FlowGateDecision::BypassNative;
         }
 
@@ -295,7 +295,7 @@ impl FlowGate {
         }
 
         let cfg = Arc::clone(&self.config.read());
-        if !cfg.protection_enabled {
+        if !filters_port(&cfg, dst_port) {
             return UdpDatagramAction::PassThroughRaw;
         }
 
@@ -351,7 +351,7 @@ impl FlowGate {
         app: &FlowAppMeta,
     ) -> UdpDatagramAction {
         let cfg = Arc::clone(&self.config.read());
-        if !cfg.protection_enabled {
+        if !filters_port(&cfg, dst_port) {
             return UdpDatagramAction::PassThroughRaw;
         }
 
@@ -438,6 +438,11 @@ fn build_ssl_policy(cfg: &ServiceConfig) -> SslExclusionPolicy {
             cfg.https.always_filter_ev_domains.iter().cloned(),
         )
     }
+}
+
+fn filters_port(cfg: &ServiceConfig, port: u16) -> bool {
+    // macOS enforces the other port exclusions before delivering the flow.
+    cfg.protection_enabled && (port != 53 || !cfg.network.exclude_ports.contains(&53))
 }
 
 fn is_domain_excluded(normalized_domain: &str, excluded_domains: &[String]) -> bool {

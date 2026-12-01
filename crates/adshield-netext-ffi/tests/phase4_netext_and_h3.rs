@@ -45,7 +45,7 @@ fn three_gate_flow_gate_handles_null_ip_system_dns_app_allowlist_and_network_rul
         path_globs: vec!["/Applications/Safari.app/*".to_owned()],
     });
 
-    let gate = FlowGate::new(cfg, true);
+    let gate = FlowGate::new(cfg.clone(), true);
     gate.set_snapshot(mapped);
 
     let curl = FlowAppMeta {
@@ -140,6 +140,27 @@ fn three_gate_flow_gate_handles_null_ip_system_dns_app_allowlist_and_network_rul
             &safari_webkit
         ),
         UdpDatagramAction::DropNullIp
+    );
+
+    // DNS port exclusions are enforced on flow delivery because macOS rejects a :53 rule.
+    cfg.network.exclude_ports.push(53);
+    gate.set_config(cfg);
+    let vpn_dns = "198.18.0.2".parse().unwrap();
+    assert_eq!(
+        gate.evaluate_tcp_flow(vpn_dns, 53, &curl),
+        FlowGateDecision::BypassNative
+    );
+    assert_eq!(
+        gate.evaluate_tcp_domain("dns.example", 53, &curl),
+        FlowGateDecision::BypassNative
+    );
+    assert_eq!(
+        gate.route_udp_datagram(vpn_dns, 53, &[], &curl),
+        UdpDatagramAction::PassThroughRaw
+    );
+    assert_eq!(
+        gate.route_udp_domain("dns.example", 53, &[], &curl),
+        UdpDatagramAction::PassThroughRaw
     );
 
     let _ = std::fs::remove_dir_all(&tmp);

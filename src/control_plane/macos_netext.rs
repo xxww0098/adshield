@@ -391,21 +391,15 @@ impl ControlPlaneBackend for MacOsNetExtBackend {
         {
             let cfg_json = serde_json::to_string(cfg)
                 .map_err(|e| ControlError::InvalidConfig(e.to_string()))?;
-            let host_ctx_json = serde_json::json!({
-                "system_dns_servers": query_macos_system_dns_servers(),
-            })
-            .to_string();
             let cfg_c = CString::new(cfg_json)
                 .map_err(|_| ControlError::InvalidConfig("config JSON contains NUL byte".into()))?;
-            let host_c = CString::new(host_ctx_json).map_err(|_| {
-                ControlError::InvalidConfig("host context JSON contains NUL byte".into())
-            })?;
             let mut err_buf = [0u8; 512];
-            // SAFETY: Valid NUL-terminated C strings and writable error buffer.
+            // SAFETY: Valid C string and output buffer. A null context asks the extension to
+            // read current DNS, LAN subnets and VPN proxy endpoints together.
             let rc = unsafe {
                 adshield_macos_xpc_apply_config(
                     cfg_c.as_ptr(),
-                    host_c.as_ptr(),
+                    std::ptr::null(),
                     err_buf.as_mut_ptr().cast(),
                     err_buf.len(),
                 )

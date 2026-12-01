@@ -364,11 +364,11 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
             if plan.close_active_udp_flows {
                 closeAllUdpBridges()
             }
-            applyComputedNeRules(plan.ne_rules) { err in
+            setTunnelNetworkSettings(Self.networkSettings(for: plan.ne_rules)) { err in
                 reply(err == nil, err?.localizedDescription)
             }
         } else {
-            reply(true, nil)
+            reply(false, "Invalid network reconfiguration plan")
         }
     }
 
@@ -1406,7 +1406,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
 
     /// Defensively sets `_appliesToLoopback` on `NENetworkRule` only when the ivar exists
     /// (Developer ID builds capturing local proxies like `127.0.0.1:7890`); silently skips if Apple removes it.
-    private func applyLoopbackFlagIfSupported(_ rule: NENetworkRule, enabled: Bool) {
+    private static func applyLoopbackFlagIfSupported(_ rule: NENetworkRule, enabled: Bool) {
         guard enabled else { return }
         if class_getInstanceVariable(NENetworkRule.self, "_appliesToLoopback") != nil {
             rule.setValue(NSNumber(value: true), forKey: "appliesToLoopback")
@@ -1426,68 +1426,28 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
             return str
         } ?? nil
 
-        if let jsonStr,
-           let data = jsonStr.data(using: .utf8),
-           let parsed = try? JSONDecoder().decode(ComputedNeRuleSetDTO.self, from: data),
-           !parsed.included.isEmpty
-        {
-            applyComputedNeRules(parsed, completionHandler: completionHandler)
+        guard let jsonStr,
+              let parsed = try? JSONDecoder().decode(ComputedNeRuleSetDTO.self, from: Data(jsonStr.utf8)) else {
+            completionHandler(NSError(domain: "com.adshield.app.netext", code: 1,
+                                      userInfo: [NSLocalizedDescriptionKey: "Could not load transparent proxy rules"]))
             return
         }
-
-        guard isEngineActive() else {
-            completionHandler(NSError(domain: "com.adshield.app.netext", code: 1))
-            return
-        }
-
-        // Baseline dual-stack fallback covering IPv4 + IPv6 TCP, UDP/53 (DNS), and UDP/443 (QUIC/H3).
-        let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
-        let baselineIncluded: [NENetworkRule] = [
-            makeNetworkRule(host: "0.0.0.0", prefix: 0, port: nil, proto: .TCP, loopback: false),
-            makeNetworkRule(host: "0.0.0.0", prefix: 0, port: 53, proto: .UDP, loopback: false),
-            makeNetworkRule(host: "0.0.0.0", prefix: 0, port: 443, proto: .UDP, loopback: false),
-            makeNetworkRule(host: "2000::", prefix: 3, port: nil, proto: .TCP, loopback: false),
-            makeNetworkRule(host: "2000::", prefix: 3, port: 53, proto: .UDP, loopback: false),
-            makeNetworkRule(host: "2000::", prefix: 3, port: 443, proto: .UDP, loopback: false),
-            makeNetworkRule(host: "64:ff9b::", prefix: 96, port: nil, proto: .TCP, loopback: false),
-            makeNetworkRule(host: "64:ff9b::", prefix: 96, port: 53, proto: .UDP, loopback: false),
-            makeNetworkRule(host: "64:ff9b::", prefix: 96, port: 443, proto: .UDP, loopback: false),
-        ].compactMap { $0 }
-
-        settings.includedNetworkRules = baselineIncluded
-        setTunnelNetworkSettings(settings, completionHandler: completionHandler)
+        setTunnelNetworkSettings(Self.networkSettings(for: parsed), completionHandler: completionHandler)
     }
 
-    private func applyComputedNeRules(
-        _ ruleSet: ComputedNeRuleSetDTO,
-        completionHandler: @escaping (Error?) -> Void
-    ) {
+    private static func networkSettings(for ruleSet: ComputedNeRuleSetDTO) -> NETransparentProxyNetworkSettings {
         let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
-        var included = ruleSet.included.compactMap { buildNetworkRule(from: $0) }
-        let excluded = ruleSet.excluded.compactMap { buildNetworkRule(from: $0) }
-
-        // Ensure UDP/53 DNS coverage on IPv4 & IPv6 is always present whenever protection rules are active.
-        if !included.isEmpty {
-            let hasUdp53V4 = ruleSet.included.contains {
-                $0.port == 53 && ($0.protocol == "Udp" || $0.protocol == "Any") && !$0.cidr.contains(":")
-            }
-            if !hasUdp53V4, let r = makeNetworkRule(host: "0.0.0.0", prefix: 0, port: 53, proto: .UDP, loopback: false) {
-                included.append(r)
-            }
-            let hasUdp53V6 = ruleSet.included.contains {
-                $0.port == 53 && ($0.protocol == "Udp" || $0.protocol == "Any") && $0.cidr.contains(":")
-            }
-            if !hasUdp53V6, let r = makeNetworkRule(host: "2000::", prefix: 3, port: 53, proto: .UDP, loopback: false) {
-                included.append(r)
-            }
+        settings.includedNetworkRules = ruleSet.included.compactMap(buildNetworkRule)
+        if ruleSet.included.isEmpty {
+            // A paused provider can finish starting without taking over any flows.
+            settings.excludedNetworkRules = [makeNetworkRule(host: nil, prefix: 0, port: nil, proto: .any, loopback: false)]
+        } else {
+            settings.excludedNetworkRules = ruleSet.excluded.compactMap(buildNetworkRule)
         }
-
-        settings.includedNetworkRules = included.isEmpty ? nil : included
-        settings.excludedNetworkRules = excluded.isEmpty ? nil : excluded
-        setTunnelNetworkSettings(settings, completionHandler: completionHandler)
+        return settings
     }
 
-    private func buildNetworkRule(from spec: NeNetworkRuleSpecDTO) -> NENetworkRule? {
+    private static func buildNetworkRule(from spec: NeNetworkRuleSpecDTO) -> NENetworkRule? {
         let parts = spec.cidr.split(separator: "/", maxSplits: 1)
         guard let hostPart = parts.first else { return nil }
         let host = String(hostPart)
@@ -1516,13 +1476,13 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
         )
     }
 
-    private func makeNetworkRule(
-        host: String,
+    private static func makeNetworkRule(
+        host: String?,
         prefix: Int,
         port: UInt16?,
         proto: NENetworkRule.`Protocol`,
         loopback: Bool
-    ) -> NENetworkRule? {
+    ) -> NENetworkRule {
         let rule: NENetworkRule
         if #available(macOS 15.0, *) {
             let nwPort: Network.NWEndpoint.Port
@@ -1532,10 +1492,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
                 nwPort = .any
             }
             rule = NENetworkRule(
-                remoteNetworkEndpoint: Network.NWEndpoint.hostPort(
-                    host: Network.NWEndpoint.Host(host),
-                    port: nwPort
-                ),
+                remoteNetworkEndpoint: host.map { .hostPort(host: Network.NWEndpoint.Host($0), port: nwPort) },
                 remotePrefix: prefix,
                 localNetworkEndpoint: nil,
                 localPrefix: 0,
@@ -1545,7 +1502,7 @@ final class AdShieldTransparentProxyProvider: NETransparentProxyProvider, NSXPCL
         } else {
             let portStr = port.map(String.init) ?? "0"
             rule = NENetworkRule(
-                remoteNetwork: NWHostEndpoint(hostname: host, port: portStr),
+                remoteNetwork: host.map { NWHostEndpoint(hostname: $0, port: portStr) },
                 remotePrefix: prefix,
                 localNetwork: nil,
                 localPrefix: 0,

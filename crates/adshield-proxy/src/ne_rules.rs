@@ -65,7 +65,10 @@ pub fn compute_ne_rules(cfg: &ServiceConfig, host_ctx: &HostNetworkContext) -> C
     let v6_nat64: IpNet = "64:ff9b::/96".parse().expect("valid NAT64 CIDR");
     let v6_ula: IpNet = "fc00::/7".parse().expect("valid ULA CIDR");
 
-    let mut base_cidrs = vec![v4_all, v6_global, v6_nat64];
+    // Split around the already excluded 0/8 so all-port IPv4 rules have concrete addresses.
+    let v4_reserved = "0.0.0.0/8".parse().expect("valid v4 CIDR");
+    let mut base_cidrs = subtract_cidrs(v4_all, &[v4_reserved]);
+    base_cidrs.extend([v6_global, v6_nat64]);
     if cfg.network.filter_local_networks {
         base_cidrs.push(v6_ula);
     }
@@ -100,9 +103,11 @@ pub fn compute_ne_rules(cfg: &ServiceConfig, host_ctx: &HostNetworkContext) -> C
     // ---- Group A (Gate 0): Null-IP fast-reset endpoints (`0.0.0.0/32` & `::/128`) ----
     let v4_null_ip = IpNet::from(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let v6_null_ip = IpNet::from(IpAddr::V6(Ipv6Addr::UNSPECIFIED));
-    for null_cidr in [v4_null_ip, v6_null_ip] {
+    // NE treats a literal zero address as a wildcard even with a host prefix. Match the
+    // enclosing subnet using a non-loopback address. Group C excludes its other addresses.
+    for network in ["0.0.0.1/31", "::2/126"] {
         out.included.push(NeNetworkRuleSpec {
-            cidr: null_cidr,
+            cidr: network.parse().expect("valid null address subnet"),
             port: None,
             protocol: NeRuleProtocol::Any,
             applies_to_loopback: false,
@@ -116,62 +121,52 @@ pub fn compute_ne_rules(cfg: &ServiceConfig, host_ctx: &HostNetworkContext) -> C
     let mut protected_cidrs: Vec<IpNet> = vec![v4_null_ip, v6_null_ip];
 
     // ---- Group B: `catchMoreTraffic` (system DNS servers + local/outbound proxies) ----
-    if cfg.dns.enabled {
+    let mut include_endpoint = |addr: SocketAddr, protocol, label: &str| {
+        if addr.ip().is_unspecified() {
+            return;
+        }
+        let cidr = IpNet::from(addr.ip());
+        protected_cidrs.push(cidr);
+        out.included.push(NeNetworkRuleSpec {
+            cidr,
+            // NE forbids explicit port 53. The flow gate identifies DNS on these hosts.
+            port: (!matches!(addr.port(), 0 | 53)).then_some(addr.port()),
+            protocol,
+            applies_to_loopback: addr.ip().is_loopback(),
+            label: label.to_owned(),
+        });
+    };
+    if cfg.dns.enabled && !cfg.network.exclude_ports.contains(&53) {
         for &dns_ip in &host_ctx.system_dns_servers {
-            let is_lo = dns_ip.is_loopback();
-            if is_lo && !cfg.network.filter_loopback_connections {
+            if dns_ip.is_loopback() && !cfg.network.filter_loopback_connections {
                 continue;
             }
-            let cidr = IpNet::from(dns_ip);
-            protected_cidrs.push(cidr);
-            out.included.push(NeNetworkRuleSpec {
-                cidr,
-                port: Some(53),
-                protocol: NeRuleProtocol::Any,
-                applies_to_loopback: is_lo,
-                label: "group-b-system-dns".to_owned(),
-            });
+            include_endpoint(
+                SocketAddr::new(dns_ip, 53),
+                NeRuleProtocol::Any,
+                "group-b-system-dns",
+            );
         }
     }
 
     for &proxy_addr in &host_ctx.detected_system_proxies {
-        let cidr = IpNet::from(proxy_addr.ip());
-        protected_cidrs.push(cidr);
-        out.included.push(NeNetworkRuleSpec {
-            cidr,
-            port: Some(proxy_addr.port()),
-            protocol: NeRuleProtocol::Tcp,
-            applies_to_loopback: proxy_addr.ip().is_loopback(),
-            label: "group-b-local-proxy".to_owned(),
-        });
+        include_endpoint(proxy_addr, NeRuleProtocol::Tcp, "group-b-local-proxy");
     }
 
     if let Some(ref up) = cfg.network.outbound_proxy
         && up.enabled
         && let Ok(ip) = up.host.parse::<IpAddr>()
     {
-        let cidr = IpNet::from(ip);
-        protected_cidrs.push(cidr);
-        out.included.push(NeNetworkRuleSpec {
-            cidr,
-            port: Some(up.port),
-            protocol: NeRuleProtocol::Tcp,
-            applies_to_loopback: ip.is_loopback(),
-            label: "group-b-outbound-proxy".to_owned(),
-        });
+        include_endpoint(
+            SocketAddr::new(ip, up.port),
+            NeRuleProtocol::Tcp,
+            "group-b-outbound-proxy",
+        );
     }
 
     for raw_ep in &cfg.network.forcibly_filtered_endpoints {
         if let Ok(sock) = raw_ep.parse::<SocketAddr>() {
-            let cidr = IpNet::from(sock.ip());
-            protected_cidrs.push(cidr);
-            out.included.push(NeNetworkRuleSpec {
-                cidr,
-                port: Some(sock.port()),
-                protocol: NeRuleProtocol::Any,
-                applies_to_loopback: sock.ip().is_loopback(),
-                label: "group-b-forced-endpoint".to_owned(),
-            });
+            include_endpoint(sock, NeRuleProtocol::Any, "group-b-forced-endpoint");
         }
     }
 
@@ -226,7 +221,7 @@ pub fn compute_ne_rules(cfg: &ServiceConfig, host_ctx: &HostNetworkContext) -> C
     }
 
     for &port in &cfg.network.exclude_ports {
-        if port == 0 {
+        if matches!(port, 0 | 53) {
             continue;
         }
         out.excluded.push(NeNetworkRuleSpec {
@@ -371,6 +366,48 @@ mod tests {
                     "remaining LAN IP {ip} must be covered exactly once"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn vpn_dns_and_mixed_proxy_produce_valid_transparent_proxy_rules() {
+        let mut cfg = ServiceConfig {
+            protection_enabled: true,
+            ..ServiceConfig::default()
+        };
+        let ctx = HostNetworkContext {
+            system_dns_servers: vec![
+                "198.18.0.2".parse().unwrap(),
+                "fdfe:dcba:9876::2".parse().unwrap(),
+            ],
+            active_lan_subnets: vec!["198.18.0.0/30".parse().unwrap()],
+            detected_system_proxies: vec!["127.0.0.1:7890".parse().unwrap()],
+        };
+        for (dns_enabled, exclude_dns) in [(true, false), (false, false), (true, true)] {
+            cfg.dns.enabled = dns_enabled;
+            cfg.network.exclude_ports = if exclude_dns { vec![53] } else { Vec::new() };
+            let rules = compute_ne_rules(&cfg, &ctx);
+            for rule in rules.included.iter().chain(&rules.excluded) {
+                assert_ne!(rule.port, Some(53), "{rule:?}");
+                assert!(
+                    rule.port.is_some() || !rule.cidr.addr().is_unspecified(),
+                    "{rule:?}"
+                );
+            }
+            for &ip in &ctx.system_dns_servers {
+                assert_eq!(
+                    rules
+                        .included
+                        .iter()
+                        .any(|rule| rule.label == "group-b-system-dns"
+                            && rule.cidr == IpNet::from(ip)
+                            && rule.port.is_none()),
+                    dns_enabled && !exclude_dns
+                );
+            }
+            assert!(rules.included.iter().any(|rule| rule.applies_to_loopback
+                && rule.cidr == IpNet::from(ctx.detected_system_proxies[0].ip())
+                && rule.port == Some(7890)));
         }
     }
 

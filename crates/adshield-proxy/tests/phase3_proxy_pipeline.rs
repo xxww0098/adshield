@@ -739,11 +739,9 @@ fn antidpi_content_transforms_parental_argon2_scriptlet_escape_and_ne_rules_work
             detected_system_proxies: vec![SocketAddr::from(([127, 0, 0, 1], 7890))],
         },
     );
-    assert!(
-        ne.included
-            .iter()
-            .any(|r| r.label == "group-b-system-dns" && r.port == Some(53))
-    );
+    assert!(ne.included.iter().any(|r| r.label == "group-b-system-dns"
+        && r.cidr.to_string() == "192.168.1.1/32"
+        && r.port.is_none()));
     assert!(ne.included.iter().any(|r| r.label == "group-b-local-proxy"
         && r.port == Some(7890)
         && r.applies_to_loopback));
