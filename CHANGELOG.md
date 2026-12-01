@@ -2,11 +2,18 @@
 
 All notable changes to **AdShield** are documented in this file.
 
-## [Unreleased]
+## [v0.0.7] - 2026-12-01
+
+### Added
+- **Mobile VPN Coexistence ("Use with my VPN")**:
+  - Added a device-local Mihomo rule subscription server (`src/rule_feed.rs`, `crates/adshield-filter/src/mihomo.rs`, `src/state/compatibility.rs`) under **Protection -> Use with my VPN** so iPhone, iPad, and Android users can keep FlClash, Clash Mi, or other Mihomo-based VPN clients active while applying AdShield's domain blocking and allowlist rules locally.
+  - Added one-time per-device setup artifacts for Android FlClash (copyable extension script), iOS/iPadOS Clash Mi (shareable `adshield.js` JavaScript override), and generic Mihomo clients (mergeable YAML with sub-rules), with automatic rule updates, ETag caching, delivery confirmation, pause/resume without toggling the system VPN, and an iOS background delivery window (`rules.deliveryWindow` in `AdShieldHostBridge.swift`).
 
 ### Fixed
-
-- Both Android APKs now use the same release signing key for in-place updates. If you installed v0.0.6 or earlier, save your custom rules and subscription URLs before uninstalling once to switch to the new signature.
+- **Persistent Android APK Release Signing**:
+  - Both Android APKs (`arm64-v8a` and `armeabi-v7a`) now use the same persistent release signing key for in-place updates. If you installed v0.0.6 or earlier, save your custom rules and subscription URLs before uninstalling once to switch to the new signature.
+- **macOS Tier 1 NetworkExtension Rules Alongside VPNs**:
+  - Updated `compute_ne_rules` (`crates/adshield-proxy/src/ne_rules.rs`), `FlowGate` (`crates/adshield-netext-ffi/src/flow_gate.rs`), and `AdShieldTransparentProxyProvider.swift` to avoid invalid explicit port-53 and literal-zero wildcard `NENetworkRule` entries, enforce port-53 exclusions in the flow gate, pause cleanly without claiming flows, and read live system DNS, LAN subnets, and VPN proxy endpoints together in the extension.
 
 ## [v0.0.6] - 2026-12-01
 

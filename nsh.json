@@ -1,8 +1,8 @@
 {
   "name": "AdShield",
   "id": "com.adshield.app",
-  "version": "0.0.6",
-  "build": 6,
+  "version": "0.0.7",
+  "build": 7,
   "updater": {
     "github": "xxww0098/adshield"
   },
