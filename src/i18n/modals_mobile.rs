@@ -1008,7 +1008,7 @@ impl Lang {
     pub const fn licenses_desc(self) -> &'static str {
         match self {
             Self::En | Self::ZhHans | Self::ZhHant | Self::Ja | Self::Ko => {
-                "Apache-2.0 · NOTICE & THIRD_PARTY_LICENSES.md"
+                "MITNC-1.0 · NOTICE & THIRD_PARTY_LICENSES.md"
             }
         }
     }

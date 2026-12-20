@@ -4,7 +4,7 @@ This document lists all third-party Rust dependencies resolved in `Cargo.lock` v
 
 - **Total third-party crates**: 356
 - **Copyleft (GPL/AGPL/LGPL-only) crates**: 0 (`r-efi` is triple-licensed `MIT OR Apache-2.0 OR LGPL-2.1-or-later` and used under `MIT OR Apache-2.0`).
-- **Project license**: Apache-2.0 (see [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE)).
+- **Project license**: MITNC-1.0 (see [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE)). Third-party crates keep the licenses listed below.
 
 ## License Summary
 

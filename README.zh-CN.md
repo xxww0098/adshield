@@ -10,7 +10,7 @@
 
   <p>
     <a href="https://github.com/xxww0098/adshield/releases"><img src="https://img.shields.io/github/v/release/xxww0098/adshield?color=0A7AFF&label=Release" alt="最新版本" /></a>
-    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache-2.0" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0" /></a>
     <img src="https://img.shields.io/badge/Rust-2024_Edition-DEA584?logo=rust&logoColor=white" alt="Rust Edition 2024" />
     <a href="https://nsh.dev"><img src="https://img.shields.io/badge/UI-Native_Shell_(NSH)_0.7-0A7AFF" alt="Native Shell 0.7" /></a>
     <img src="https://img.shields.io/badge/Platforms-iOS_%7C_Android_%7C_macOS_%7C_Windows_%7C_Linux_%7C_Web-10B981" alt="全平台支持" />
@@ -148,7 +148,7 @@ adshield/
 ├── Cargo.toml                        # Workspace 配置（10 个子 crate + 根 NSH 应用 `adshield`，Rust 2024）
 ├── nsh.json                          # NSH 应用清单（图标、`adshield`/`abp`/`sdns` scheme、iOS 与 Android 配置）
 ├── CHANGELOG.md                      # 版本变更日志（由 Release 工作流自动提取为 GitHub Release Notes）
-├── LICENSE / NOTICE / THIRD_PARTY_LICENSES.md # Apache-2.0 许可证、归属声明与第三方依赖许可清单
+├── LICENSE / NOTICE / THIRD_PARTY_LICENSES.md # MITNC-1.0 许可证、归属声明与第三方依赖许可清单
 ├── dev.sh                            # 单实例热重载开发启动脚本（`./dev.sh` 启动 / `./dev.sh stop` 停止）
 ├── App.test.tsx                      # 覆盖 iOS、Android、桌面端与 Web 视口的无头 NSH 端到端测试套件
 ├── tests/architecture_guards.rs      # 可执行的架构治理与模块边界守卫测试
@@ -354,4 +354,4 @@ nsh test
 
 ## 开源许可
 
-本项目基于 **[Apache License, Version 2.0](./LICENSE)** 许可证开源。第三方依赖归属与许可全文请参阅 [`NOTICE`](./NOTICE) 和 [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)。
+本项目基于 **[MITNC-1.0](./LICENSE)** 许可发布。第三方依赖归属与许可全文请参阅 [`NOTICE`](./NOTICE) 和 [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)。

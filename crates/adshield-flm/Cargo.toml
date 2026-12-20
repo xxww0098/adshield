@@ -2,7 +2,7 @@
 name = "adshield-flm"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "Pure-BYOL SQLite WAL filter list manager with diff updates and flat immutable snapshot compilation"
 
 [lints]

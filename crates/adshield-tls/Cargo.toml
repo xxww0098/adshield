@@ -2,7 +2,7 @@
 name = "adshield-tls"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "TLS 1.3 MITM acceptor (LazyConfigAcceptor), two-stage async upstream verification (OCSP/CT/CRLite/EV), 3-layer CA key isolation, optional ECH (aws-lc-rs), and bounded RFC 9001 PQ QUIC Initial pre-reassembler"
 
 [lints]

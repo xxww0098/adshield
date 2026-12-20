@@ -371,7 +371,7 @@ pub(super) fn privacy_legal_card(ctrl: AppController) -> impl IntoElement {
                         .items_center()
                         .flex_wrap()
                         .gap_2()
-                        .child(badge("Apache-2.0", Palette::TEXT_SECONDARY, Palette::TONE))
+                        .child(badge("MITNC-1.0", Palette::TEXT_SECONDARY, Palette::TONE))
                         .child(badge(
                             move || {
                                 SharedString::from(

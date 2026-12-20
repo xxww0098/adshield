@@ -472,4 +472,4 @@ pub struct FilteringEvent {
 2. **`_appliesToLoopback` 私有 ivar 实机验证**：在 macOS 14/15/26 实机确认 `NENetworkRule` 的 `_appliesToLoopback` 仍被内核接受，并验证 SysExt 拨号 `127.0.0.1:7890`（FlClash）与 `127.0.0.1:53` 时 100% 免疫重入回环。
 3. **App Group 前缀 `MachServices` 与无弹窗信任 Root CA 实测**：在真机签名环境下验证沙盒 SysExt 连接 `$(TeamID).com.adshield.app.helper` 是否免除 `mach-lookup` 临时例外，以及非交互 `SMAppService.daemon` 调用 `SecTrustSettingsSetTrustSettings(..., kSecTrustSettingsDomainAdmin, NULL)` 的系统弹窗行为。
 4. **PQ 分片 QUIC Initial 回放压测**：针对 Chrome/Safari 的 0-RTT、Retry token、后量子 `X25519MLKEM768` 分片与 UDP 乱序丢包构造 pcap 回放集成测试，验证首包时延与内存上界。
-5. **第三方脚本/兼容性列表许可审计**：AdShield 采用 **Apache-2.0** 许可（[LICENSE](/Users/xxww/Code/REPO/adshield/LICENSE)）；在 Phase 3 引入任何 SSL 例外清单、Scriptlets 模板或 `ExtendedCss` 运行时之前，须逐项核查其上游开源许可（避免 GPL 传染，优先选用 Apache-2.0/MIT 或自研实现）。
+5. **第三方脚本/兼容性列表许可审计**：AdShield 采用 **MITNC-1.0** 许可（[LICENSE](/Users/xxww/Code/REPO/adshield/LICENSE)）；在 Phase 3 引入任何 SSL 例外清单、Scriptlets 模板或 `ExtendedCss` 运行时之前，须逐项核查其上游开源许可（避免 GPL 传染，优先选用 Apache-2.0/MIT 或自研实现）。

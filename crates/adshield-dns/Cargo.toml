@@ -2,7 +2,7 @@
 name = "adshield-dns"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "RFC 1035 DNS wire codec, IPv4/IPv6 TUN packet processor, DoH(H1/H2)/DoT/DoQ/DNSCrypt/UDP/TCP upstreams, SVCB/ECH, cache, and local DNS proxy"
 
 [lints]

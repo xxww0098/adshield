@@ -10,7 +10,7 @@
 
   <p>
     <a href="https://github.com/xxww0098/adshield/releases"><img src="https://img.shields.io/github/v/release/xxww0098/adshield?color=0A7AFF&label=Release" alt="Latest Release" /></a>
-    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache-2.0" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0" /></a>
     <img src="https://img.shields.io/badge/Rust-2024_Edition-DEA584?logo=rust&logoColor=white" alt="Rust Edition 2024" />
     <a href="https://nsh.dev"><img src="https://img.shields.io/badge/UI-Native_Shell_(NSH)_0.7-0A7AFF" alt="Native Shell 0.7" /></a>
     <img src="https://img.shields.io/badge/Platforms-iOS_%7C_Android_%7C_macOS_%7C_Windows_%7C_Linux_%7C_Web-10B981" alt="All Platforms" />
@@ -148,7 +148,7 @@ adshield/
 ├── Cargo.toml                        # Workspace manifest (10 crates + root NSH app `adshield`, Rust 2024)
 ├── nsh.json                          # NSH app manifest (icons, schemes `adshield`/`abp`/`sdns`, iOS & Android config)
 ├── CHANGELOG.md                      # Versioned release notes (auto-extracted by Release CI)
-├── LICENSE / NOTICE / THIRD_PARTY_LICENSES.md # Apache-2.0 license, attributions & dependency inventory
+├── LICENSE / NOTICE / THIRD_PARTY_LICENSES.md # MITNC-1.0 license, attributions & dependency inventory
 ├── dev.sh                            # Single-instance hot-reload dev runner (`./dev.sh` / `./dev.sh stop`)
 ├── App.test.tsx                      # Headless NSH E2E test suite across iOS, Android, Desktop & Web viewports
 ├── tests/architecture_guards.rs      # Enforceable architecture governance & module boundary guards
@@ -354,4 +354,4 @@ Contributions, bug reports, filter-compatibility test cases, and translations ar
 
 ## License
 
-Licensed under the **[Apache License, Version 2.0](./LICENSE)**. Third-party attributions and dependency licenses are documented in [`NOTICE`](./NOTICE) and [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md).
+Licensed under **[MITNC-1.0](./LICENSE)**. Third-party attributions and dependency licenses stay in [`NOTICE`](./NOTICE) and [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md).

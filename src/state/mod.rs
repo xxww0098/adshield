@@ -92,7 +92,7 @@ pub(crate) use self::settings::parse_validated_sdns_stamp;
 
 /// Semantic version compiled into this build (`Cargo.toml`).
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Embedded Apache-2.0 & third-party open-source attribution notice shown in-app.
+/// Embedded MITNC-1.0 and third-party open-source attribution notice shown in-app.
 pub const OPEN_SOURCE_NOTICES_TEXT: &str = include_str!("../../NOTICE");
 /// Upstream GitHub repository (`owner/repo`) used by desktop and Android update checks.
 #[cfg(any(

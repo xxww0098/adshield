@@ -1,5 +1,5 @@
 //! Pure-Rust scriptlet generator (`adshield-scriptlets`) and compact on-demand browser-side
-//! `ExtendedCss` procedural selector runtime (100% original Apache-2.0, zero JS VM inside Rust).
+//! `ExtendedCss` procedural selector runtime (100% original MITNC-1.0, zero JS VM inside Rust).
 //!
 //! By generating self-contained IIFEs directly in Rust with strict JS/HTML string escaping,
 //! AdShield eliminates the QuickJS native attack surface inside the root NetworkExtension
@@ -284,7 +284,7 @@ pub fn render_stealth_dom_shims(
     js
 }
 
-/// Generates the compact, self-contained Apache-2.0 browser-side `ExtendedCss` runtime script
+/// Generates the compact, self-contained MITNC-1.0 browser-side `ExtendedCss` runtime script
 /// **only** when `extended_selectors` is non-empty, supporting `:has-text()`, `:-abp-contains()`,
 /// `:upward()`, `:matches-css()`, `:matches-attr()`, `:remove()`, and `:style()`.
 #[must_use]

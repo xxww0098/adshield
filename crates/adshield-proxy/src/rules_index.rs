@@ -13,7 +13,7 @@ use adshield_proto::{AppliedRuleRef, ResourceTypeFlags, RuleTypeFlags};
 use regex::{Regex, RegexBuilder};
 use rustc_hash::FxHashMap;
 
-/// Benign Apache-2.0 redirect resource payload returned for `$redirect=<name>` rules.
+/// Benign MITNC-1.0 redirect resource payload returned for `$redirect=<name>` rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RedirectResource {
     pub content_type: &'static str,

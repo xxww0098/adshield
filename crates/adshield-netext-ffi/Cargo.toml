@@ -2,7 +2,7 @@
 name = "adshield-netext-ffi"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "macOS NETransparentProxyProvider Rust core staticlib: lock-free three-gate FlowGate, per-datagram UDP router, immutable container mmap snapshot loader, live reconfig state machine, quinn+h3 HTTP/3 MITM, and C-ABI boundary"
 
 [lints]

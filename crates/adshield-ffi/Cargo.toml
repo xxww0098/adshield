@@ -2,7 +2,7 @@
 name = "adshield-ffi"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "C-ABI and Android JNI FFI bridge exposing the AdShield Rust DNS/TUN engine to iOS Swift and Android Kotlin"
 
 [lib]

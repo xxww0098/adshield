@@ -2,7 +2,7 @@
 name = "adshield-proxy"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "Two-pass Peel->Filter->Wrap proxy pipeline, ProxyPeelStage, AntiDpiWriter, in-process DoH interception, 10-stage streaming HTTP/HTML/CSS/Scriptlet filters, LocalAPI, and dynamic NE rule calculator"
 
 [lints]

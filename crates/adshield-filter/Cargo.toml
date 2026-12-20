@@ -2,7 +2,7 @@
 name = "adshield-filter"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "Compact, high-performance DNS & Safari privacy and tracker filter engine"
 
 [lints]

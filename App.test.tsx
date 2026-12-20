@@ -264,7 +264,7 @@ describe("AdShield Cross-Platform Privacy & DNS Firewall", () => {
     await app.press("label:Settings");
     expect(app.layout("id:privacy-legal-card")).not.toBeNull();
     expect(app.texts()).toContain("Privacy & Open-Source Licenses");
-    expect(app.texts()).toContain("Apache-2.0");
+    expect(app.texts()).toContain("MITNC-1.0");
     expect(app.texts().join("\n")).toContain("THIRD_PARTY_LICENSES.md");
     // Updates card is hidden on iOS / non-updater builds
     expect(app.texts()).not.toContain("Check for Updates");

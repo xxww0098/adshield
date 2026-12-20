@@ -2,7 +2,7 @@
 name = "adshield-proto"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "Shared cross-platform configuration, filtering event, bitmask, and IPC protocol contracts for AdShield"
 
 [lints]
